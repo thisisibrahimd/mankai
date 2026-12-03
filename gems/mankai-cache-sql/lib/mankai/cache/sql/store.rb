@@ -1,0 +1,271 @@
+# frozen_string_literal: true
+
+require "digest"
+
+module Mankai
+  class Cache
+    module SQL
+      # Keeps entries in a SQL table, shared by every process that uses the database.
+      #
+      # Entries are found by `key_hash`, the first 8 bytes of the key's SHA-256 digest, so the
+      # unique index stays small however long keys are; the full key is stored too and checked on
+      # read. Writes are upserts.
+      #
+      # Entries are not deleted when they expire (the cache checks expiry when it reads). Instead,
+      # after every `expiry_batch_size / 2` writes the oldest entries are deleted, a batch at a
+      # time, by age and by the table's size (see Expiry). That runs in a background thread by
+      # default; `expiry: :inline` runs it in the writing thread instead.
+      #
+      # An overwritten entry keeps its place in that order, so with `max_entries` or `max_size`
+      # a key written long ago and overwritten since may be deleted before newer keys.
+      #
+      # @api public
+      # @since 0.1.0
+      class Store
+        include Cache::Store
+
+        # @api public
+        # @since 0.1.0
+        DEFAULT_TABLE = :cache_entries
+
+        # @api private
+        # @since 0.1.0
+        EXPIRY_MODES = %i[thread inline].freeze
+
+        # @api public
+        # @since 0.1.0
+        attr_reader :db, :table, :expiry
+
+        # @param db [Sequel::Database]
+        # @param table [Symbol]
+        # @param max_age [Numeric, nil] seconds to keep entries (two weeks by default); nil keeps
+        #   them until max_entries or max_size needs the room
+        # @param max_entries [Integer, nil]
+        # @param max_size [Integer, nil] bytes of keys and values
+        # @param expiry_batch_size [Integer] how many of the oldest entries each expiry pass looks at
+        # @param expiry [:thread, :inline] where expiry passes run
+        # @param clock [#call] returns the current Time
+        # @param on_error [#call] called with errors raised by a background expiry pass
+        #
+        # @api public
+        # @since 0.1.0
+        def initialize(
+          db:,
+          table: DEFAULT_TABLE,
+          max_age: 14 * 86_400,
+          max_entries: nil,
+          max_size: nil,
+          expiry_batch_size: 100,
+          expiry: :thread,
+          clock: -> { Time.now },
+          on_error: ->(error) { warn("[mankai-cache-sql] cache expiry failed: #{error.class}: #{error.message}") }
+        )
+          unless EXPIRY_MODES.include?(expiry)
+            raise ConfigurationError, "expiry must be one of #{EXPIRY_MODES.inspect}, got #{expiry.inspect}"
+          end
+
+          @db = db
+          @table = table.to_sym
+          @expiry = Expiry.new(
+            dataset: dataset, max_age: max_age, max_entries: max_entries, max_size: max_size,
+            batch_size: expiry_batch_size
+          )
+          @expiry_mode = expiry
+          @expire_every = [expiry_batch_size / 2, 1].max
+          @clock = clock
+          @on_error = on_error
+          @writes = 0
+          @lock = Mutex.new
+          @expiring = nil
+        end
+
+        # @api public
+        # @since 0.1.0
+        def read(key)
+          row = dataset.where(key_hash: key_hash(key)).select(:key, :value).first
+          String.new(row[:value]).b if row && same_key?(row, key)
+        end
+
+        # @api public
+        # @since 0.1.0
+        def read_multi(keys)
+          by_hash = keys.to_h { |key| [key_hash(key), key] }
+          dataset.where(key_hash: by_hash.keys).select(:key_hash, :key, :value).each_with_object({}) do |row, found|
+            key = by_hash[row[:key_hash]]
+            found[key] = String.new(row[:value]).b if key && same_key?(row, key)
+          end
+        end
+
+        # @api public
+        # @since 0.1.0
+        def write(key, data, expires_at:)
+          write_multi({key => data}, expires_at: expires_at)
+        end
+
+        # @api public
+        # @since 0.1.0
+        def write_multi(entries, expires_at:)
+          return true if entries.empty?
+
+          now = @clock.call
+          upsert(entries.map { |key, data| row(key, data, now) })
+          wrote(entries.size)
+          true
+        end
+
+        # @api public
+        # @since 0.1.0
+        def delete(key)
+          dataset.where(key_hash: key_hash(key)).delete.positive?
+        end
+
+        # @api public
+        # @since 0.1.0
+        def delete_multi(keys)
+          dataset.where(key_hash: keys.map { |key| key_hash(key) }).delete
+        end
+
+        # Locks the entry's row while the block runs. When there is no row yet and another process
+        # inserts one first, the block runs again with that process's data.
+        #
+        # @api public
+        # @since 0.1.0
+        def update(key)
+          hash = key_hash(key)
+          loop do
+            written = db.transaction(**lock_options) do
+              row = dataset.where(key_hash: hash).for_update.select(:key, :value).first
+              data, = yield(row && same_key?(row, key) ? String.new(row[:value]).b : nil)
+              row ? replace(hash, key, data) : insert(key, data)
+            end
+            break if written
+          end
+          wrote(1)
+        end
+
+        # @api public
+        # @since 0.1.0
+        def clear
+          dataset.delete
+          true
+        end
+
+        # Runs an expiry pass now (see Expiry). Expired entries are not looked for one by one.
+        #
+        # @return [Integer] how many entries were deleted
+        #
+        # @api public
+        # @since 0.1.0
+        def cleanup(_now = nil)
+          @expiry.call(@clock.call)
+        end
+
+        # Waits for a running background expiry pass.
+        #
+        # @api public
+        # @since 0.1.0
+        def close
+          @lock.synchronize { @expiring }&.join
+        end
+
+        # @api private
+        # @since 0.1.0
+        def dataset
+          db[table]
+        end
+
+        private
+
+        # @api private
+        # @since 0.1.0
+        def key_hash(key)
+          Digest::SHA256.digest(key).unpack1("q>")
+        end
+
+        # @api private
+        # @since 0.1.0
+        def same_key?(row, key)
+          row[:key].b == key.b
+        end
+
+        # @api private
+        # @since 0.1.0
+        def row(key, data, now)
+          {
+            key_hash: key_hash(key), key: Sequel.blob(key.b), value: Sequel.blob(data.b),
+            byte_size: key.bytesize + data.bytesize, created_at: now
+          }
+        end
+
+        # @api private
+        # @since 0.1.0
+        def upsert(rows)
+          if db.database_type == :mysql
+            dataset.on_duplicate_key_update(:key, :value, :byte_size, :created_at).multi_insert(rows)
+          else
+            excluded = %i[key value byte_size created_at].to_h { |column| [column, Sequel[:excluded][column]] }
+            dataset.insert_conflict(target: :key_hash, update: excluded).multi_insert(rows)
+          end
+        end
+
+        # @api private
+        # @since 0.1.0
+        def replace(hash, key, data)
+          dataset.where(key_hash: hash).update(row(key, data, @clock.call).except(:key_hash))
+          true
+        end
+
+        # @return [Boolean] false when another process inserted the row first
+        #
+        # @api private
+        # @since 0.1.0
+        def insert(key, data)
+          db.transaction(savepoint: true) { dataset.insert(row(key, data, @clock.call)) }
+          true
+        rescue Sequel::UniqueConstraintViolation
+          false
+        end
+
+        # SQLite has no row locks: take the write lock up front, so two increments cannot both
+        # read the old value.
+        #
+        # @api private
+        # @since 0.1.0
+        def lock_options
+          db.database_type == :sqlite ? {mode: :immediate} : {}
+        end
+
+        # Counts writes, and starts an expiry pass every `expire_every` of them.
+        #
+        # @api private
+        # @since 0.1.0
+        def wrote(count)
+          due = @lock.synchronize do
+            @writes += count
+            next false if @writes < @expire_every
+
+            @writes = 0
+            true
+          end
+          return unless due
+
+          @expiry_mode == :inline ? cleanup : expire_in_background
+        end
+
+        # @api private
+        # @since 0.1.0
+        def expire_in_background
+          @lock.synchronize do
+            return if @expiring&.alive?
+
+            @expiring = Thread.new do
+              cleanup
+            rescue StandardError => exception
+              @on_error.call(exception)
+            end
+          end
+        end
+      end
+    end
+  end
+end

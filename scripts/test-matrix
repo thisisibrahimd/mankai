@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Runs the SQL gems' specs (mankai-jobs-sql, mankai-cache-sql) on SQLite and on every database
+# `scripts/db-matrix list` names (start them with `make db/up`). Prints one line per gem and
+# database; fails if any run fails.
+set -uo pipefail
+
+root=$(pwd)
+log_dir=${MATRIX_LOG_DIR:-$root/tmp/matrix}
+mkdir -p "$log_dir"
+
+status=0
+while read -r name url; do
+  for gem in mankai-jobs-sql mankai-cache-sql; do
+    log="$log_dir/$gem-$name.log"
+    (cd "gems/$gem" && DATABASE_URL="$url" bundle exec rspec > "$log" 2>&1) || status=1
+    echo "$gem on $name: $(grep -E 'examples,|error occurred' "$log" | tail -1) (log: $log)"
+  done
+done < <(echo "sqlite"; "$root/scripts/db-matrix" list)
+exit $status

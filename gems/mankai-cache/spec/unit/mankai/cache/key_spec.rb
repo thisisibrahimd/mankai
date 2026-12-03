@@ -1,0 +1,37 @@
+# frozen_string_literal: true
+
+RSpec.describe Mankai::Cache::Key do
+  describe ".expand" do
+    it "turns simple values into strings" do
+      expect(described_class.expand("a")).to eq("a")
+      expect(described_class.expand(:a)).to eq("a")
+      expect(described_class.expand(12)).to eq("12")
+      expect(described_class.expand(nil)).to eq("")
+      expect(described_class.expand(Date.new(2026, 1, 2))).to eq("2026-01-02")
+      expect(described_class.expand(Time.utc(2026, 1, 2, 3, 4, 5.5r))).to eq("20260102030405500000")
+    end
+
+    it "joins arrays and sorted hashes" do
+      expect(described_class.expand(["books", 1, [:en]])).to eq("books/1/en")
+      expect(described_class.expand({page: 2, locale: "en"})).to eq("locale=en/page=2")
+    end
+
+    it "uses cache_key" do
+      expect(described_class.expand(["views", CacheSpecHelpers::Book.new(3, Time.now)])).to eq("views/books/3")
+    end
+
+    it "refuses objects without a cache key" do
+      expect { described_class.expand(Object.new) }.to raise_error(Mankai::Cache::InvalidKeyError, /cache_key/)
+    end
+  end
+
+  describe ".version" do
+    it "joins the versions of the parts that have one" do
+      first = CacheSpecHelpers::Book.new(1, Time.at(100))
+      second = CacheSpecHelpers::Book.new(2, Time.at(200))
+      expect(described_class.version(["list", first, second])).to eq("100/200")
+      expect(described_class.version(["list"])).to be_nil
+      expect(described_class.version("a")).to be_nil
+    end
+  end
+end

@@ -1,0 +1,27 @@
+# frozen_string_literal: true
+
+# The table for mankai-cache-sql. This migration is yours: adapt it as needed.
+#
+# It is idempotent: an existing table is left alone, so running it twice (or having two copies
+# of it) does no harm.
+<%= migration_dsl %>.migration do
+  up do
+    create_table? :<%= table %> do
+      primary_key :id, type: :Bignum
+      # The first 8 bytes of the key's SHA-256 digest: entries are found by this, so the index
+      # stays small however long keys are.
+      Bignum :key_hash, null: false
+      File :key, null: false
+      # Up to 16 MB on MySQL and MariaDB; unlimited elsewhere.
+      File :value, null: false, size: :medium
+      Integer :byte_size, null: false
+      Time :created_at, null: false
+
+      index :key_hash, unique: true
+    end
+  end
+
+  down do
+    drop_table? :<%= table %>
+  end
+end

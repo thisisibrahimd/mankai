@@ -1,0 +1,124 @@
+# frozen_string_literal: true
+
+require "dry/monads"
+
+module Mankai
+  module Jobs
+    # The public API for enqueuing jobs. In a Hanami app, inject it as Deps["queue.enqueuer"].
+    #
+    #   enqueuer.call("jobs.send_welcome", {user_id: 1})
+    #   enqueuer.call("jobs.send_welcome", {user_id: 1}, wait: 60, queue: "low")
+    #   enqueuer.call_many([["jobs.send_welcome", {user_id: 1}], ["jobs.send_welcome", {user_id: 2}]])
+    #
+    # Before a job is pushed, its `before_enqueue` callbacks run, then the enqueue middleware.
+    # Each may cancel the enqueue by returning a Failure, or return a changed Envelope (to add
+    # metadata, say). After a successful push, the job's `after_enqueue` callbacks run.
+    #
+    # Returns a Result rather than raising, so callers decide what an enqueue failure means.
+    #
+    # @api public
+    # @since 0.1.0
+    class Enqueuer
+      include Dry::Monads[:result]
+
+      attr_reader :builder, :backend, :middleware, :instrumenter
+
+      # @param middleware [Array<#call>] objects called with an Envelope, returning an Envelope,
+      #   a Success(Envelope), or a Failure to cancel
+      #
+      # @api public
+      # @since 0.1.0
+      def initialize(builder:, backend:, middleware: [], instrumenter: Instrumenter::NULL)
+        @builder = builder
+        @backend = backend
+        @middleware = middleware.to_a.freeze
+        @instrumenter = instrumenter
+      end
+
+      # @return [Dry::Monads::Result] Success(Envelope), or Failure (see EnvelopeBuilder#call),
+      #   Failure[:cancelled, value] when a callback or middleware cancelled it,
+      #   Failure[:duplicate, existing_job_id] when a unique job like it already exists, or
+      #   Failure[:backend_error, exception] when the backend raised
+      #
+      # @api public
+      # @since 0.1.0
+      def call(job_key, args = {}, **options)
+        builder.call(job_key, args, **options).bind do |envelope|
+          job = builder.registry.fetch(envelope.job)
+          prepare(job, envelope).bind do |prepared|
+            push { instrumenter.instrument(:enqueue, envelope: prepared) { backend.push(prepared) } }.bind do |pushed|
+              next Failure[:duplicate, pushed.existing_id] if pushed.is_a?(Unique::Duplicate)
+
+              Success(after_enqueue(job, pushed))
+            end
+          end
+        end
+      end
+
+      # Enqueues several jobs in one backend call. Nothing is enqueued if any request is invalid
+      # or cancelled. Unique jobs that already exist are skipped: they appear in the result as
+      # Unique::Duplicate (with `envelope` and `existing_id`) instead of an Envelope.
+      #
+      # @param requests [Array<Array>] each is [job_key, args] or [job_key, args, options]
+      # @return [Dry::Monads::Result] Success(Array<Envelope, Unique::Duplicate>) or the first Failure
+      #
+      # @api public
+      # @since 0.1.0
+      def call_many(requests) # rubocop:disable Metrics/AbcSize
+        prepared = []
+        requests.each do |job_key, args = {}, options = {}|
+          result = builder.call(job_key, args, **options).bind do |envelope|
+            job = builder.registry.fetch(envelope.job)
+            prepare(job, envelope).fmap { |prepared| [job, prepared] }
+          end
+          return result if result.failure?
+
+          prepared << result.value!
+        end
+
+        envelopes = prepared.map(&:last)
+        push { instrumenter.instrument(:enqueue_many, envelopes: envelopes) { backend.push_many(envelopes) } }
+          .fmap { |pushed|
+          prepared.zip(pushed).map { |(job, _), result|
+            result.is_a?(Envelope) ? after_enqueue(job, result) : result
+          }
+        }
+      end
+
+      private
+
+      # @api private
+      # @since 0.1.0
+      def prepare(job, envelope)
+        steps = job.class.callbacks(:before_enqueue).map { |callback| ->(env) { callback.call(job, env) } } + middleware
+
+        steps.reduce(Success(envelope)) do |result, step|
+          result.bind do |current|
+            outcome = step.call(current)
+            case outcome
+            when Dry::Monads::Result::Failure then Failure[:cancelled, outcome.failure]
+            when Dry::Monads::Result::Success then outcome.value!.is_a?(Envelope) ? outcome : Success(current)
+            when Envelope then Success(outcome)
+            else Success(current)
+            end
+          end
+        end
+      end
+
+      # @api private
+      # @since 0.1.0
+      def after_enqueue(job, envelope)
+        job.class.callbacks(:after_enqueue).each { |callback| callback.call(job, envelope) }
+        envelope
+      end
+
+      # @api private
+      # @since 0.1.0
+      def push
+        Success(yield)
+      rescue StandardError => exception
+        Failure[:backend_error, exception]
+      end
+    end
+  end
+end

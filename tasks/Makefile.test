@@ -1,0 +1,36 @@
+# Test targets. The SQL specs use SQLite unless DATABASE_URL is set, e.g.
+#   make test/sql DATABASE_URL=postgres:///mankai_jobs_test
+#   make test/sql DATABASE_URL=trilogy://root@127.0.0.1:3306/mankai_jobs_test
+
+DATABASE_URL ?=
+DEMO_DATABASE_URL ?= postgres:///demo_app_test
+RSPEC_ARGS ?=
+
+.PHONY: test/all test/core test/sql test/cache test/cache-sql test/demo test/matrix
+
+## Run every gem's specs (SQL on SQLite unless DATABASE_URL is set)
+test/all: test/core test/sql test/cache test/cache-sql
+
+## Run the mankai-jobs specs
+test/core:
+	@cd gems/mankai-jobs && $(BUNDLE) exec rspec $(RSPEC_ARGS)
+
+## Run the mankai-jobs-sql specs against DATABASE_URL (default: SQLite)
+test/sql:
+	@cd gems/mankai-jobs-sql && DATABASE_URL="$(DATABASE_URL)" $(BUNDLE) exec rspec $(RSPEC_ARGS)
+
+## Run the mankai-cache specs
+test/cache:
+	@cd gems/mankai-cache && $(BUNDLE) exec rspec $(RSPEC_ARGS)
+
+## Run the mankai-cache-sql specs against DATABASE_URL (default: SQLite)
+test/cache-sql:
+	@cd gems/mankai-cache-sql && DATABASE_URL="$(DATABASE_URL)" $(BUNDLE) exec rspec $(RSPEC_ARGS)
+
+## Run the demo app's specs (needs PostgreSQL at DEMO_DATABASE_URL)
+test/demo:
+	@cd examples/demo_app && DATABASE_URL="$(DEMO_DATABASE_URL)" $(BUNDLE) exec rspec $(RSPEC_ARGS)
+
+## Run both SQL gems' specs on every database started by db/up (see tasks/Makefile.db)
+test/matrix:
+	@scripts/test-matrix

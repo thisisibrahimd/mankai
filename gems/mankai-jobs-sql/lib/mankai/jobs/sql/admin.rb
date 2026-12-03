@@ -1,0 +1,229 @@
+# frozen_string_literal: true
+
+require "json"
+require "time"
+
+module Mankai
+  module Jobs
+    module SQL
+      # Inspecting and managing jobs and queues: pausing queues, retrying or discarding failed
+      # jobs, deleting finished ones, and counts. Backs the admin methods of SQL::Backend.
+      #
+      # @api private
+      # @since 0.1.0
+      class Admin
+        # Job states that have their own table.
+        #
+        # @api private
+        # @since 0.1.0
+        EXECUTION_TABLES = %i[ready scheduled claimed blocked failed].freeze
+
+        # @param store [Store] dispatches retried jobs and releases concurrency slots
+        #
+        # @api private
+        # @since 0.1.0
+        def initialize(database:, store:)
+          @database = database
+          @store = store
+        end
+
+        # @api private
+        # @since 0.1.0
+        def pause(queue)
+          table(:pauses).insert(queue: queue.to_s, created_at: @database.now)
+        rescue Sequel::UniqueConstraintViolation
+          nil
+        end
+
+        # @api private
+        # @since 0.1.0
+        def resume(queue)
+          table(:pauses).where(queue: queue.to_s).delete
+        end
+
+        # @return [Array<Hash>] failed jobs with their error, newest first
+        #
+        # @api private
+        # @since 0.1.0
+        def failed_jobs(limit: 100)
+          records = @database.tables[:records]
+          failed = @database.tables[:failed]
+          table(:failed).join(records, id: :job_id)
+            .select_all(records).select_append(Sequel[failed][:error])
+            .reverse(Sequel[failed][:id]).limit(limit).all
+            .map { |row| row.merge(error: JSON.parse(row[:error])) }
+        end
+
+        # Dispatches failed jobs again (as if newly enqueued, keeping their attempt count).
+        #
+        # @return [Integer] how many jobs were retried
+        #
+        # @api private
+        # @since 0.1.0
+        def retry_failed(job_ids)
+          @database.transaction do
+            ids = table(:failed).where(job_id: job_ids).select_map(:job_id)
+            table(:failed).where(job_id: ids).delete
+            table(:records).where(id: ids).update(scheduled_at: nil, semaphore_id: nil, updated_at: @database.now)
+            @store.dispatch(table(:records).where(id: ids).all.map { |row| Record.new(row) })
+            ids.size
+          end
+        end
+
+        # Deletes failed jobs.
+        #
+        # @api private
+        # @since 0.1.0
+        def discard_failed(job_ids)
+          ids = table(:failed).where(job_id: job_ids).select_map(:job_id)
+          table(:records).where(id: ids).delete
+        end
+
+        # Deletes finished jobs (and recurring run markers for deleted jobs) in batches.
+        #
+        # @param queue [String, nil] only this queue
+        # @param excluding_queues [Array<String>] skip these queues
+        # @return [Integer] how many job records were deleted
+        #
+        # @api private
+        # @since 0.1.0
+        def clear_finished(older_than:, queue: nil, excluding_queues: [], batch_size: 500)
+          scope = table(:records).where(Sequel[:finished_at] < older_than)
+          scope = scope.where(queue: queue.to_s) if queue
+          scope = scope.exclude(queue: excluding_queues.map(&:to_s)) if excluding_queues.any?
+
+          total = 0
+          loop do
+            ids = scope.limit(batch_size).select_map(:id)
+            break if ids.empty?
+
+            total += table(:records).where(id: ids).delete
+          end
+          table(:recurring_runs).exclude(job_id: table(:records).select(:id)).delete
+          total
+        end
+
+        # Deletes finished jobs older than each queue's retention.
+        #
+        # @param retention [Hash{String => Integer, nil}] seconds to keep finished jobs, per queue
+        #   name; "*" covers every queue not listed; nil keeps a queue's jobs forever
+        # @return [Integer] how many job records were deleted
+        #
+        # @api private
+        # @since 0.1.0
+        def apply_retention(retention, batch_size: 500)
+          current = @database.now
+          named = retention.keys.map(&:to_s) - ["*"]
+          total = retention.sum do |queue, seconds|
+            next 0 if seconds.nil? || queue.to_s == "*"
+
+            clear_finished(older_than: current - seconds, queue: queue, batch_size: batch_size)
+          end
+          if (everything = retention["*"])
+            total += clear_finished(older_than: current - everything, excluding_queues: named, batch_size: batch_size)
+          end
+          @database.event(:apply_retention, size: total) if total.positive?
+          total
+        end
+
+        # One job, by id, whatever its state.
+        #
+        # @return [Hash, nil] {id:, job:, queue:, priority:, state:, attempts:, args:, metadata:,
+        #   enqueued_at:, scheduled_at:, finished_at:, output:, error:}; state is one of :ready,
+        #   :scheduled, :claimed, :blocked, :failed, :succeeded, :discarded
+        #
+        # @api private
+        # @since 0.1.0
+        def job(id) # rubocop:disable Metrics/AbcSize
+          row = table(:records).where(uuid: id.to_s).first
+          return unless row
+
+          record = Record.new(row)
+          failed = table(:failed).where(job_id: record.id).first
+          {
+            id: record.uuid, job: record.job, queue: record.queue, priority: record.priority,
+            state: state_of(record, failed), attempts: record.attempts,
+            args: JSON.parse(record.args), metadata: JSON.parse(record.metadata || "{}"),
+            enqueued_at: record.enqueued_at, scheduled_at: record.scheduled_at, finished_at: record.finished_at,
+            output: record.output && JSON.parse(record.output),
+            error: failed && JSON.parse(failed[:error])
+          }
+        end
+
+        # Queues with ready jobs, or paused.
+        #
+        # @return [Array<Hash>] {name:, size:, latency:, paused:}; latency is how long (seconds)
+        #   the oldest ready job has waited
+        #
+        # @api private
+        # @since 0.1.0
+        def queues
+          current = @database.now
+          paused = @store.paused_queues
+          rows = table(:ready).group_and_count(:queue).select_append { min(:created_at).as(:oldest) }.all
+          found = rows.map do |row|
+            {name: row[:queue], size: row[:count], latency: latency(row[:oldest], current),
+             paused: paused.include?(row[:queue])}
+          end
+          idle = paused - found.map { |queue| queue[:name] }
+          found.concat(idle.map { |queue| {name: queue, size: 0, latency: 0, paused: true} })
+          found.sort_by { |queue| queue[:name] }
+        end
+
+        # Deletes the ready jobs of a queue, releasing their concurrency slots.
+        #
+        # @return [Integer] how many jobs were deleted
+        #
+        # @api private
+        # @since 0.1.0
+        def clear_queue(queue, batch_size: 500)
+          total = 0
+          loop do
+            ready_ids = table(:ready).where(queue: queue.to_s).limit(batch_size).select(:job_id)
+            records = table(:records).where(id: ready_ids).all.map { |row| Record.new(row) }
+            break if records.empty?
+
+            total += table(:records).where(id: records.map(&:id)).delete
+            records.each { |record| @store.release_concurrency(record) }
+          end
+          total
+        end
+
+        # @return [Hash{Symbol => Integer}] how many jobs are in each state
+        #
+        # @api private
+        # @since 0.1.0
+        def counts
+          EXECUTION_TABLES.to_h { |name| [name, table(name).count] }
+            .merge(finished: table(:records).exclude(finished_at: nil).count)
+        end
+
+        private
+
+        # @api private
+        # @since 0.1.0
+        def state_of(record, failed)
+          return record.outcome.to_sym if record.finished_at
+          return :failed if failed
+
+          %i[claimed ready scheduled blocked].find { |state| table(state).where(job_id: record.id).any? } || :unknown
+        end
+
+        # Seconds since `oldest` (which SQLite returns as a String).
+        #
+        # @api private
+        # @since 0.1.0
+        def latency(oldest, now)
+          oldest = Time.parse(oldest) if oldest.is_a?(String)
+          oldest ? (now - oldest).clamp(0, nil) : 0
+        end
+
+        # @api private
+        # @since 0.1.0
+        def table(name)
+          @database.table(name)
+        end
+      end
+    end
+  end
+end

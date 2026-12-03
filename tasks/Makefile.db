@@ -1,0 +1,22 @@
+# Database servers for the SQL test matrix, run in Docker. The versions are the latest patch of
+# each PostgreSQL major, and the latest two majors of MySQL and MariaDB.
+
+DB_POSTGRES_VERSIONS ?= 16.16 17.12 18.7 19.0
+DB_MYSQL_VERSIONS ?= 9.7.4 26.10.0
+DB_MARIADB_VERSIONS ?= 12.3.4 13.1.2
+
+export DB_POSTGRES_VERSIONS DB_MYSQL_VERSIONS DB_MARIADB_VERSIONS
+
+.PHONY: db/up db/down db/list
+
+## Start the test matrix's database containers
+db/up:
+	@scripts/db-matrix up
+
+## Stop and remove the test matrix's database containers
+db/down:
+	@scripts/db-matrix down
+
+## List the matrix's databases and their DATABASE_URLs
+db/list:
+	@scripts/db-matrix list

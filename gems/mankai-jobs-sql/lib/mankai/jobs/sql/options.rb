@@ -1,0 +1,155 @@
+# frozen_string_literal: true
+
+require "dry/schema"
+
+module Mankai
+  module Jobs
+    module SQL
+      # Validates and fills in defaults for the backend options given in the provider's
+      # `backend_options` setting.
+      #
+      # @api private
+      # @since 0.1.0
+      module Options
+        # @api private
+        # @since 0.1.0
+        WORKER_DEFAULTS = {queues: ["*"], threads: 3, processes: 1, polling_interval: 0.1}.freeze
+        # @api private
+        # @since 0.1.0
+        DISPATCHER_DEFAULTS = {polling_interval: 1, batch_size: 500, concurrency_maintenance_interval: 600}.freeze
+
+        # Lifecycle hooks: each is called with the process (in that process) when it starts or stops.
+        #
+        # @api private
+        # @since 0.1.0
+        HOOKS = %i[
+          supervisor_start supervisor_stop worker_start worker_stop
+          dispatcher_start dispatcher_stop scheduler_start scheduler_stop
+        ].freeze
+
+        # @api private
+        # @since 0.1.0
+        DEFAULTS = {
+          gateway: "db.gateway",
+          table_prefix: "jobs_",
+          preserve_finished: true,
+          in_transaction: :join,
+          heartbeat_interval: 60,
+          alive_threshold: 300,
+          shutdown_timeout: 5,
+          workers: [WORKER_DEFAULTS],
+          dispatchers: [DISPATCHER_DEFAULTS],
+          scheduler: true,
+          dynamic_recurring_tasks: false,
+          recurring_reload_interval: 5,
+          silence_polling: true,
+          fork_boot_timeout: 300,
+          retention: {},
+          retention_interval: 600,
+          hooks: {}
+        }.freeze
+
+        Schema = Dry::Schema.define do
+          optional(:gateway)
+          optional(:table_prefix).filled(:string)
+          optional(:preserve_finished).filled(:bool)
+          optional(:in_transaction).filled(:symbol, included_in?: %i[join after_commit raise])
+          optional(:heartbeat_interval).filled(:integer, gt?: 0)
+          optional(:alive_threshold).filled(:integer, gt?: 0)
+          optional(:shutdown_timeout).filled(:integer, gteq?: 0)
+          optional(:workers).array(:hash) do
+            optional(:queues).array(:string)
+            optional(:threads).filled(:integer, gt?: 0)
+            optional(:processes).filled(:integer, gt?: 0)
+            optional(:polling_interval).filled(:float, gt?: 0)
+          end
+          optional(:dispatchers).array(:hash) do
+            optional(:polling_interval).filled(:float, gt?: 0)
+            optional(:batch_size).filled(:integer, gt?: 0)
+            optional(:concurrency_maintenance_interval).filled(:integer, gt?: 0)
+          end
+          optional(:scheduler).filled(:bool)
+          optional(:dynamic_recurring_tasks).filled(:bool)
+          optional(:recurring_reload_interval).filled(:integer, gt?: 0)
+          optional(:silence_polling).filled(:bool)
+          optional(:fork_boot_timeout).filled(:integer, gt?: 0)
+          optional(:retention).value(:hash)
+          optional(:retention_interval).filled(:integer, gt?: 0)
+          optional(:hooks).filled(:hash)
+        end
+
+        module_function
+
+        # @return [Hash] options with defaults
+        # @raise [ConfigurationError]
+        #
+        # @api private
+        # @since 0.1.0
+        def call(options)
+          options = coerce_numbers(options)
+          result = Schema.call(options)
+          raise ConfigurationError, "invalid mankai-jobs-sql options: #{result.errors.to_h}" if result.failure?
+
+          values = DEFAULTS.merge(result.to_h)
+          values[:hooks] = normalize_hooks(values[:hooks])
+          values[:retention] = normalize_retention(values[:retention])
+          values.merge(
+            workers: values[:workers].map { |worker| WORKER_DEFAULTS.merge(worker) },
+            dispatchers: values[:dispatchers].map { |dispatcher| DISPATCHER_DEFAULTS.merge(dispatcher) }
+          )
+        end
+
+        # {worker_start: callable or [callables]} -> {worker_start: [callables]}
+        #
+        # @api private
+        # @since 0.1.0
+        def normalize_hooks(hooks)
+          unknown = hooks.keys.map(&:to_sym) - HOOKS
+          raise ConfigurationError, "unknown hooks #{unknown.inspect}; use #{HOOKS.inspect}" if unknown.any?
+
+          hooks.to_h do |name, callables|
+            callables = Array(callables)
+            raise ConfigurationError, "hook #{name} must be callable" unless callables.all? { |callable|
+              callable.respond_to?(:call)
+            }
+
+            [name.to_sym, callables]
+          end
+        end
+
+        # {"mailers" => 3600, "*" => 86_400, audit: nil} -> String keys; positive seconds or nil.
+        #
+        # @api private
+        # @since 0.1.0
+        def normalize_retention(retention)
+          retention.to_h do |queue, seconds|
+            unless seconds.nil? || (seconds.is_a?(Numeric) && seconds.positive?)
+              raise ConfigurationError,
+                "retention for #{queue.inspect} must be a positive number of seconds, or nil to keep forever"
+            end
+
+            [queue.to_s, seconds]
+          end
+        end
+
+        # Polling intervals are often written as integers; accept them.
+        #
+        # @api private
+        # @since 0.1.0
+        def coerce_numbers(options)
+          options = options.dup
+          %i[workers dispatchers].each do |kind|
+            next unless options[kind].is_a?(Array)
+
+            options[kind] = options[kind].map do |process|
+              process = process.to_h.transform_keys(&:to_sym)
+              process[:polling_interval] = process[:polling_interval].to_f if process[:polling_interval].is_a?(Integer)
+              process
+            end
+          end
+          options
+        end
+      end
+    end
+  end
+end

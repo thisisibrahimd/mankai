@@ -1,0 +1,184 @@
+# frozen_string_literal: true
+
+require "digest"
+require "json"
+
+module Mankai
+  module Jobs
+    # Unique jobs: at most one job per unique key is waiting, running or retrying at a time.
+    #
+    # Declared on a job with its `unique` setting:
+    #
+    #   config.unique = {}                              # one per distinct set of arguments
+    #   config.unique = {by: :user_id}                  # one per user
+    #   config.unique = {by: [:user_id, :kind], period: 3600} # one per user and kind per hour
+    #   config.unique = {by: [], queue: true}           # one per queue
+    #
+    # - `by`: `:args` (all arguments, the default), an argument name, a list of names (`[]` for
+    #   none), or a callable that receives the (symbol-keyed) arguments and returns a value
+    # - `queue`: true to also tell jobs apart by queue
+    # - `period`: seconds. Without it, a job stops counting once it succeeds, fails or is
+    #   discarded. With it, a job that succeeded keeps counting until the period (aligned to
+    #   multiples of `period` since the Unix epoch, counted from when it was enqueued) ends.
+    #
+    # Enqueuing a duplicate returns Failure[:duplicate, id_of_existing_job]. Enforcement is up to
+    # the backend: the memory, inline, async and SQL backends enforce it.
+    #
+    # @api public
+    # @since 0.1.0
+    module Unique
+      # @api private
+      # @since 0.1.0
+      Rule = Data.define(:by, :queue, :period) do
+        # @api private
+        # @since 0.1.0
+        def self.from(value)
+          case value
+          when nil, false then nil
+          when true then from({})
+          when Rule then value
+          when Hash
+            unknown = value.keys - %i[by queue period]
+            raise ConfigurationError, "unknown unique options: #{unknown.join(", ")}" if unknown.any?
+
+            new(by: value.fetch(:by, :args), queue: value.fetch(:queue, false), period: value[:period])
+          else
+            raise ConfigurationError, "unique must be a Hash, got #{value.class}"
+          end
+        end
+
+        # @api private
+        # @since 0.1.0
+        def initialize(by:, queue:, period:) # rubocop:disable Metrics/PerceivedComplexity
+          valid_by = by == :args || by.is_a?(Symbol) || by.respond_to?(:call) || (by.is_a?(Array) && by.all?(Symbol))
+          unless valid_by
+            raise ConfigurationError,
+              "unique :by must be :args, an argument name, a list of names or a callable"
+          end
+          raise ConfigurationError, "unique :queue must be true or false" unless [true, false].include?(queue)
+          unless period.nil? || (period.is_a?(Numeric) && period.positive?)
+            raise ConfigurationError, "unique :period must be a positive number of seconds"
+          end
+
+          super
+        end
+
+        # @param request [LockRequest]
+        # @return [Lock]
+        #
+        # @api private
+        # @since 0.1.0
+        def lock_for(request)
+          parts = {"job" => request.job_key, "by" => selection(request.args, request.serialized_args)}
+          parts["queue"] = request.queue if queue
+          parts["period"] = (request.now.to_r / period).floor if period
+          Lock.new(key: Digest::SHA256.hexdigest(JSON.generate(canonical(parts))), period: period)
+        end
+
+        private
+
+        # @api private
+        # @since 0.1.0
+        def selection(args, serialized_args)
+          case by
+          when :args then serialized_args
+          when Symbol then serialized_args.fetch(by.to_s) {
+            raise ConfigurationError, "unique argument #{by.inspect} is missing"
+          }
+          when Array then by.to_h { |name| [name.to_s, serialized_args[name.to_s]] }
+          else Serializer.default.dump({"value" => by.call(args)})["value"]
+          end
+        end
+
+        # Sorts hash keys so equal arguments always give the same key.
+        #
+        # @api private
+        # @since 0.1.0
+        def canonical(value)
+          case value
+          when Hash then value.keys.sort.to_h { |key| [key, canonical(value[key])] }
+          when Array then value.map { |item| canonical(item) }
+          else value
+          end
+        end
+      end
+
+      # The concrete uniqueness carried by an enqueued job. `key` is a SHA-256 hex digest.
+      #
+      # @api public
+      # @since 0.1.0
+      Lock = Data.define(:key, :period) do
+        # Whether a job that ended this way stops blocking duplicates.
+        #
+        # @api public
+        # @since 0.1.0
+        def released_by?(status)
+          !(status == :succeeded && period)
+        end
+      end
+
+      # Returned by a backend's push in place of an Envelope when an equal job already exists.
+      #
+      # @api public
+      # @since 0.1.0
+      Duplicate = Data.define(:envelope, :existing_id)
+
+      # Thread-safe in-memory bookkeeping, for backends that keep jobs in memory.
+      #
+      # @api public
+      # @since 0.1.0
+      class Locks
+        # @api public
+        # @since 0.1.0
+        def initialize
+          @held = {}
+          @mutex = Mutex.new
+        end
+
+        # @return [Duplicate, nil] nil when the envelope now holds its key (or has none)
+        #
+        # @api public
+        # @since 0.1.0
+        def acquire(envelope)
+          lock = envelope.unique
+          return unless lock
+
+          @mutex.synchronize do
+            existing = @held[lock.key]
+            return if existing == envelope.id # a retry of the job holding the key
+            return Duplicate.new(envelope: envelope, existing_id: existing) if existing
+
+            @held[lock.key] = envelope.id
+          end
+          nil
+        end
+
+        # @api public
+        # @since 0.1.0
+        def release(envelope, status)
+          lock = envelope.unique
+          return unless lock&.released_by?(status)
+
+          @mutex.synchronize { @held.delete(lock.key) if @held[lock.key] == envelope.id }
+        end
+
+        # Releases the key of a job that ran, per its outcome. A retry keeps the key, unless the
+        # job will not run again (`retries: false`, e.g. inline jobs), which counts as a failure.
+        #
+        # @api public
+        # @since 0.1.0
+        def finish(envelope, outcome, retries: true)
+          return release(envelope, outcome.status) unless outcome.retry?
+
+          release(envelope, :failed) unless retries
+        end
+
+        # @api public
+        # @since 0.1.0
+        def clear
+          @mutex.synchronize { @held.clear }
+        end
+      end
+    end
+  end
+end

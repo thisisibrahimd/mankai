@@ -1,0 +1,558 @@
+# frozen_string_literal: true
+
+require "forwardable"
+require "json"
+
+module Mankai
+  module Jobs
+    module SQL
+      # The job state machine of mankai-jobs-sql: enqueuing, claiming, finishing and dispatching
+      # jobs. Processes and the backend call this, and the classes it hands out for the rest:
+      # #processes (the process registry), #admin (inspecting and managing jobs and queues) and
+      # #recurring_tasks (recurring tasks added at runtime).
+      #
+      # A job's state is the execution table its row is in (ready, scheduled, claimed, blocked,
+      # failed), or finished_at on the record. Moving a job is "delete from one, insert into
+      # another" inside a transaction, which keeps the table workers poll small.
+      #
+      # @api private
+      # @since 0.1.0
+      class Store
+        extend Forwardable
+
+        # What to do when enqueuing while the caller has a transaction open on the same database.
+        #
+        # @api private
+        # @since 0.1.0
+        IN_TRANSACTION_MODES = %i[join after_commit raise].freeze
+
+        attr_reader :database, :semaphores, :processes, :admin, :recurring_tasks
+
+        def_delegators :database, :db, :tables, :clock, :instrumenter, :table, :transaction
+
+        # @param instrumenter [Mankai::Jobs::Instrumenter] receives "mankai.jobs.sql.*" events
+        #
+        # @api private
+        # @since 0.1.0
+        def initialize(db:, tables: Tables.new, clock: -> { Time.now.utc }, preserve_finished: true,
+                       in_transaction: :join, instrumenter: Instrumenter::NULL)
+          unless IN_TRANSACTION_MODES.include?(in_transaction)
+            raise ConfigurationError, "in_transaction must be one of #{IN_TRANSACTION_MODES.inspect}"
+          end
+
+          @database = Database.new(db: db, tables: tables, clock: clock, instrumenter: instrumenter)
+          @preserve_finished = preserve_finished
+          @in_transaction = in_transaction
+          @semaphores = Semaphores.new(db: db, table: tables[:semaphores], clock: clock)
+          @processes = ProcessRegistry.new(database: database, store: self)
+          @admin = Admin.new(database: database, store: self)
+          @recurring_tasks = RecurringTasks.new(database: database)
+        end
+
+        # -- Enqueuing ----------------------------------------------------------------------------
+
+        # Stores envelopes and makes each ready, scheduled or blocked.
+        #
+        # If the caller already has a transaction open on this database:
+        # - :join (default): the jobs commit or roll back with the caller's transaction
+        # - :after_commit: the jobs are written after the caller's transaction commits (and are
+        #   lost if the process dies in between)
+        # - :raise: raise, to catch code that would silently depend on either behaviour
+        #
+        # A unique job whose key is taken is not stored; it comes back as a Unique::Duplicate.
+        # (With :after_commit, duplicates are found only after the commit, and dropped silently.)
+        #
+        # @api private
+        # @since 0.1.0
+        def push_many(envelopes)
+          return envelopes if envelopes.empty?
+
+          if db.in_transaction?
+            case @in_transaction
+            when :raise
+              raise Error, "enqueuing inside an open transaction (in_transaction: :raise)"
+            when :after_commit
+              db.after_commit { write(envelopes) }
+              return envelopes
+            end
+          end
+
+          _, duplicates = write(envelopes)
+          envelopes.map do |envelope|
+            if duplicates.key?(envelope.id)
+              Unique::Duplicate.new(envelope: envelope,
+                existing_id: duplicates[envelope.id])
+            else
+              envelope
+            end
+          end
+        end
+
+        # Stores a recurring task's job unless that task already ran for run_at.
+        #
+        # @return [Boolean] false if another scheduler already enqueued this run
+        #
+        # @api private
+        # @since 0.1.0
+        def push_recurring(envelope, task_key:, run_at:)
+          transaction do
+            job_ids, = write([envelope])
+            table(:recurring_runs).insert(task_key: task_key, run_at: run_at, job_id: job_ids.first, created_at: now)
+          end
+          event(:enqueue_recurring, task: task_key, run_at: run_at, enqueued: true)
+          true
+        rescue Sequel::UniqueConstraintViolation
+          event(:enqueue_recurring, task: task_key, run_at: run_at, enqueued: false)
+          false
+        end
+
+        # -- Claiming and finishing ---------------------------------------------------------------
+
+        # Claims up to `limit` ready jobs for a worker process, in queue order, then priority.
+        #
+        # `queues` entries are exact names, prefixes ending in "*", or "*" for all queues.
+        # Paused queues are skipped.
+        #
+        # @return [Array<Record>] claimed job records
+        #
+        # @api private
+        # @since 0.1.0
+        def claim(queues, limit, process_id)
+          return [] if limit <= 0
+
+          job_ids = []
+          ready_datasets(queues).each do |dataset|
+            break if limit <= 0
+
+            claimed = claim_from(dataset, limit, process_id)
+            limit -= claimed.size
+            job_ids.concat(claimed)
+          end
+          return [] if job_ids.empty?
+
+          event(:claim, process_id: process_id, size: job_ids.size)
+          # Keep claim order (queue order, then priority).
+          position = job_ids.each_with_index.to_h
+          records(table(:records).where(id: job_ids)).sort_by { |record| position.fetch(record.id) }
+        end
+
+        # Records how a claimed job ended. Only the holder of the claim can finish a job: if the
+        # claim is gone (released or failed by another process), this does nothing.
+        #
+        # @param record [Record] the job record, as returned by #claim
+        # @param outcome [Mankai::Jobs::Outcome]
+        # @return [Boolean] whether this call finished the job
+        #
+        # @api private
+        # @since 0.1.0
+        def finish(record, outcome)
+          finished = transaction do
+            claim = table(:claimed).where(job_id: record.id).for_update.first
+            next false unless claim
+
+            table(:claimed).where(id: claim[:id]).delete
+            apply_outcome(record, outcome)
+            true
+          end
+
+          # Outside the transaction above, so a failure here cannot undo a finished job.
+          release_concurrency(record) if finished
+          finished
+        end
+
+        # Runs a transactional job (the block, which returns its Outcome) and, if it succeeded,
+        # marks it finished in the same transaction, so the job's own writes on this database and
+        # its completion commit together. Anything else rolls the job's writes back and leaves
+        # the claim for the caller to finish with #finish.
+        #
+        # @return [Array(Outcome, Boolean)] the outcome, and whether the job was finished here
+        #
+        # @api private
+        # @since 0.1.0
+        def finish_within_transaction(record)
+          outcome = nil
+          # Never retried: the block runs the job.
+          finished = transaction(retriable: false) do
+            outcome = yield
+            raise Sequel::Rollback unless outcome.succeeded?
+
+            claim = table(:claimed).where(job_id: record.id).for_update.first
+            # The claim was taken away (the process was pruned): undo the run, it is not ours.
+            raise Sequel::Rollback unless claim
+
+            table(:claimed).where(id: claim[:id]).delete
+            apply_outcome(record, outcome)
+            true
+          end
+
+          release_concurrency(record) if finished
+          [outcome, finished == true]
+        end
+
+        # Puts a process's claimed jobs back in ready, keeping their concurrency slots. Used when a
+        # process stops gracefully; the jobs will run again.
+        #
+        # @return [Integer] how many jobs were released
+        #
+        # @api private
+        # @since 0.1.0
+        def release_claims(process_id)
+          released = table(:claimed).where(process_id: process_id).select_map(:job_id).count do |job_id|
+            transaction do
+              claim = table(:claimed).where(job_id: job_id).for_update.first
+              next false unless claim
+
+              record = find_record(job_id)
+              table(:claimed).where(id: claim[:id]).delete
+              table(:ready).insert(record.execution_row(now))
+              true
+            end
+          end
+          event(:release_claims, process_id: process_id, size: released) if released.positive?
+          released
+        end
+
+        # Marks claimed jobs as failed, for processes that died without releasing them. These
+        # errors are recorded by another process; the job's own code never sees them.
+        #
+        # @param scope [Sequel::Dataset] claimed rows to fail
+        # @return [Integer] how many jobs were failed
+        #
+        # @api private
+        # @since 0.1.0
+        def fail_claims(scope, error)
+          info = ErrorInfo.from_exception(error)
+          failed = scope.select_map(:job_id).count do |job_id|
+            record = find_record(job_id)
+            record && finish(record, Outcome.failed(nil, info))
+          end
+          event(:fail_claims, size: failed, error: error.class.name) if failed.positive?
+          failed
+        end
+
+        # @api private
+        # @since 0.1.0
+        def fail_claims_of(process_id, error)
+          fail_claims(table(:claimed).where(process_id: process_id), error)
+        end
+
+        # Fails claims whose process row no longer exists.
+        #
+        # @api private
+        # @since 0.1.0
+        def fail_orphaned_claims
+          live = table(:processes).select(:id)
+          orphans = table(:claimed).where(Sequel.|({process_id: nil}, Sequel.~(process_id: live)))
+          fail_claims(orphans, ProcessMissingError.new("claimed by a process that no longer exists"))
+        end
+
+        # -- Dispatching scheduled and blocked jobs -----------------------------------------------
+
+        # Moves due scheduled jobs to ready (or blocked).
+        #
+        # @return [Integer] how many jobs were dispatched
+        #
+        # @api private
+        # @since 0.1.0
+        def dispatch_scheduled(batch_size: 500) # rubocop:disable Metrics/AbcSize
+          transaction do
+            current = now
+            rows = skip_locked(
+              table(:scheduled).where(Sequel[:scheduled_at] <= current)
+                .order(:scheduled_at, :priority, :job_id).limit(batch_size).select(:id, :job_id)
+            ).all
+            next 0 if rows.empty?
+
+            table(:scheduled).where(id: rows.map { |row| row[:id] }).delete
+            dispatch(records(table(:records).where(id: rows.map { |row| row[:job_id] })), now: current)
+            rows.size
+          end.tap { |size| event(:dispatch_scheduled, size: size) if size.positive? }
+        end
+
+        # Moves the next blocked job for a key to ready, if a slot is free.
+        #
+        # @return [Boolean]
+        #
+        # @api private
+        # @since 0.1.0
+        def unblock_next(concurrency_key)
+          transaction do
+            blocked = skip_locked(
+              table(:blocked).where(concurrency_key: concurrency_key).order(:priority, :job_id).limit(1)
+            ).first
+            next false unless blocked
+
+            record = find_record(blocked[:job_id])
+            semaphore_id = acquire_slot(record)
+            next false unless semaphore_id
+
+            table(:records).where(id: record.id).update(semaphore_id: semaphore_id, updated_at: now)
+            table(:blocked).where(id: blocked[:id]).delete
+            table(:ready).insert(record.execution_row(now))
+            true
+          end
+        end
+
+        # Safety net for lost releases: deletes expired semaphores and retries keys whose blocked
+        # jobs have waited past their expiry.
+        #
+        # @return [Integer] how many jobs were unblocked
+        #
+        # @api private
+        # @since 0.1.0
+        def concurrency_maintenance
+          semaphores.delete_expired
+          keys = table(:blocked).where(Sequel[:expires_at] < now).distinct.select_map(:concurrency_key)
+          keys.count { |key| unblock_next(key) }
+        end
+
+        # Queues whose jobs are not claimed.
+        #
+        # @api private
+        # @since 0.1.0
+        def paused_queues
+          table(:pauses).select_order_map(:queue)
+        end
+
+        # Puts records into scheduled, ready or blocked. Call inside a transaction.
+        #
+        # @api private
+        # @since 0.1.0
+        def dispatch(records, now: self.now)
+          due, later = records.partition { |record| record.due?(now) }
+          limited, free = due.partition(&:concurrency_limited?)
+
+          table(:scheduled).multi_insert(later.map { |record|
+            record.execution_row(now).merge(scheduled_at: record.scheduled_at)
+          })
+          table(:ready).multi_insert(free.map { |record| record.execution_row(now) })
+
+          # Sorted so concurrent dispatchers take semaphore row locks in the same order and
+          # cannot deadlock each other.
+          limited.sort_by { |record|
+            [record.concurrency_key, record.id]
+          }.each { |record| dispatch_limited(record, now) }
+        end
+
+        # Frees a finished or deleted job's concurrency slot and unblocks the next job for its key.
+        #
+        # @api private
+        # @since 0.1.0
+        def release_concurrency(record)
+          return unless record.concurrency_limited?
+
+          if record.semaphore_id
+            semaphores.release(
+              id: record.semaphore_id, limit: record.concurrency_limit, duration: record.concurrency_duration
+            )
+          end
+          unblock_next(record.concurrency_key)
+        end
+
+        private
+
+        def_delegators :database, :now, :event, :skip_locked
+        private :now, :event, :skip_locked
+
+        # @api private
+        # @since 0.1.0
+        def records(dataset)
+          dataset.all.map { |row| Record.new(row) }
+        end
+
+        # @api private
+        # @since 0.1.0
+        def find_record(id)
+          row = table(:records).where(id: id).first
+          row && Record.new(row)
+        end
+
+        # @return [Integer, nil] the semaphore id, or nil if the record's key has no free slot
+        #
+        # @api private
+        # @since 0.1.0
+        def acquire_slot(record)
+          semaphores.acquire(
+            key: record.concurrency_key, limit: record.concurrency_limit, duration: record.concurrency_duration
+          )
+        end
+
+        # @return [Array(Array<Integer, nil>, Hash)] ids of the stored records in envelope order
+        #   (nil for duplicates), and {duplicate envelope id => existing job id}
+        #
+        # @api private
+        # @since 0.1.0
+        def write(envelopes) # rubocop:disable Metrics/AbcSize, Metrics/PerceivedComplexity
+          transaction do
+            current = now
+            rows = envelopes.map { |envelope| Records.row(envelope, current) }
+            unique, plain = rows.partition { |row| row[:unique_key] }
+            # Rows only carry the newer columns they use, so group rows by their columns.
+            plain.group_by(&:keys).each_value { |group| table(:records).multi_insert(group) }
+            duplicates = insert_unique(unique)
+
+            stored = envelopes.map(&:id) - duplicates.keys
+            records = stored.empty? ? [] : records(table(:records).where(uuid: stored))
+            dispatch(records, now: current)
+            by_uuid = records.to_h { |record| [record.uuid, record.id] }
+            [envelopes.map { |envelope| by_uuid[envelope.id] }, duplicates]
+          end
+        end
+
+        # Inserts rows of unique jobs one by one, skipping those whose key is taken.
+        #
+        # @return [Hash] {duplicate envelope id => id of the job holding the key}
+        #
+        # @api private
+        # @since 0.1.0
+        def insert_unique(rows)
+          duplicates = {}
+          # In key order, so concurrent batches wait on each other's keys in the same order
+          # and cannot deadlock (an insert waits for an uncommitted row with the same key).
+          rows.sort_by { |row| row[:unique_key] }.each do |row|
+            # A savepoint, so a taken key fails this insert without aborting the transaction.
+            db.transaction(savepoint: true) { table(:records).insert(row) }
+          rescue Sequel::UniqueConstraintViolation
+            duplicates[row[:uuid]] = table(:records).where(unique_key: row[:unique_key]).get(:uuid)
+          end
+          duplicates
+        end
+
+        # @api private
+        # @since 0.1.0
+        def dispatch_limited(record, now)
+          semaphore_id = acquire_slot(record)
+
+          if semaphore_id
+            table(:records).where(id: record.id).update(semaphore_id: semaphore_id, updated_at: now)
+            table(:ready).insert(record.execution_row(now))
+          elsif record.discard_on_conflict?
+            mark_finished(record, :discarded, now)
+          else
+            table(:blocked).insert(
+              record.execution_row(now).merge(
+                concurrency_key: record.concurrency_key, expires_at: now + record.concurrency_duration
+              )
+            )
+          end
+        end
+
+        # @api private
+        # @since 0.1.0
+        def apply_outcome(record, outcome)
+          current = now
+          case outcome.status
+          when :succeeded, :discarded
+            mark_finished(record, outcome.status, current, output: outcome.output)
+          when :retry then schedule_retry(record, outcome, current)
+          when :failed then record_failure(record, outcome, current)
+          else raise Error, "unknown outcome status #{outcome.status.inspect}"
+          end
+        end
+
+        # @api private
+        # @since 0.1.0
+        def schedule_retry(record, outcome, now)
+          table(:records).where(id: record.id).update(
+            attempts: Sequel[:attempts] + (outcome.counts_attempt? ? 1 : 0), scheduled_at: outcome.retry_at,
+            semaphore_id: nil, updated_at: now, **metadata_update(outcome)
+          )
+          table(:scheduled).insert(record.execution_row(now).merge(scheduled_at: outcome.retry_at))
+        end
+
+        # @api private
+        # @since 0.1.0
+        def record_failure(record, outcome, now)
+          table(:records).where(id: record.id).update(
+            attempts: Sequel[:attempts] + 1, updated_at: now,
+            **metadata_update(outcome), **record.unique_release(:failed)
+          )
+          table(:failed).insert(job_id: record.id, error: Records.error_json(outcome.error), created_at: now)
+        end
+
+        # @api private
+        # @since 0.1.0
+        def metadata_update(outcome)
+          outcome.metadata ? {metadata: JSON.generate(outcome.metadata)} : {}
+        end
+
+        # @api private
+        # @since 0.1.0
+        def mark_finished(record, status, now, output: nil)
+          unless record.preserve_finished?(@preserve_finished)
+            table(:records).where(id: record.id).delete
+            return
+          end
+
+          table(:records).where(id: record.id).update(
+            attempts: Sequel[:attempts] + 1, finished_at: now, outcome: status.to_s, updated_at: now,
+            **output_update(record, output), **record.unique_release(status)
+          )
+        end
+
+        # Recorded output, unless it is too large to store.
+        #
+        # @api private
+        # @since 0.1.0
+        def output_update(record, output)
+          return {} if output.nil?
+
+          json = JSON.generate(output)
+          return {output: json} if json.bytesize <= Records::MAX_BYTES
+
+          event(:output_dropped, job: record.job, id: record.uuid, bytes: json.bytesize)
+          {}
+        end
+
+        # @api private
+        # @since 0.1.0
+        def claim_from(dataset, limit, process_id)
+          transaction do
+            rows = skip_locked(dataset.order(:priority, :job_id).limit(limit).select(:id, :job_id)).all
+            next [] if rows.empty?
+
+            current = now
+            claims = rows.map { |row| {job_id: row[:job_id], process_id: process_id, created_at: current} }
+            table(:claimed).multi_insert(claims)
+            table(:ready).where(id: rows.map { |row| row[:id] }).delete
+            rows.map { |row| row[:job_id] }
+          end
+        end
+
+        # One dataset per queue, in the order the worker lists them.
+        #
+        # @api private
+        # @since 0.1.0
+        def ready_datasets(queues)
+          ready = table(:ready)
+          patterns = Array(queues).map(&:to_s)
+          patterns = ["*"] if patterns.empty?
+          paused = paused_queues
+          return [ready] if patterns.include?("*") && paused.empty?
+
+          names = patterns.include?("*") ? ready.distinct.select_order_map(:queue) : queue_names(ready, patterns)
+          (names - paused).map { |name| ready.where(queue: name) }
+        end
+
+        # Exact names as given, and names of ready queues matching each "prefix*", in pattern order.
+        #
+        # @api private
+        # @since 0.1.0
+        def queue_names(ready, patterns) # rubocop:disable Metrics/PerceivedComplexity
+          prefixes = patterns.select { |pattern| pattern.end_with?("*") }.map { |pattern| pattern.delete_suffix("*") }
+          found =
+            if prefixes.empty?
+              []
+            else
+              ready.where(Sequel.|(*prefixes.map { |prefix| Sequel.like(:queue, "#{ready.escape_like(prefix)}%") }))
+                .distinct.select_order_map(:queue)
+            end
+
+          patterns.flat_map { |pattern|
+            pattern.end_with?("*") ? found.select { |queue| queue.start_with?(pattern.delete_suffix("*")) } : [pattern]
+          }.uniq
+        end
+      end
+    end
+  end
+end

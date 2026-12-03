@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Starts, stops or lists the database containers for the SQL test matrix:
+#   scripts/db-matrix up|down|list
+#
+# Versions come from DB_POSTGRES_VERSIONS, DB_MYSQL_VERSIONS and DB_MARIADB_VERSIONS (see
+# tasks/Makefile.db). Each server listens on a port derived from its major version:
+# PostgreSQL 55<major>, MySQL 33<major>, MariaDB 34<major> (e.g. PostgreSQL 18 on 5518).
+set -euo pipefail
+
+postgres_versions=${DB_POSTGRES_VERSIONS:-16.16 17.12 18.7 19.0}
+mysql_versions=${DB_MYSQL_VERSIONS:-9.7.4 26.10.0}
+mariadb_versions=${DB_MARIADB_VERSIONS:-12.3.4 13.1.2}
+database=mankai_jobs_test
+
+# Prints "engine version port url" for each server.
+servers() {
+  local version major
+  for version in $postgres_versions; do
+    major=${version%%.*}
+    echo "postgres $version 55$major postgres://postgres@127.0.0.1:55$major/$database"
+  done
+  for version in $mysql_versions; do
+    major=$(printf "%02d" "${version%%.*}")
+    echo "mysql $version 33$major trilogy://root@127.0.0.1:33$major/$database"
+  done
+  for version in $mariadb_versions; do
+    major=$(printf "%02d" "${version%%.*}")
+    echo "mariadb $version 34$major trilogy://root@127.0.0.1:34$major/$database"
+  done
+}
+
+container() { echo "mankai-jobs-$1-${2//./-}"; }
+
+start() {
+  local engine=$1 version=$2 port=$3 name
+  name=$(container "$engine" "$version")
+  docker rm -f "$name" > /dev/null 2>&1 || true
+  case $engine in
+    postgres)
+      docker run -d --name "$name" -p "$port:5432" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=$database \
+        "postgres:$version" -c max_connections=300 > /dev/null ;;
+    mysql)
+      docker run -d --name "$name" -p "$port:3306" -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=$database \
+        "mysql:$version" --max-connections=300 > /dev/null ;;
+    mariadb)
+      docker run -d --name "$name" -p "$port:3306" -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -e MARIADB_DATABASE=$database \
+        "mariadb:$version" --max-connections=300 > /dev/null ;;
+  esac
+}
+
+ready() {
+  local engine=$1 name=$2
+  case $engine in
+    postgres) docker exec "$name" pg_isready -U postgres -d $database > /dev/null 2>&1 ;;
+    mysql) docker exec "$name" mysql -uroot -e "select 1" $database > /dev/null 2>&1 ;;
+    mariadb) docker exec "$name" mariadb -uroot -e "select 1" $database > /dev/null 2>&1 ;;
+  esac
+}
+
+case ${1:-} in
+  up)
+    servers | while read -r engine version port _; do
+      start "$engine" "$version" "$port"
+      echo "Started $engine $version on port $port"
+    done
+    servers | while read -r engine version _ _; do
+      name=$(container "$engine" "$version")
+      for _ in $(seq 120); do ready "$engine" "$name" && break; sleep 1; done
+      ready "$engine" "$name" || { echo "$engine $version did not become ready" >&2; exit 1; }
+    done
+    echo "All databases are ready."
+    ;;
+  down)
+    servers | while read -r engine version _ _; do docker rm -f "$(container "$engine" "$version")" > /dev/null 2>&1 || true; done
+    echo "Removed the database containers."
+    ;;
+  list)
+    servers | awk '{ printf "%s-%s %s\n", $1, $2, $4 }'
+    ;;
+  *)
+    echo "usage: $0 up|down|list" >&2
+    exit 2
+    ;;
+esac

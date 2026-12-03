@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Runs RuboCop in each package directory: scripts/lint PACKAGE... -- [RUBOCOP_ARGS...]
+#
+# Each package is linted from its own directory, so the paths in its .rubocop.yml (such as
+# "spec/**/*_spec.rb") apply as they would in a Hanakai gem repo. The root bundle provides RuboCop.
+set -uo pipefail
+
+root=$(pwd)
+packages=()
+while [ $# -gt 0 ] && [ "$1" != "--" ]; do packages+=("$1"); shift; done
+[ "${1:-}" = "--" ] && shift
+
+status=0
+for package in "${packages[@]}"; do
+  echo "== $package"
+  (cd "$package" && BUNDLE_GEMFILE="$root/Gemfile" bundle exec rubocop "$@") || status=1
+done
+exit $status

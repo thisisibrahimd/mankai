@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Builds each gem into a directory: scripts/build-gems PKG_DIR GEM...
+set -euo pipefail
+
+pkg_dir=$(mkdir -p "$1" && cd "$1" && pwd)
+shift
+for name in "$@"; do
+  (cd "gems/$name" && gem build "$name.gemspec" --output "$pkg_dir/$name.gem" --quiet)
+  echo "Built $pkg_dir/$name.gem"
+done

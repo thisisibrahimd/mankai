@@ -1,0 +1,20 @@
+# Lint targets. Each package has its own .rubocop.yml, a copy of Hanakai's shared config, and is
+# linted from its own directory, as a Hanakai gem repo would be.
+
+LINT_PACKAGES ?= gems/mankai-jobs gems/mankai-jobs-sql gems/mankai-cache gems/mankai-cache-sql examples/demo_app
+RUBOCOP_ARGS ?=
+HANAKAI_RUBOCOP_REF ?= main
+
+.PHONY: lint/all lint/fix lint/config
+
+## Run RuboCop on every package
+lint/all:
+	@scripts/lint $(LINT_PACKAGES) -- $(RUBOCOP_ARGS)
+
+## Apply RuboCop's safe autocorrections in every package
+lint/fix:
+	@scripts/lint $(LINT_PACKAGES) -- --autocorrect $(RUBOCOP_ARGS)
+
+## Refresh each package's .rubocop.yml from hanakai-rb/repo-sync (HANAKAI_RUBOCOP_REF)
+lint/config:
+	@scripts/update-rubocop-config $(HANAKAI_RUBOCOP_REF) $(LINT_PACKAGES)

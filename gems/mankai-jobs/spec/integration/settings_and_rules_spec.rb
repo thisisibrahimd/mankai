@@ -1,0 +1,100 @@
+# frozen_string_literal: true
+
+require "tmpdir"
+
+RSpec.describe "settings, concurrency rules, backoff and recurring tasks" do
+  describe Mankai::Jobs::Job do
+    it "gives subclasses their own copy of settings and inherits contracts" do
+      parent = Class.new(described_class) do
+        config.queue = "parent"
+        contract { required(:id).filled(:integer) }
+      end
+      child = Class.new(parent) { config.queue = "child" }
+
+      expect([parent.config.queue, child.config.queue, described_class.config.queue]).to eq(%w[parent child default])
+      expect(child.contract).to equal(parent.contract)
+    end
+  end
+
+  describe Mankai::Jobs::Concurrency::Rule do
+    it "validates options" do
+      expect { described_class.from(limit: 0) }.to raise_error(Mankai::Jobs::ConfigurationError, /limit/)
+      expect {
+        described_class.from(limit: 1, on_conflict: :wait)
+      }.to raise_error(Mankai::Jobs::ConfigurationError, /on_conflict/)
+      expect { described_class.from(limit: 1, colour: 1) }.to raise_error(Mankai::Jobs::ConfigurationError, /colour/)
+    end
+
+    it "builds keys from nothing, an argument, or a callable" do
+      request = Mankai::Jobs::LockRequest.new(
+        job_key: "jobs.x", args: {account_id: 3, region: "eu"}, serialized_args: {}, queue: "default", now: Time.now
+      )
+      expect(described_class.from(limit: 1).lock_for(request).key).to eq("jobs.x")
+      expect(described_class.from(limit: 1, key: :account_id).lock_for(request).key).to eq("jobs.x/3")
+      expect(described_class.from(limit: 1, key: ->(a) {
+        "#{a[:region]}-#{a[:account_id]}"
+      }).lock_for(request).key).to eq("jobs.x/eu-3")
+    end
+  end
+
+  describe Mankai::Jobs::Backoff do
+    it "supports the built-in strategies" do
+      expect(described_class.delay(:polynomial, 2)).to eq(18)
+      expect(described_class.delay(:exponential, 3)).to eq(12)
+      expect(described_class.delay(5, 9)).to eq(5)
+      expect(described_class.delay(->(n) { n * 100 }, 2)).to eq(200)
+      expect(described_class.delay(10, 1, jitter: 0.5, random: double(rand: 1.0))).to eq(15)
+    end
+  end
+
+  describe Mankai::Jobs::Recurring do
+    it "builds tasks with parsed schedules" do
+      tasks = described_class.build(
+        "digest" => {job: "jobs.digest", schedule: "0 7 * * *", args: {kind: "daily"}, queue: "low"},
+        "sweep" => {"job" => "jobs.sweep", "schedule" => "every 5 minutes"}
+      )
+
+      digest = tasks.first
+      expect(digest).to have_attributes(key: "digest", job: "jobs.digest", args: {kind: "daily"})
+      expect(digest.enqueue_options).to eq(queue: "low")
+      expect(digest.next_time(Time.utc(2026, 1, 1, 7, 0, 0))).to eq(Time.utc(2026, 1, 2, 7, 0, 0))
+      expect(tasks.last.next_time(Time.utc(2026, 1, 1, 7, 1, 0))).to eq(Time.utc(2026, 1, 1, 7, 5, 0))
+    end
+
+    it "reports every invalid task" do
+      expect {
+        described_class.build("a" => {job: "jobs.a", schedule: "whenever"}, "b" => {schedule: "* * * * *"})
+      }.to raise_error(Mankai::Jobs::ConfigurationError, /a: schedule "whenever".*\n.*b: .*job/m)
+    end
+
+    it "loads one environment from YAML" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "recurring.yml")
+        File.write(path, "production:\n  sweep:\n    job: jobs.sweep\n    schedule: every hour\n")
+
+        expect(described_class.load_yaml(path,
+          env: :production)).to eq("sweep" => {"job" => "jobs.sweep", "schedule" => "every hour"})
+        expect(described_class.load_yaml(path, env: :test)).to eq({})
+      end
+    end
+  end
+
+  describe Mankai::Jobs::Runtime::ThreadPool do
+    it "tracks capacity and calls on_idle when a thread frees up" do
+      idled = Queue.new
+      pool = described_class.new(2, on_idle: -> { idled << true })
+      gate = Queue.new
+
+      pool.post { gate.pop }
+      expect(pool.available_capacity).to eq(1)
+      pool.post { gate.pop }
+      expect { pool.post {} }.to raise_error(ArgumentError)
+
+      2.times { gate << :go }
+      2.times { idled.pop }
+      expect(pool.available_capacity).to eq(2)
+      pool.shutdown
+      expect(pool.wait_for_termination(1)).to be(true)
+    end
+  end
+end

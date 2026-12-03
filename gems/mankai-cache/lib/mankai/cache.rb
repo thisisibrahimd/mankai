@@ -1,0 +1,338 @@
+# frozen_string_literal: true
+
+require "digest"
+require "dry/system"
+require "zeitwerk"
+
+module Mankai
+  # Caching for Hanami apps. See README.md.
+  #
+  # A cache turns keys into strings, encodes values with their expiry and version, and keeps them
+  # in a store. Inject it as the "cache" component (see ProviderSource), or build one directly:
+  #
+  #   cache = Mankai::Cache.new(store: Mankai::Cache::Stores::Memory.new, expires_in: 300)
+  #   cache.fetch(["book", id]) { book_repo.find(id) }
+  #
+  # @api public
+  # @since 0.1.0
+  class Cache
+    # Longer keys are shortened and given a digest suffix, so every store can hold them.
+    #
+    # @api public
+    # @since 0.1.0
+    DEFAULT_MAX_KEY_SIZE = 250
+
+    # @api private
+    # @since 0.1.0
+    def self.gem_loader
+      @gem_loader ||= Zeitwerk::Loader.new.tap do |loader|
+        root = File.expand_path("..", __dir__)
+        loader.tag = "mankai-cache"
+        loader.inflector = Zeitwerk::GemInflector.new("#{root}/mankai-cache.rb")
+        loader.push_dir(root)
+        loader.ignore(
+          "#{root}/mankai-cache.rb",
+          "#{root}/mankai/cache/{errors,version}.rb",
+          # Required by test suites.
+          "#{root}/mankai/cache/testing"
+        )
+        loader.inflector.inflect("json" => "JSON")
+      end
+    end
+
+    gem_loader.setup
+    require_relative "cache/errors"
+    require_relative "cache/version"
+
+    Dry::System.register_provider_source(:cache, group: :mankai_cache, source: ProviderSource)
+
+    # @api public
+    # @since 0.1.0
+    attr_reader :store, :namespace, :expires_in, :coder, :max_key_size, :clock, :instrumenter
+
+    # @param store [#read, #write, #delete, #update, #clear, #cleanup] where entries are kept
+    #   (see Store)
+    # @param namespace [String, nil] prefixed to every key, e.g. to share a store between apps
+    # @param expires_in [Numeric, nil] default lifetime of written entries, in seconds; nil keeps
+    #   them until the store evicts them
+    # @param coder [Coder] encodes entries (serializer and compression)
+    # @param clock [#call] returns the current Time
+    # @param instrumenter [Instrumenter]
+    #
+    # @api public
+    # @since 0.1.0
+    def initialize(
+      store: Stores::Memory.new,
+      namespace: nil,
+      expires_in: nil,
+      coder: Coder.new,
+      max_key_size: DEFAULT_MAX_KEY_SIZE,
+      clock: -> { Time.now },
+      instrumenter: Instrumenter::NULL
+    )
+      @store = store
+      @namespace = namespace&.to_s
+      @expires_in = expires_in
+      @coder = coder
+      @max_key_size = max_key_size
+      @clock = clock
+      @instrumenter = instrumenter
+    end
+
+    # @param key [Object] see Key.expand
+    # @param version [String, nil] the entry is a miss unless written with this version; taken
+    #   from the key's `cache_version` when not given
+    # @return [Object, nil] the value, or nil on a miss
+    #
+    # @api public
+    # @since 0.1.0
+    def read(key, version: nil)
+      name = key_for(key)
+      instrument(:read, key: name) do |payload|
+        entry = read_entry(name)
+        payload[:hit] = usable?(entry, version || Key.version(key))
+        payload[:hit] ? entry.value : nil
+      end
+    end
+
+    # @return [Hash{Object => Object}] the values found, by the keys given (misses are left out)
+    #
+    # @api public
+    # @since 0.1.0
+    def read_multi(*keys, version: nil)
+      names = keys.to_h { |key| [key_for(key), key] }
+      instrument(:read_multi, keys: names.keys) do |payload|
+        found = {}
+        store.read_multi(names.keys).each do |name, data|
+          key = names.fetch(name)
+          entry = coder.load(data)
+          found[key] = entry.value if usable?(entry, version || Key.version(key))
+        end
+        payload[:hits] = found.keys.map { |key| key_for(key) }
+        found
+      end
+    end
+
+    # @param expires_in [Numeric, nil] seconds until the entry expires
+    # @param expires_at [Time, nil] when the entry expires (instead of expires_in)
+    # @param version [String, nil] see #read
+    # @return [true]
+    #
+    # @api public
+    # @since 0.1.0
+    def write(key, value, expires_in: self.expires_in, expires_at: nil, version: nil)
+      name = key_for(key)
+      instrument(:write, key: name) do
+        expires_at = expiry(expires_in, expires_at)
+        entry = Entry.new(value: value, expires_at: expires_at, version: version || Key.version(key))
+        store.write(name, coder.dump(entry), expires_at: entry.expires_at)
+        true
+      end
+    end
+
+    # @param values [Hash{Object => Object}]
+    # @return [true]
+    #
+    # @api public
+    # @since 0.1.0
+    def write_multi(values, expires_in: self.expires_in, expires_at: nil, version: nil)
+      expires_at = expiry(expires_in, expires_at)
+      entries = values.to_h do |key, value|
+        entry = Entry.new(value: value, expires_at: expires_at, version: version || Key.version(key))
+        [key_for(key), coder.dump(entry)]
+      end
+      instrument(:write_multi, keys: entries.keys) do
+        store.write_multi(entries, expires_at: expires_at)
+        true
+      end
+    end
+
+    # Returns the cached value, or runs the block, stores its result and returns it.
+    #
+    # @param force [Boolean] run the block even on a hit
+    # @param skip_nil [Boolean] do not store a nil result
+    # @param race_condition_ttl [Numeric, nil] when the entry has expired, keep serving it to
+    #   other callers for this many seconds while this one runs the block, so that a popular
+    #   key's value is recomputed once rather than by every caller at the same time
+    # @param write_options see #write
+    # @yieldparam key [Object] the key given
+    #
+    # @api public
+    # @since 0.1.0
+    def fetch(key, force: false, skip_nil: false, race_condition_ttl: nil, **write_options)
+      raise ArgumentError, "fetch needs a block to compute missing values" unless block_given?
+
+      name = key_for(key)
+      version = write_options[:version] || Key.version(key)
+      instrument(:fetch, key: name) do |payload|
+        entry = force ? nil : read_entry(name)
+        payload[:hit] = usable?(entry, version)
+        if payload[:hit]
+          entry.value
+        else
+          extend_stale(name, entry, version, race_condition_ttl)
+          value = yield(key)
+          write(key, value, **write_options) unless skip_nil && value.nil?
+          value
+        end
+      end
+    end
+
+    # Like #fetch, for several keys: the block runs once for each missing key.
+    #
+    # @return [Hash{Object => Object}] values by key, in the order given
+    #
+    # @api public
+    # @since 0.1.0
+    def fetch_multi(*keys, skip_nil: false, **write_options)
+      raise ArgumentError, "fetch_multi needs a block to compute missing values" unless block_given?
+
+      found = read_multi(*keys, version: write_options[:version])
+      computed = (keys - found.keys).to_h { |key| [key, yield(key)] }
+      to_write = skip_nil ? computed.compact : computed
+      write_multi(to_write, **write_options) if to_write.any?
+      keys.to_h { |key| [key, found.fetch(key) { computed[key] }] }
+    end
+
+    # @api public
+    # @since 0.1.0
+    def exist?(key, version: nil)
+      usable?(read_entry(key_for(key)), version || Key.version(key))
+    end
+
+    # @return [Boolean] whether there was an entry
+    #
+    # @api public
+    # @since 0.1.0
+    def delete(key)
+      name = key_for(key)
+      instrument(:delete, key: name) { store.delete(name) }
+    end
+
+    # @return [Integer] how many entries were deleted
+    #
+    # @api public
+    # @since 0.1.0
+    def delete_multi(keys)
+      names = keys.map { |key| key_for(key) }
+      instrument(:delete_multi, keys: names) { store.delete_multi(names) }
+    end
+
+    # Adds to an Integer value atomically, starting from 0. The entry keeps its expiry, or gets
+    # `expires_in` when it is new.
+    #
+    # @return [Integer] the new value
+    #
+    # @api public
+    # @since 0.1.0
+    def increment(key, amount = 1, expires_in: self.expires_in)
+      name = key_for(key)
+      instrument(:increment, key: name, amount: amount) do
+        value = nil
+        store.update(name) do |data|
+          entry = data && coder.load(data)
+          entry = nil unless usable?(entry, nil)
+          value = Integer(entry&.value || 0) + amount
+          expires_at = entry ? entry.expires_at : expiry(expires_in, nil)
+          [coder.dump(Entry.new(value: value, expires_at: expires_at, version: nil)), expires_at]
+        end
+        value
+      end
+    end
+
+    # @return [Integer] the new value
+    #
+    # @api public
+    # @since 0.1.0
+    def decrement(key, amount = 1, **options)
+      increment(key, -amount, **options)
+    end
+
+    # Deletes every entry in the store, including other namespaces' entries.
+    #
+    # @api public
+    # @since 0.1.0
+    def clear
+      instrument(:clear) { store.clear }
+    end
+
+    # Deletes expired entries, for stores that keep them until asked.
+    #
+    # @api public
+    # @since 0.1.0
+    def cleanup
+      instrument(:cleanup) { store.cleanup(now) }
+    end
+
+    # Releases the store's resources (e.g. a background thread or a connection pool).
+    #
+    # @api public
+    # @since 0.1.0
+    def close
+      store.close
+    end
+
+    # The string a key is stored under: expanded, namespaced, and shortened when too long.
+    #
+    # @api public
+    # @since 0.1.0
+    def key_for(key)
+      name = Key.expand(key)
+      name = "#{namespace}:#{name}" if namespace
+      return name if name.bytesize <= max_key_size
+
+      digest = Digest::SHA256.hexdigest(name)
+      "#{name.byteslice(0, max_key_size - digest.size - 8).scrub("")}:sha256:#{digest}"
+    end
+
+    private
+
+    # @api private
+    # @since 0.1.0
+    def read_entry(name)
+      data = store.read(name)
+      data && coder.load(data)
+    end
+
+    # @api private
+    # @since 0.1.0
+    def usable?(entry, version)
+      !entry.nil? && !entry.expired?(now) && entry.version == version
+    end
+
+    # Writes an expired entry back for a little longer, so other callers keep using it while
+    # this one computes the new value.
+    #
+    # @api private
+    # @since 0.1.0
+    def extend_stale(name, entry, version, race_condition_ttl)
+      return unless race_condition_ttl && entry&.expired?(now) && entry.version == version
+
+      stale = entry.with(expires_at: now + race_condition_ttl)
+      store.write(name, coder.dump(stale), expires_at: stale.expires_at)
+    end
+
+    # @return [Float, nil] seconds since the epoch
+    #
+    # @api private
+    # @since 0.1.0
+    def expiry(expires_in, expires_at)
+      return expires_at.to_f if expires_at
+      return unless expires_in
+
+      now + expires_in.to_f
+    end
+
+    # @api private
+    # @since 0.1.0
+    def now
+      clock.call.to_f
+    end
+
+    # @api private
+    # @since 0.1.0
+    def instrument(event, payload = {}, &)
+      instrumenter.instrument(event, payload, &)
+    end
+  end
+end

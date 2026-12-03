@@ -1,0 +1,227 @@
+# frozen_string_literal: true
+
+module Mankai
+  module Jobs
+    module SQL
+      # The SQL backend: stores jobs through a Store and runs them with a Supervisor.
+      #
+      # Besides the Backend contract it exposes admin operations (queues, pause/resume, retry or
+      # discard failed jobs, runtime recurring tasks, counts) for consoles, dashboards and tasks.
+      #
+      # Those admin methods only forward to Store, Admin and RecurringTasks. That is on purpose:
+      # this class is the public entry point, and the classes behind it are private, so they can
+      # change without breaking apps.
+      #
+      # @api public
+      # @since 0.1.0
+      class Backend
+        include Jobs::Backend
+
+        attr_reader :store, :process_store, :options
+
+        # @param store [Store] used to enqueue and for admin; shares the app's connection, so
+        #   enqueuing can join the caller's transaction
+        # @param process_store [Store] used by worker processes; may use a separate connection
+        #   pool (e.g. one that does not log polling queries)
+        #
+        # @api public
+        # @since 0.1.0
+        def initialize(store:, runner:, builder:, logger:, process_store: store, recurring: [], clock: -> {
+          Time.now.utc
+        }, options: Options.call({}))
+          @store = store
+          @process_store = process_store
+          @runner = runner
+          @builder = builder
+          @recurring = recurring
+          @logger = logger
+          @clock = clock
+          @options = options
+        end
+
+        # @api public
+        # @since 0.1.0
+        def push(envelope)
+          push_many([envelope]).first
+        end
+
+        # @api public
+        # @since 0.1.0
+        def push_many(envelopes)
+          store.push_many(envelopes)
+        end
+
+        # @api public
+        # @since 0.1.0
+        def push_recurring(envelope, task_key:, run_at:)
+          store.push_recurring(envelope, task_key: task_key, run_at: run_at)
+        end
+
+        # Runs the configured processes until a signal stops them. Blocks.
+        #
+        # @param mode [:fork, :async]
+        # @param only [Array<Symbol>, nil] process kinds to run (:worker, :dispatcher, :scheduler)
+        # @param reloader [Mankai::Jobs::Reloader, nil] reloads changed code in workers (development)
+        #
+        # @api public
+        # @since 0.1.0
+        def run(mode: :fork, only: nil, reloader: nil)
+          supervisor(mode: mode, only: only, reloader: reloader).run_with_signals
+        end
+
+        # Builds a supervisor without starting it (call #run, and #stop from another thread).
+        #
+        # @api public
+        # @since 0.1.0
+        def supervisor(mode: :async, only: nil, reloader: nil)
+          build = ->(spec, supervisor_id:) { build_process(spec, supervisor_id: supervisor_id, reloader: reloader) }
+          Supervisor.new(
+            specs: specs(only), build: build, mode: mode,
+            shutdown_timeout: options[:shutdown_timeout], alive_threshold: options[:alive_threshold],
+            fork_boot_timeout: options[:fork_boot_timeout],
+            store: process_store, logger: @logger, heartbeat_interval: options[:heartbeat_interval],
+            hooks: options[:hooks]
+          )
+        end
+
+        # @param queue [String, nil] only this queue
+        #
+        # @api public
+        # @since 0.1.0
+        def clear_finished(older_than:, queue: nil, batch_size: 500)
+          store.admin.clear_finished(older_than: older_than, queue: queue, batch_size: batch_size)
+        end
+
+        # Deletes finished jobs older than each queue's retention (the `retention` option).
+        # Dispatchers do this every `retention_interval` seconds.
+        #
+        # @api public
+        # @since 0.1.0
+        def apply_retention
+          store.admin.apply_retention(options[:retention])
+        end
+
+        # One job by id, whatever its state, with its recorded output or error.
+        #
+        # @api public
+        # @since 0.1.0
+        def job(id)
+          store.admin.job(id)
+        end
+
+        # @return [Array<Hash>] {name:, size:, latency:, paused:} per queue
+        #
+        # @api public
+        # @since 0.1.0
+        def queues
+          store.admin.queues
+        end
+
+        # @api public
+        # @since 0.1.0
+        def clear_queue(queue)
+          store.admin.clear_queue(queue)
+        end
+
+        # @api public
+        # @since 0.1.0
+        def pause(queue)
+          store.admin.pause(queue)
+        end
+
+        # @api public
+        # @since 0.1.0
+        def resume(queue)
+          store.admin.resume(queue)
+        end
+
+        # @api public
+        # @since 0.1.0
+        def failed_jobs(limit: 100)
+          store.admin.failed_jobs(limit: limit)
+        end
+
+        # @api public
+        # @since 0.1.0
+        def retry_failed(*job_ids)
+          store.admin.retry_failed(job_ids.flatten)
+        end
+
+        # @api public
+        # @since 0.1.0
+        def discard_failed(*job_ids)
+          store.admin.discard_failed(job_ids.flatten)
+        end
+
+        # Recurring tasks added at runtime (needs `dynamic_recurring_tasks: true` to run).
+        #
+        # @api public
+        # @since 0.1.0
+        def schedule_recurring(key, **definition)
+          store.recurring_tasks.add(Recurring.build(key.to_s => definition).first)
+        end
+
+        # @api public
+        # @since 0.1.0
+        def unschedule_recurring(key)
+          store.recurring_tasks.remove(key)
+        end
+
+        # @api public
+        # @since 0.1.0
+        def counts
+          store.admin.counts
+        end
+
+        # @api public
+        # @since 0.1.0
+        def close
+          # The app's connection belongs to its db provider; only a pool of our own is ours to close.
+          process_store.db.disconnect unless process_store.db.equal?(store.db)
+        end
+
+        private
+
+        # @api public
+        # @since 0.1.0
+        def specs(only)
+          specs = []
+          options[:workers].each do |worker|
+            worker[:processes].times { specs << Supervisor::Spec.new(:worker, worker.except(:processes)) }
+          end
+          options[:dispatchers].each { |dispatcher| specs << Supervisor::Spec.new(:dispatcher, dispatcher) }
+          scheduler = options[:scheduler] && (@recurring.any? || options[:dynamic_recurring_tasks])
+          specs << Supervisor::Spec.new(:scheduler, {}) if scheduler
+          only ? specs.select { |spec| only.include?(spec.kind) } : specs
+        end
+
+        # @api public
+        # @since 0.1.0
+        def build_process(spec, supervisor_id:, reloader:)
+          common = {
+            store: process_store, logger: @logger, heartbeat_interval: options[:heartbeat_interval],
+            supervisor_id: supervisor_id, hooks: options[:hooks]
+          }
+          case spec.kind
+          when :worker
+            Processes::Worker.new(
+              **common, **spec.options,
+              runner: @runner, shutdown_timeout: options[:shutdown_timeout], reloader: reloader,
+              # Transactional jobs finish on the app's own connection, which their writes use.
+              transaction_store: store
+            )
+          when :dispatcher
+            Processes::Dispatcher.new(
+              **common, **spec.options, retention: options[:retention], retention_interval: options[:retention_interval]
+            )
+          when :scheduler
+            Processes::Scheduler.new(
+              **common, tasks: @recurring, builder: @builder, clock: @clock,
+              dynamic: options[:dynamic_recurring_tasks], reload_interval: options[:recurring_reload_interval]
+            )
+          end
+        end
+      end
+    end
+  end
+end

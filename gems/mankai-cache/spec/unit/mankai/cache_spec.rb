@@ -1,0 +1,229 @@
+# frozen_string_literal: true
+
+RSpec.describe Mankai::Cache do
+  subject(:cache) { described_class.new(store: store, clock: clock) }
+
+  let(:store) { Mankai::Cache::Stores::Memory.new }
+  let(:clock) { FakeClock.new }
+
+  describe "#read and #write" do
+    it "round-trips Ruby objects" do
+      value = {title: "Dune", tags: [:sf], at: Time.utc(2026)}
+      cache.write("book", value)
+      expect(cache.read("book")).to eq(value)
+    end
+
+    it "misses for unknown keys" do
+      expect(cache.read("nothing")).to be_nil
+      expect(cache.exist?("nothing")).to be(false)
+    end
+
+    it "expires entries" do
+      cache.write("a", 1, expires_in: 60)
+      clock.advance(59)
+      expect(cache.read("a")).to eq(1)
+      clock.advance(1)
+      expect(cache.read("a")).to be_nil
+      expect(cache.exist?("a")).to be(false)
+    end
+
+    it "takes an expiry time" do
+      cache.write("a", 1, expires_at: clock.now + 10)
+      clock.advance(11)
+      expect(cache.read("a")).to be_nil
+    end
+
+    it "uses the default expires_in" do
+      cache = described_class.new(store: store, clock: clock, expires_in: 5)
+      cache.write("a", 1)
+      clock.advance(5)
+      expect(cache.read("a")).to be_nil
+    end
+
+    it "misses when the version differs" do
+      cache.write("a", 1, version: "1")
+      expect(cache.read("a", version: "1")).to eq(1)
+      expect(cache.read("a", version: "2")).to be_nil
+      expect(cache.read("a")).to be_nil
+    end
+
+    it "takes the key and version from objects that have them" do
+      book = CacheSpecHelpers::Book.new(1, Time.utc(2026, 1, 1))
+      cache.write(book, "card")
+      expect(cache.read(book)).to eq("card")
+
+      book.updated_at = Time.utc(2026, 1, 2)
+      expect(cache.read(book)).to be_nil
+      expect(cache.read(["books/1"])).to be_nil
+    end
+
+    it "caches nil and false" do
+      cache.write("nil", nil)
+      cache.write("false", false)
+      expect(cache.exist?("nil")).to be(true)
+      expect(cache.read("false")).to be(false)
+    end
+  end
+
+  describe "#fetch" do
+    it "runs the block on a miss only" do
+      calls = 0
+      2.times { expect(cache.fetch(["book", 1]) { calls += 1 }).to eq(1) }
+      expect(calls).to eq(1)
+    end
+
+    it "yields the key" do
+      expect(cache.fetch(:a) { |key| key }).to eq(:a)
+    end
+
+    it "runs the block again when forced" do
+      cache.write("a", 1)
+      expect(cache.fetch("a", force: true) { 2 }).to eq(2)
+      expect(cache.read("a")).to eq(2)
+    end
+
+    it "does not store nil with skip_nil" do
+      cache.fetch("a", skip_nil: true) { nil }
+      expect(cache.exist?("a")).to be(false)
+    end
+
+    it "passes write options on" do
+      cache.fetch("a", expires_in: 10, version: "v1") { 1 }
+      expect(cache.read("a", version: "v1")).to eq(1)
+      clock.advance(10)
+      expect(cache.read("a", version: "v1")).to be_nil
+    end
+
+    it "needs a block" do
+      expect { cache.fetch("a") }.to raise_error(ArgumentError)
+    end
+
+    it "serves the stale value to others while one caller recomputes, with race_condition_ttl" do
+      cache.write("a", "old", expires_in: 10)
+      clock.advance(11)
+
+      seen_by_others = nil
+      value = cache.fetch("a", race_condition_ttl: 5, expires_in: 10) do
+        seen_by_others = cache.fetch("a", race_condition_ttl: 5) { "computed twice" }
+        "new"
+      end
+
+      expect(seen_by_others).to eq("old")
+      expect(value).to eq("new")
+      expect(cache.read("a")).to eq("new")
+    end
+  end
+
+  describe "#read_multi, #write_multi and #fetch_multi" do
+    it "reads several keys, leaving out misses" do
+      cache.write_multi({"a" => 1, ["b", 2] => 2})
+      expect(cache.read_multi("a", ["b", 2], "c")).to eq("a" => 1, ["b", 2] => 2)
+    end
+
+    it "computes only the missing values, in the order given" do
+      cache.write("b", "cached")
+      computed = []
+      values = cache.fetch_multi("a", "b", "c") do |key|
+        computed << key
+        key.upcase
+      end
+      expect(values).to eq("a" => "A", "b" => "cached", "c" => "C")
+      expect(computed).to eq(%w[a c])
+      expect(cache.read("c")).to eq("C")
+    end
+
+    it "returns but does not store nil with skip_nil" do
+      expect(cache.fetch_multi("a", skip_nil: true) { nil }).to eq("a" => nil)
+      expect(cache.exist?("a")).to be(false)
+    end
+
+    it "skips expired entries" do
+      cache.write_multi({"a" => 1}, expires_in: 1)
+      clock.advance(1)
+      expect(cache.read_multi("a")).to eq({})
+    end
+  end
+
+  describe "#delete" do
+    it "deletes one or several entries" do
+      cache.write_multi({"a" => 1, "b" => 2, "c" => 3})
+      expect(cache.delete("a")).to be(true)
+      expect(cache.delete_multi(%w[b c d])).to eq(2)
+      expect(cache.read_multi("a", "b", "c")).to eq({})
+    end
+  end
+
+  describe "#increment and #decrement" do
+    it "counts from zero" do
+      expect(cache.increment("n")).to eq(1)
+      expect(cache.increment("n", 5)).to eq(6)
+      expect(cache.decrement("n", 2)).to eq(4)
+      expect(cache.read("n")).to eq(4)
+    end
+
+    it "keeps the first expiry" do
+      cache.increment("n", expires_in: 10)
+      clock.advance(5)
+      cache.increment("n", expires_in: 10)
+      clock.advance(5)
+      expect(cache.read("n")).to be_nil
+      expect(cache.increment("n")).to eq(1)
+    end
+  end
+
+  describe "#clear and #cleanup" do
+    it "clears the store" do
+      cache.write("a", 1)
+      cache.clear
+      expect(cache.read("a")).to be_nil
+    end
+
+    it "deletes expired entries from the store" do
+      cache.write("a", 1, expires_in: 1)
+      cache.write("b", 1)
+      clock.advance(2)
+      cache.cleanup
+      expect(store.count).to eq(1)
+    end
+  end
+
+  describe "#key_for" do
+    it "prefixes the namespace" do
+      expect(described_class.new(namespace: "app").key_for(["a", 1])).to eq("app:a/1")
+    end
+
+    it "shortens long keys with a digest, keeping them unique" do
+      long = "x" * 300
+      key = cache.key_for(long)
+      expect(key.bytesize).to be <= 250
+      expect(key).to end_with(Digest::SHA256.hexdigest(long))
+      expect(cache.key_for("#{long}y")).not_to eq(key)
+
+      cache.write(long, 1)
+      expect(cache.read(long)).to eq(1)
+    end
+  end
+
+  describe "events" do
+    it "publishes hits and misses on the notifications bus" do
+      require "dry/monitor"
+      notifications = Dry::Monitor::Notifications.new(:test)
+      events = []
+      cache = described_class.new(instrumenter: Mankai::Cache::Instrumenter.new(notifications))
+      %w[read fetch write].each do |name|
+        notifications.subscribe(:"mankai.cache.#{name}") { |event| events << [event.id, event.payload] }
+      end
+
+      cache.read("a")
+      cache.fetch("a") { |_key| 1 }
+      cache.fetch("a") { |_key| 1 }
+
+      expect(events.map { |id, payload| [id, payload[:key], payload[:hit]] }).to eq([
+        [:"mankai.cache.read", "a", false],
+        [:"mankai.cache.write", "a", nil],
+        [:"mankai.cache.fetch", "a", false],
+        [:"mankai.cache.fetch", "a", true]
+      ])
+    end
+  end
+end

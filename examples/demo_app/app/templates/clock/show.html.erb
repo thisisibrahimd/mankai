@@ -1,0 +1,5 @@
+<h1>Clock</h1>
+<%= cache "clock", expires_in: 60 do %>
+  <p>Cached at <%= rendered_at %> &amp; kept for a minute.</p>
+<% end %>
+<p>Rendered at <%= rendered_at %></p>
