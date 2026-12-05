@@ -1,6 +1,7 @@
 [project]
 site_name = "Mankai"
-site_description = "Jobs, caching and websockets for Hanami apps."
+site_description = "Background jobs, caching, and WebSockets for Hanami apps."
+site_url = "https://thisisibrahimd.github.io/mankai/"
 repo_url = "https://github.com/thisisibrahimd/mankai"
 repo_name = "thisisibrahimd/mankai"
 edit_uri = "edit/main/docs/"

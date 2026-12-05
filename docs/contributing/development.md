@@ -154,6 +154,8 @@ The workflows live in `.github/workflows/`:
   app's specs against a PostgreSQL service container.
 - `db-matrix.yml` runs the SQL gems on every database in the matrix every night, when you start it
   by hand, or when a pull request has the `full-db-matrix` label.
+- `docs.yml` builds the docs site with `make docs/build` on pull requests. On pushes to `main`, it
+  also deploys the site to GitHub Pages.
 - `release.yml` publishes a gem when you push its release tag.
 
 ## Build the docs
