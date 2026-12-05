@@ -1,0 +1,35 @@
+# Mankai monorepo
+
+Six gems under `gems/` (`mankai-jobs`, `mankai-jobs-sql`, `mankai-cache`, `mankai-cache-sql`, `mankai-sockets`, `mankai-sockets-sql`) plus a separate Hanami demo at `examples/demo_app`. The root `Gemfile` path-depends on all six; there are no per-gem Gemfiles. `pkg/*.gem` are ignored, locally built artifacts — `make build` rewrites them.
+
+## Toolchain and commands
+
+- Ruby 4.0.10, Python 3.14.10, changie 1.26.0 and shellcheck 0.11.0 via `mise.toml` (Bundler 4.0.18 in `Gemfile.lock`); Node runs the browser client tests; all gemspecs require Ruby >= 3.3.
+- `make` lists targets; they live in `tasks/Makefile.*` and take settings as make arguments: `RSPEC_ARGS=...`, `DATABASE_URL=...`.
+- `make all` = `deps` → `lint/all` → `test/all`. `make deps` installs the root bundle *and* the demo app's separate bundle.
+- Run RSpec from inside a gem directory: `cd gems/mankai-jobs && bundle exec rspec spec/unit/...:42`. Each package's `.rspec` has `--require spec_helper`, so invoking rspec from the repo root fails. Root-level equivalent: `make test/jobs RSPEC_ARGS="spec/unit/...:42"`. Every gem has `test/<name without mankai->` (`test/jobs`, `test/jobs-sql`, `test/cache`, `test/cache-sql`, `test/sockets`, `test/sockets-sql`); `test/core`/`test/sql` are kept as aliases for the jobs pair.
+- `make test/all` runs all six gem suites plus `test/js` (`node --test` in `gems/mankai-sockets/js`). SQL gems default to SQLite (per-PID temp DB file); pass `DATABASE_URL=...` to `test/jobs-sql`, `test/cache-sql`, `test/sockets-sql` or `test/sql-all` for another database.
+- Empty `DATABASE_URL` counts as unset in `spec/support/database.rb`. In all three SQL gems, MySQL/MariaDB URLs automatically get `fractional_seconds=true` and SQLite connections get a busy handler.
+- Matrix needs Docker: `make db/up` → `make test/matrix` (all three SQL gems, on SQLite plus every started database) → `make db/down`. `db/list` prints URLs; versions come from `DB_POSTGRES_VERSIONS`/`DB_MYSQL_VERSIONS`/`DB_MARIADB_VERSIONS`; logs land in `tmp/matrix/`.
+- `make test/demo` needs PostgreSQL at `DEMO_DATABASE_URL` (default `postgres:///demo_app_test`), migrated (`HANAMI_ENV=test bundle exec hanami db prepare` in the demo dir); `test.yml`'s `demo` job runs it against a Postgres service container. Demo app also has `bin/setup`, `bin/dev`, `bundle exec rake`.
+- `make test/sql-all` runs all three SQL gems against one `DATABASE_URL`; CI uses it with GitHub service containers.
+- Docs are Zensical 0.1.5 (pinned in `requirements-docs.txt`) in `.venv`: `make docs/deps`, `make docs/serve`, `make docs/build` (`--strict`). Docs pages under `docs/` include the gem READMEs and `PRINCIPLES.md` with `pymdownx.snippets` (`base_path = ["."]`), so edit the README, not a copy. Learner material lives in `docs/get-started/`, `docs/concepts.md` and `docs/tutorials/`; usage guides live under `docs/guides/`; gem pages are reference. Contributor docs (commands, CI, release steps) are in `docs/development.md`.
+- Workflows live in `.github/workflows/`: `lint.yml` (Ruby 4.0.10, plus `scripts/changelog-check origin/<base>` on PRs, which needs `fetch-depth: 0`) and `test.yml` (Ruby 4.0.10 and 3.4.13, gem build, demo specs on Postgres) on pull requests and pushes to `main`, `db-matrix.yml` nightly/on dispatch/with the `full-db-matrix` label, and `release.yml` on `gems/<name>/v<version>` tags. Third-party actions are SHA-pinned.
+
+## Releases
+
+- `GEM_NAME` selects the gem (the root Makefile uses `GEM` for the `gem` executable). Feature PRs add fragments with `make changie/new GEM_NAME=mankai-jobs`.
+- Release one gem: `make release/prepare GEM_NAME=mankai-jobs VERSION=0.2.0` (batch + merge + lockfile refresh). Commit `CHANGELOG.md`, `.changes/`, `version.rb` and both lockfiles, then tag `gems/mankai-jobs/v0.2.0`.
+- `make release/publish GEM_NAME=mankai-jobs VERSION=0.2.0` builds the gem into ignored `pkg/`, verifies its version, then `gem push`es it; it is non-interactive so CI can set `GEM_HOST_API_KEY`. Release core gems before SQL gems.
+- Pushing `gems/<name>/v<version>` runs `release.yml`: it parses the tag, checks `gems/<name>/.changes/<version>.md` exists, obtains short-lived credentials through trusted publishing, calls `release/publish`, and creates a GitHub release whose notes are `gems/<name>/.changes/<version>.md`. The workflow filename `release.yml` is fixed: the trusted publishers on rubygems.org are registered against it.
+- One-time setup: enable MFA, register six pending trusted publishers (repository `thisisibrahimd/mankai`, workflow `release.yml`, environment `release`), and create the `release` GitHub environment with reviewers. Pending publishers expire after about 12 hours, so create them close to the release. `release.yml` passes `owner: '257297'` (the RubyGems account's immutable ID) to `configure-rubygems-credentials`; first pushes are rejected without it. Keep branch protection requiring `lint.yml` and `test.yml`.
+
+## Conventions and gotchas
+
+- Each package's `.rubocop.yml` is a verbatim pinned copy of Hanakai's shared config — don't hand-edit it. `make lint/fix` applies safe autocorrections; `make lint/config` refreshes copies over the network.
+- Shell scripts follow the [Google Shell Style Guide](https://google.github.io/styleguide/shellguide.html), except the repo deliberately keeps `#!/usr/bin/env bash` instead of `#!/bin/bash`. `make lint/shell` runs ShellCheck at style level; `make lint/all` includes it.
+- Each gem owns its version (`lib/**/version.rb`) and changie state (`.changie.yaml`, `.changes/`); `CHANGELOG.md` is generated by `changie merge` — don't hand-edit it. All six currently sit at 0.1.0 but bump independently. Break Versioning allows breaking minor bumps, so `changie batch` always takes an explicit version (no `auto`).
+- SQL gems depend on their sibling with explicit `~> x.y.0` (patch-only) constraints, not `= VERSION`. Bumping a core gem's minor/major means updating the dependent gemspec constraint and releasing that SQL gem, then `bundle install` in the repo root and demo app.
+- Gemspecs credit `Mankai contributors` and set homepage, `github_repo`, `source_code_uri`, `changelog_uri` and `rubygems_mfa_required`; the four original LICENSE files credit `Ibrahim Diallo <thisis@ibrahimd.com>` and the two new ones credit `Mankai contributors`.
+- Zeitwerk loaders ignore some paths that are required manually (`version.rb`, errors, `cli.rb`, `testing.rb`/`testing/`, SQL templates, `hanami_diagnostics.rb`) — check `gem_loader` before assuming a new file autoloads. Provider sources register at require time via `Dry::System.register_provider_source`; the SQL backend hooks `CLI.installers[:sql]` when the Hanami CLI is loaded.
+- SQL spec helpers require `support/database.rb` first because it connects and migrates; other support files rely on `DB`. Shared cache store examples live in the `mankai-cache` gem (`lib/mankai/cache/testing/store_examples.rb`) and are required explicitly by `mankai-cache-sql`'s spec helper.

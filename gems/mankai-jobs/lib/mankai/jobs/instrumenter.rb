@@ -14,7 +14,9 @@ module Mankai
     #   discard       envelope:, outcome:    the job was discarded
     #   fail          envelope:, outcome:    the job failed for good
     #
-    # Backends may publish their own events with #instrument.
+    # All of them are registered when the instrumenter is built (when the provider starts), so
+    # subscribers can find them before they first fire. Backends that publish their own events
+    # with #instrument register them up front with #register, too.
     #
     # @api private
     # @since 0.1.0
@@ -24,7 +26,7 @@ module Mankai
       PREFIX = "mankai.jobs"
       # @api private
       # @since 0.1.0
-      EVENTS = %i[enqueue enqueue_many perform retry discard fail].freeze
+      EVENTS = %i[enqueue enqueue_many perform retry snooze discard fail].freeze
 
       attr_reader :notifications
 

@@ -1,0 +1,14 @@
+# Recurring tasks, per environment, read by config/providers/queue.rb.
+#
+# The scheduler that `hanami jobs start` runs enqueues each task when it is due. Schedules are
+# cron lines or phrases such as "every hour"; they run in UTC unless they name a zone
+# ("0 7 * * * Europe/Berlin").
+development:
+  hourly_greeting:
+    job: jobs.record_greeting
+    schedule: every hour
+    args:
+      name: Scheduler
+    description: Records a greeting every hour, to show recurring tasks at work
+
+production: {}

@@ -22,5 +22,13 @@ module Mankai
     # @since 0.1.0
     class InvalidKeyError < Error
     end
+
+    # Raised when the serializer cannot turn a value into bytes, e.g. :marshal and a ROM struct.
+    # Cache plain data instead (such as `struct.to_h`), or configure a serializer that can.
+    #
+    # @api public
+    # @since 0.1.0
+    class SerializationError < Error
+    end
   end
 end

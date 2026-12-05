@@ -6,8 +6,11 @@ gem "mankai-jobs", path: "gems/mankai-jobs"
 gem "mankai-jobs-sql", path: "gems/mankai-jobs-sql"
 gem "mankai-cache", path: "gems/mankai-cache"
 gem "mankai-cache-sql", path: "gems/mankai-cache-sql"
+gem "mankai-sockets", path: "gems/mankai-sockets"
+gem "mankai-sockets-sql", path: "gems/mankai-sockets-sql"
 
 group :development, :test do
+  gem "puma", ">= 7.1" # real-socket integration specs
   gem "rspec", "~> 3.13"
   gem "sqlite3", ">= 2.0"
   gem "pg", ">= 1.5"

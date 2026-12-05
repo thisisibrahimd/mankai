@@ -1,0 +1,104 @@
+[project]
+site_name = "Mankai"
+site_description = "Jobs, caching and websockets for Hanami apps."
+repo_url = "https://github.com/thisisibrahimd/mankai"
+repo_name = "thisisibrahimd/mankai"
+edit_uri = "edit/main/docs/"
+copyright = "&copy; 2026 Mankai contributors"
+
+nav = [
+  { "Home" = "index.md" },
+  { "Get started" = [
+    { "Core concepts" = "concepts.md" },
+    { "Installation" = "get-started/installation.md" },
+    { "Run your first job" = "tutorials/first-job.md" },
+    { "Cache your first page fragment" = "tutorials/first-cache.md" },
+    { "Add your first websocket channel" = "tutorials/first-websocket.md" },
+  ] },
+  { "Guides" = [
+    { "Overview" = "guides/index.md" },
+    { "Jobs" = [
+      { "How jobs work" = "guides/jobs/overview.md" },
+      { "Define and enqueue jobs" = "guides/jobs/defining-and-enqueuing.md" },
+      { "Reliability and operations" = "guides/jobs/reliability-and-operations.md" },
+      { "Testing jobs" = "guides/jobs/testing.md" },
+    ] },
+    { "Cache" = [
+      { "How the cache works" = "guides/cache/overview.md" },
+      { "Cache data and views" = "guides/cache/usage.md" },
+      { "Stores and serialization" = "guides/cache/stores.md" },
+      { "Testing the cache" = "guides/cache/testing.md" },
+    ] },
+    { "Sockets" = [
+      { "How sockets work" = "guides/sockets/overview.md" },
+      { "Channels and broadcasting" = "guides/sockets/channels.md" },
+      { "Authentication and the browser" = "guides/sockets/authentication.md" },
+      { "Operations and testing" = "guides/sockets/operations.md" },
+    ] },
+    { "SQL backends" = [
+      { "Jobs SQL" = "guides/sql/jobs.md" },
+      { "Cache SQL" = "guides/sql/cache.md" },
+      { "Sockets SQL" = "guides/sql/sockets.md" },
+    ] },
+    { "Deploy to production" = "deploying.md" },
+  ] },
+  { "Reference" = [
+    { "Jobs" = "jobs/index.md" },
+    { "Jobs SQL" = "jobs-sql/index.md" },
+    { "Cache" = "cache/index.md" },
+    { "Cache SQL" = "cache-sql/index.md" },
+    { "Sockets" = "sockets/index.md" },
+    { "Sockets SQL" = "sockets-sql/index.md" },
+    { "Compatibility" = "compatibility.md" },
+    { "Troubleshooting" = "troubleshooting.md" },
+  ] },
+  { "Explanation" = [
+    { "Principles" = "principles.md" },
+  ] },
+  { "Development" = "development.md" },
+]
+
+[project.theme]
+variant = "modern"
+logo = "assets/logo/mankai-logo.svg"
+favicon = "assets/logo/favicon.svg"
+language = "en"
+features = [
+  "content.action.edit",
+  "content.action.view",
+  "content.code.annotate",
+  "content.code.copy",
+  "content.code.select",
+  "content.footnote.tooltips",
+  "content.tabs.link",
+  "content.tooltips",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.snippets.base_path = ["."]
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tabbed.combine_header_slug = true
+pymdownx.tasklist.custom_checkbox = true

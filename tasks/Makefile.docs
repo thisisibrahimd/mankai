@@ -1,0 +1,31 @@
+# Documentation site targets. The site is built with Zensical, pinned in requirements-docs.txt.
+
+PYTHON ?= python3
+DOCS_VENV ?= .venv
+DOCS_PYTHON ?= $(DOCS_VENV)/bin/python
+ZENSICAL ?= $(DOCS_VENV)/bin/zensical
+DOCS_ARGS ?=
+DOCS_STAMP ?= $(DOCS_VENV)/.requirements-docs
+
+.PHONY: docs/deps docs/serve docs/build docs/clean
+
+## Install the documentation toolchain into .venv (DOCS_VENV)
+docs/deps: $(DOCS_STAMP)
+
+$(DOCS_STAMP): requirements-docs.txt
+	@$(PYTHON) -m venv $(DOCS_VENV)
+	@$(DOCS_PYTHON) -m pip install --upgrade pip
+	@$(DOCS_PYTHON) -m pip install -r requirements-docs.txt
+	@touch $(DOCS_STAMP)
+
+## Preview the documentation at http://localhost:8000
+docs/serve: $(DOCS_STAMP)
+	@$(ZENSICAL) serve $(DOCS_ARGS)
+
+## Build the documentation into site/, failing on broken links
+docs/build: $(DOCS_STAMP)
+	@$(ZENSICAL) build --strict $(DOCS_ARGS)
+
+## Remove the built site and the Zensical cache
+docs/clean:
+	@rm -rf site .cache

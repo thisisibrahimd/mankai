@@ -47,6 +47,31 @@ RSpec.describe Mankai::Cache do
       expect(cache.read("a")).to be_nil
     end
 
+    it "compares versions as strings, so non-String versions match" do
+      cache.write("a", 1, version: 3)
+      expect(cache.read("a", version: 3)).to eq(1)
+      expect(cache.read("a", version: "3")).to eq(1)
+      expect(cache.exist?("a", version: 3)).to be(true)
+      expect(cache.read_multi("a", version: 3)).to eq("a" => 1)
+      expect(cache.fetch("a", version: 3) { |_key| 2 }).to eq(1)
+      expect(cache.fetch_multi("a", version: 3) { |_key| 2 }).to eq("a" => 1)
+      expect(cache.read("a", version: 4)).to be_nil
+    end
+
+    it "treats an empty version as none" do
+      cache.write("a", 1, version: "")
+      expect(cache.read("a")).to eq(1)
+      expect(cache.read("a", version: "")).to eq(1)
+    end
+
+    it "raises SerializationError for values the serializer cannot dump" do
+      value = Class.new.new
+      expect { cache.write("a", value) }
+        .to raise_error(Mankai::Cache::SerializationError, /cannot cache .*to_h/)
+      expect { cache.fetch("b") { |_key| -> {} } }
+        .to raise_error(Mankai::Cache::SerializationError, /cannot cache Proc/)
+    end
+
     it "takes the key and version from objects that have them" do
       book = CacheSpecHelpers::Book.new(1, Time.utc(2026, 1, 1))
       cache.write(book, "card")
@@ -224,6 +249,20 @@ RSpec.describe Mankai::Cache do
         [:"mankai.cache.fetch", "a", false],
         [:"mankai.cache.fetch", "a", true]
       ])
+    end
+
+    it "publishes failed operations with the exception and the time taken" do
+      require "dry/monitor"
+      notifications = Dry::Monitor::Notifications.new(:test)
+      events = []
+      cache = described_class.new(instrumenter: Mankai::Cache::Instrumenter.new(notifications))
+      notifications.subscribe(:"mankai.cache.fetch") { |event| events << event }
+
+      expect { cache.fetch("a") { |_key| raise "boom" } }.to raise_error(RuntimeError, "boom")
+      expect(events.size).to eq(1)
+      expect(events.first[:exception]).to be_a(RuntimeError)
+      expect(events.first[:time]).to be_a(Integer)
+      expect(events.first[:hit]).to be(false)
     end
   end
 end

@@ -125,6 +125,21 @@ RSpec.describe Mankai::Jobs::SQL::Store do
       expect(count(:records)).to eq(1)
     end
 
+    it "retries and discards failed jobs by the job ids that job(id) and failed_jobs show" do
+      first = enqueuer.call("jobs.echo", {n: 1, outcome: "fail"}).value!.id
+      second = enqueuer.call("jobs.echo", {n: 2, outcome: "fail"}).value!.id
+      enqueuer.call("jobs.echo", {n: 3})
+      DB[tables[:records]].update(attempts: 2)
+      work_off(stack)
+
+      expect(store.admin.failed_jobs.map { |job| job[:uuid] }).to contain_exactly(first, second)
+      expect(store.admin.retry_failed([first, "not-a-job"])).to eq(1)
+      expect(store.admin.job(first)).to include(state: :ready)
+      expect(store.admin.discard_failed([second])).to eq(1)
+      expect(store.admin.job(second)).to be_nil
+      expect(store.admin.retry_failed([])).to eq(0)
+    end
+
     it "marks discarded jobs finished without a failure" do
       enqueuer.call("jobs.echo", {n: 1, outcome: "discard"})
       work_off(stack)

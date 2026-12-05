@@ -1,0 +1,3 @@
+kind: Fixed
+body: The `mankai.jobs.snooze` event is registered when the provider starts, like the other job events, so you can subscribe to it before it first fires.
+time: 2026-12-04T12:00:00.000000-05:00

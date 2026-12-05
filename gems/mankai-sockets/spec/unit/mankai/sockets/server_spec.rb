@@ -1,0 +1,87 @@
+# frozen_string_literal: true
+
+RSpec.describe Mankai::Sockets::Server do
+  subject(:server) do
+    described_class.new(
+      backend: backend,
+      session_dependencies: Mankai::Sockets::SessionDependencies.new(authentication: nil, channels: nil),
+      limits: limits,
+      executor_threads: 1,
+      logger: nil,
+      instrumenter: instrumenter,
+      clock: clock
+    )
+  end
+
+  let(:backend) do
+    Class.new do
+      attr_reader :published, :starts, :stops
+
+      def initialize
+        @published = []
+        @starts = 0
+        @stops = 0
+      end
+
+      def publish(stream, payload)
+        @published << [stream, payload]
+      end
+
+      def subscribe(_stream, _listener)
+      end
+
+      def unsubscribe(_stream, _listener)
+      end
+
+      def start
+        @starts += 1
+      end
+
+      def stop
+        @stops += 1
+      end
+    end.new
+  end
+  let(:instrumenter) { SocketsSpecHelpers::Fakes::Instrumenter.new }
+  let(:clock) { SocketsSpecHelpers::FakeClock.new }
+  before do
+    allow(Mankai::Sockets::SessionFactory).to receive(:new).and_return(double(call: nil))
+    allow(Mankai::Sockets::Transport::Reactor).to receive(:new).and_return(double(stop: nil))
+  end
+
+  let(:limits) do
+    Mankai::Sockets::Limits.new(
+      max_frame_size: 1, max_payload_size: 1, max_subscriptions: 1, max_buffered_bytes: 1,
+      max_connections_per_identity: 1, hello_timeout: 1, heartbeat_interval: 1
+    )
+  end
+
+  it "starts nothing before the first adopt" do
+    expect(server.running?).to be(false)
+    expect(backend.starts).to eq(0)
+  end
+
+  it "starts once per process" do
+    server.adopt(Object.new, {})
+    server.adopt(Object.new, {})
+    expect(backend.starts).to eq(1)
+  end
+
+  it "publishes disconnect messages without starting" do
+    server.disconnect("user:1")
+    expect(backend.published).to eq([["mankai.sockets.control", JSON.generate(disconnect: "user:1")]])
+  end
+
+  it "stops idempotently" do
+    server.stop
+    expect(backend.stops).to eq(0)
+    server.instance_variable_set(:@pid, Process.pid)
+    server.instance_variable_set(:@sessions, Mankai::Sockets::Sessions.new)
+    server.instance_variable_set(:@executor, instance_double(Mankai::Sockets::Executor, shutdown: nil))
+    server.instance_variable_set(:@reactor, instance_double(Mankai::Sockets::Transport::Reactor, stop: nil))
+    server.stop
+    server.stop
+    expect(backend.stops).to eq(1)
+    expect(server.running?).to be(false)
+  end
+end

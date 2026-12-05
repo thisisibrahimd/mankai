@@ -270,6 +270,20 @@ RSpec.describe "SQL backend features" do
   end
 
   describe "events" do
+    it "registers every event when the backend is built, so subscribers need not wait for one to fire" do
+      notifications = Dry::Monitor::Notifications.new(:test)
+      context = Mankai::Jobs::Context.new(
+        container: nil, builder: nil, runner: nil, clock: -> { Time.now.utc }, logger: null_logger,
+        instrumenter: Mankai::Jobs::Instrumenter.new(notifications)
+      )
+      Mankai::Jobs::SQL.backend(gateway: DB).call(context)
+
+      %w[claim release_claims fail_claims dispatch_scheduled prune_processes enqueue_recurring apply_retention
+         output_dropped].each do |name|
+        expect { notifications.subscribe(:"mankai.jobs.sql.#{name}") { nil } }.not_to raise_error
+      end
+    end
+
     it "publishes claim, dispatch, release and recurring events" do
       notifications = Dry::Monitor::Notifications.new(:test)
       instrumenter = Mankai::Jobs::Instrumenter.new(notifications)

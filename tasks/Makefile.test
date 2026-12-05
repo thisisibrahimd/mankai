@@ -1,22 +1,23 @@
-# Test targets. The SQL specs use SQLite unless DATABASE_URL is set, e.g.
-#   make test/sql DATABASE_URL=postgres:///mankai_jobs_test
-#   make test/sql DATABASE_URL=trilogy://root@127.0.0.1:3306/mankai_jobs_test
+# Test targets: one per gem (test/<gem without the mankai- prefix>), plus aggregates.
+# The SQL specs use SQLite unless DATABASE_URL is set, e.g.
+#   make test/jobs-sql DATABASE_URL=postgres:///mankai_jobs_test
+#   make test/jobs-sql DATABASE_URL=trilogy://root@127.0.0.1:3306/mankai_jobs_test
 
 DATABASE_URL ?=
 DEMO_DATABASE_URL ?= postgres:///demo_app_test
 RSPEC_ARGS ?=
 
-.PHONY: test/all test/core test/sql test/cache test/cache-sql test/demo test/matrix
+.PHONY: test/all test/jobs test/jobs-sql test/core test/sql test/cache test/cache-sql test/sockets test/sockets-sql test/sql-all test/js test/demo test/matrix
 
 ## Run every gem's specs (SQL on SQLite unless DATABASE_URL is set)
-test/all: test/core test/sql test/cache test/cache-sql
+test/all: test/jobs test/jobs-sql test/cache test/cache-sql test/sockets test/sockets-sql test/js
 
 ## Run the mankai-jobs specs
-test/core:
+test/jobs:
 	@cd gems/mankai-jobs && $(BUNDLE) exec rspec $(RSPEC_ARGS)
 
 ## Run the mankai-jobs-sql specs against DATABASE_URL (default: SQLite)
-test/sql:
+test/jobs-sql:
 	@cd gems/mankai-jobs-sql && DATABASE_URL="$(DATABASE_URL)" $(BUNDLE) exec rspec $(RSPEC_ARGS)
 
 ## Run the mankai-cache specs
@@ -27,10 +28,31 @@ test/cache:
 test/cache-sql:
 	@cd gems/mankai-cache-sql && DATABASE_URL="$(DATABASE_URL)" $(BUNDLE) exec rspec $(RSPEC_ARGS)
 
+## Run the mankai-sockets specs
+test/sockets:
+	@cd gems/mankai-sockets && $(BUNDLE) exec rspec $(RSPEC_ARGS)
+
+## Run the mankai-sockets-sql specs against DATABASE_URL (default: SQLite)
+test/sockets-sql:
+	@cd gems/mankai-sockets-sql && DATABASE_URL="$(DATABASE_URL)" $(BUNDLE) exec rspec $(RSPEC_ARGS)
+
+## Run all three SQL gems' specs against DATABASE_URL
+test/sql-all: test/jobs-sql test/cache-sql test/sockets-sql
+
+## Alias of test/jobs
+test/core: test/jobs
+
+## Alias of test/jobs-sql
+test/sql: test/jobs-sql
+
+## Run the browser client's node tests
+test/js:
+	@cd gems/mankai-sockets && node --test js/test
+
 ## Run the demo app's specs (needs PostgreSQL at DEMO_DATABASE_URL)
 test/demo:
 	@cd examples/demo_app && DATABASE_URL="$(DEMO_DATABASE_URL)" $(BUNDLE) exec rspec $(RSPEC_ARGS)
 
-## Run both SQL gems' specs on every database started by db/up (see tasks/Makefile.db)
+## Run all three SQL gems' specs on SQLite and on every database started by db/up
 test/matrix:
 	@scripts/test-matrix

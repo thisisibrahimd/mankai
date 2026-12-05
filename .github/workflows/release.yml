@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'gems/*/v*'
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  publish:
+    name: Publish gem and create release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Parse tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^gems/([a-z0-9-]+)/v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "unexpected release tag: $TAG" >&2
+            exit 1
+          fi
+          gem_name="${BASH_REMATCH[1]}"
+          version="${BASH_REMATCH[2]}"
+          # Fail before anything is pushed if the release notes are missing.
+          notes="gems/${gem_name}/.changes/${version}.md"
+          if [[ ! -f "$notes" ]]; then
+            echo "missing release notes: $notes (run make release/prepare and commit it)" >&2
+            exit 1
+          fi
+          {
+            echo "GEM_NAME=${gem_name}"
+            echo "VERSION=${version}"
+          } >> "$GITHUB_ENV"
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
+        with:
+          ruby-version: '4.0.10'
+          bundler-cache: true
+
+      - name: Configure RubyGems credentials
+        uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+        with:
+          owner: '257297'
+
+      - name: Publish gem
+        run: make release/publish GEM_NAME="$GEM_NAME" VERSION="$VERSION"
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" --verify-tag \
+            --title "$GEM_NAME $VERSION" \
+            --notes-file "gems/$GEM_NAME/.changes/$VERSION.md" \
+            "pkg/$GEM_NAME.gem"

@@ -36,6 +36,44 @@ RSpec.describe Mankai::Jobs::ProviderSource do
     expect(backend.drain.map(&:value)).to eq([Dry::Monads::Success("hi ada")])
   end
 
+  it "registers every job event once started, so they can be subscribed to before they fire" do
+    require "dry/monitor"
+    notifications = Dry::Monitor::Notifications.new(:test)
+    container.register("notifications", notifications)
+    container.start(:queue)
+
+    %w[enqueue enqueue_many perform retry snooze discard fail].each do |name|
+      expect { notifications.subscribe(:"mankai.jobs.#{name}") { nil } }.not_to raise_error
+    end
+  end
+
+  it "lets the provider subscribe to job events in an after(:start) callback" do
+    require "dry/monitor"
+    failures = []
+    job = Class.new(Mankai::Jobs::Job) {
+      def call(**) = Failure(:nope)
+    }.new
+    app = Class.new(Dry::System::Container) do
+      register "jobs.fail", job
+      register "logger", Logger.new(StringIO.new)
+      register "notifications", Dry::Monitor::Notifications.new(:test)
+
+      register_provider(:queue, namespace: true, from: :mankai_jobs, source: :jobs) do
+        configure { |config| config.backend = :memory }
+
+        after(:start) do
+          target["notifications"].subscribe(:"mankai.jobs.fail") { |event| failures << event[:envelope].job }
+        end
+      end
+    end
+    app.start(:queue)
+
+    app["queue.enqueuer"].call("jobs.fail")
+    app["queue.backend"].drain
+
+    expect(failures).to eq(["jobs.fail"])
+  end
+
   it "never resolves framework components as jobs" do
     container.start(:queue)
 

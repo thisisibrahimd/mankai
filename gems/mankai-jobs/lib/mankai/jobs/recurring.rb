@@ -69,7 +69,7 @@ module Mankai
           end
 
           attrs = result.to_h
-          cron = Fugit.parse_cronish(attrs[:schedule])
+          cron = cron_for(attrs[:schedule])
           unless cron
             errors << "#{key}: schedule #{attrs[:schedule].inspect} is not a cron line or a supported phrase"
             next
@@ -89,6 +89,16 @@ module Mankai
         raise ConfigurationError, "invalid recurring tasks:\n  #{errors.join("\n  ")}" if errors.any?
 
         tasks
+      end
+
+      # @api private
+      # @since 0.1.0
+      def cron_for(schedule)
+        cron = Fugit.parse_cronish(schedule)
+        return cron if !cron || cron.zone
+
+        # Without a zone, Fugit uses the host's local time; schedules and next_time are UTC.
+        Fugit.parse_cronish("#{schedule} UTC") || cron
       end
 
       # Reads task definitions for one environment from a YAML file shaped like

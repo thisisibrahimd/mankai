@@ -1,25 +1,32 @@
 #!/usr/bin/env bash
+#
+# Set up and keep the demo app's development environment up to date.
+# Idempotent: safe to run at any time. Add new setup steps to this file.
 set -euo pipefail
 IFS=$'\n\t'
 
-# This script is a way to set up and keep your development environment updated
-# automatically. It is meant to be idempotent so that you can run it at any
-# time to get the same result. Add any new necessary setup steps to this file
-# as your application evolves.
-
+#######################################
+# Print an announcement in bold.
+# Arguments:
+#   Message to print; backslash escapes are expanded.
+# Outputs:
+#   Writes the message to stdout.
+#######################################
 announce() {
-  local bold='\033[1m'
-  local reset='\033[0m'
-  printf "${bold}${1}${reset}\n"
+  printf '\033[1m%b\033[0m\n' "$1"
 }
 
-announce "Running bundle install..."
-bundle check || bundle install
+#######################################
+# Install dependencies and prepare the database.
+#######################################
+main() {
+  announce "Running bundle install..."
+  bundle check || bundle install
 
-announce "\nRunning npm install..."
-npm install
+  announce "\nPreparing the database..."
+  hanami db prepare
 
-announce "\nPreparing the database..."
-hanami db prepare
+  announce "\n🌸 Setup complete!"
+}
 
-announce "\n🌸 Setup complete!"
+main "$@"

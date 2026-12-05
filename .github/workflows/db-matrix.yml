@@ -1,0 +1,96 @@
+name: Database matrix
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+concurrency:
+  group: db-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Prepare matrix
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-db-matrix')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Generate matrix from make db/list
+        id: matrix
+        run: echo "matrix=$(scripts/generate-db-matrix.rb)" >> "$GITHUB_OUTPUT"
+
+  sqlite:
+    name: SQLite
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-db-matrix')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
+        with:
+          ruby-version: '4.0.10'
+          bundler-cache: true
+
+      - name: Run SQL suites on SQLite
+        run: make test/jobs-sql test/cache-sql test/sockets-sql
+
+  sql:
+    name: ${{ matrix.name }}
+    needs: prepare
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-db-matrix')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    services:
+      db:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: mankai_jobs_test
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_DATABASE: mankai_jobs_test
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: '1'
+          MARIADB_DATABASE: mankai_jobs_test
+        ports:
+          - ${{ matrix.port }}:${{ matrix.internal_port }}
+        options: >-
+          --health-cmd "${{ matrix.health_cmd }}"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
+        with:
+          ruby-version: '4.0.10'
+          bundler-cache: true
+
+      - name: Run SQL suites
+        env:
+          DATABASE_URL: ${{ matrix.url }}
+        run: make test/sql-all

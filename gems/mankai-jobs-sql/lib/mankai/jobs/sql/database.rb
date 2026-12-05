@@ -20,6 +20,16 @@ module Mankai
           before_retry: ->(attempt, _error) { sleep(rand * 0.02 * attempt) }
         }.freeze
 
+        # The events this backend publishes, each "mankai.jobs.sql.<name>". They are registered
+        # when the backend is built, so subscribers can find them before they first fire.
+        #
+        # @api private
+        # @since 0.1.0
+        EVENTS = %i[
+          claim release_claims fail_claims dispatch_scheduled prune_processes enqueue_recurring apply_retention
+          output_dropped
+        ].map { |name| :"sql.#{name}" }.freeze
+
         attr_reader :db, :tables, :clock, :instrumenter
 
         # @api private
@@ -28,7 +38,7 @@ module Mankai
           @db = db
           @tables = tables
           @clock = clock
-          @instrumenter = instrumenter
+          @instrumenter = instrumenter.register(*EVENTS)
           @transaction_options = transaction_options_for(db)
         end
 

@@ -1,0 +1,60 @@
+# frozen_string_literal: true
+
+require "rack"
+require "websocket/driver"
+
+module Mankai
+  module Sockets
+    # Rack app mounted in the app's routes. It checks the request before handing the hijacked
+    # socket to the server.
+    #
+    # @api public
+    # @since 0.1.0
+    class Endpoint
+      # @api private
+      # @since 0.1.0
+      def initialize(server:, origin_policy:, instrumenter:)
+        @server = server
+        @origin_policy = origin_policy
+        @instrumenter = instrumenter
+      end
+
+      # @param env [Hash] Rack env
+      # @return [Array] Rack response
+      #
+      # @api public
+      # @since 0.1.0
+      def call(env)
+        return [426, {"upgrade" => "websocket"}, ["Upgrade Required"]] unless WebSocket::Driver.websocket?(env)
+
+        request = Rack::Request.new(env)
+        return forbidden(request) unless @origin_policy.allowed?(request)
+        return [400, {}, ["Bad Request"]] unless offered_subprotocol?(request)
+
+        unless env["rack.hijack?"]
+          return [501, {}, ["Not Implemented"]]
+        end
+
+        io = env["rack.hijack"].call
+        @server.adopt(io, env)
+        [-1, {}, []]
+      end
+
+      private
+
+      # @api private
+      # @since 0.1.0
+      def forbidden(request)
+        @instrumenter.instrument(:reject, origin: request.get_header("HTTP_ORIGIN"), reason: :origin)
+        [403, {}, ["Forbidden"]]
+      end
+
+      # @api private
+      # @since 0.1.0
+      def offered_subprotocol?(request)
+        offered = request.get_header("HTTP_SEC_WEBSOCKET_PROTOCOL").to_s.split(",").map(&:strip)
+        offered.include?(Protocol::SUBPROTOCOL)
+      end
+    end
+  end
+end

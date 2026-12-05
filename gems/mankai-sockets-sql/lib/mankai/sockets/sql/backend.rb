@@ -1,0 +1,165 @@
+# frozen_string_literal: true
+
+require "digest"
+
+module Mankai
+  module Sockets
+    module SQL
+      # The Backend contract over a messages table. Publishes happen on the app's connection, so
+      # they join the caller's transaction; polling uses a separate quiet pool.
+      #
+      # @api public
+      # @since 0.1.0
+      class Backend
+        # @api private
+        # @since 0.1.0
+        DEFAULT_TABLE = :sockets_messages
+
+        # @api private
+        # @since 0.1.0
+        attr_reader :table, :options
+
+        # @api private
+        # @since 0.1.0
+        def initialize(db:, table:, clock:, instrumenter:, options:, quiet_db: nil)
+          @db = db
+          @table = table
+          @clock = clock
+          @instrumenter = instrumenter
+          @options = options
+          @listeners = {}
+          @mutex = Mutex.new
+          @writes = 0
+          @pid = nil
+          @quiet_db = quiet_db
+          @trimmer = Trimmer.new(
+            db: db, table: table, retention: options[:retention],
+            batch_size: options[:trim_batch_size], clock: clock,
+            instrumenter: instrumenter, mode: options[:trim]
+          )
+        end
+
+        # Inserts a message and returns its id. Works before #start.
+        #
+        # @api public
+        # @since 0.1.0
+        def publish(stream_name, payload)
+          id = @db[@table].insert(
+            stream_hash: self.class.stream_hash(stream_name),
+            stream: stream_name,
+            payload: payload,
+            created_at: @clock.call
+          )
+          count_writes
+          id
+        end
+
+        # @api public
+        # @since 0.1.0
+        def subscribe(stream_name, listener)
+          @mutex.synchronize { (@listeners[stream_name] ||= {})[listener] = true }
+        end
+
+        # @api public
+        # @since 0.1.0
+        def unsubscribe(stream_name, listener)
+          @mutex.synchronize do
+            listeners = @listeners[stream_name]
+            next unless listeners
+
+            listeners.delete(listener)
+            @listeners.delete(stream_name) if listeners.empty?
+          end
+        end
+
+        # Starts the listener and trimmer in this process. Idempotent per process; objects from
+        # a parent process are dropped rather than stopped.
+        #
+        # @api public
+        # @since 0.1.0
+        def start
+          @mutex.synchronize do
+            next if @pid == Process.pid
+
+            @pid = Process.pid
+            @quiet_db ||= Factory.quiet_copy(@db)
+            @listener = build_listener
+            @trimmer.start
+            @listener.start
+          end
+        end
+
+        # @api public
+        # @since 0.1.0
+        def stop
+          @mutex.synchronize do
+            @listener&.stop
+            @listener = nil
+            @trimmer.stop
+            @quiet_db&.disconnect
+            @pid = nil
+          end
+        end
+
+        # Runs a trim now.
+        #
+        # @api public
+        # @since 0.1.0
+        def trim
+          @trimmer.delete_old
+        end
+
+        # @api private
+        # @since 0.1.0
+        def self.stream_hash(stream)
+          Digest::SHA256.digest(stream.to_s).unpack1("q>")
+        end
+
+        private
+
+        # @api private
+        # @since 0.1.0
+        def build_listener
+          Listener.new(
+            db: @quiet_db,
+            table: @table,
+            hashes: -> { @mutex.synchronize { @listeners.keys.map { |name| self.class.stream_hash(name) } } },
+            streams: ->(hash) {
+              @mutex.synchronize {
+                @listeners.keys.find { |name|
+                  self.class.stream_hash(name) == hash
+                }
+              }
+            },
+            on_message: ->(broadcast) { deliver(broadcast) },
+            polling_interval: @options[:polling_interval],
+            batch_size: @options[:batch_size],
+            silence_polling: @options[:silence_polling],
+            instrumenter: @instrumenter
+          )
+        end
+
+        # @api private
+        # @since 0.1.0
+        def deliver(broadcast)
+          listeners = @mutex.synchronize { (@listeners[broadcast.stream] || {}).keys }
+          listeners.each { |listener| listener.call(broadcast) }
+        end
+
+        # @api private
+        # @since 0.1.0
+        def count_writes
+          return if @options[:trim_every] <= 0 || @options[:retention] <= 0
+
+          @mutex.synchronize do
+            @writes += 1
+            if @writes >= @options[:trim_every]
+              @writes = 0
+              @trimmer.call
+            end
+          end
+        end
+      end
+    end
+  end
+end

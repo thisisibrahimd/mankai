@@ -1,0 +1,2 @@
+# Documentation site toolchain. Zensical is pre-1.0, so pin the exact release.
+zensical==0.1.5

@@ -6,10 +6,11 @@ module Mankai
   class Cache
     # How values become bytes.
     #
-    # :marshal (the default) caches any Ruby object, including entity structs, but whoever can
-    # write to the store can make the app load arbitrary objects: keep the store private to the
-    # app. :json is safe to load from anywhere, but only round-trips plain data (Hashes come back
-    # with String keys).
+    # :marshal (the default) caches Ruby objects whose classes are named constants, but not ROM
+    # structs, Procs or IO (dumping those raises SerializationError: cache `struct.to_h`
+    # instead). Whoever can write to the store can make the app load arbitrary objects: keep the
+    # store private to the app. :json is safe to load from anywhere, but only round-trips plain
+    # data (Hashes come back with String keys).
     #
     # Any object with `dump(value) -> String` and `load(string) -> value` works too.
     #

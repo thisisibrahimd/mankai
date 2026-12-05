@@ -1,13 +1,13 @@
-# mankai-jobs and mankai-cache monorepo. Run `make` (or `make help`) to list the targets.
+# Mankai gems monorepo. Run `make` (or `make help`) to list the targets.
 #
 # Targets are namespaced with "/" and live in tasks/Makefile.<namespace>. Pass settings like
-# function arguments, e.g. `make test/sql DATABASE_URL=postgres:///mankai_jobs_test`.
+# function arguments, e.g. `make test/jobs-sql DATABASE_URL=postgres:///mankai_jobs_test`.
 
 SHELL := /bin/bash
 BUNDLE ?= bundle
 GEM ?= gem
 PKG_DIR ?= pkg
-GEMS ?= mankai-jobs mankai-jobs-sql mankai-cache mankai-cache-sql
+GEMS ?= mankai-jobs mankai-jobs-sql mankai-cache mankai-cache-sql mankai-sockets mankai-sockets-sql
 
 # The first rule is make's default goal, so it must come before the included task files.
 default: help

@@ -1,26 +1,42 @@
 #!/usr/bin/env bash
-# Copies Hanakai's shared RuboCop config into each package, pinned to the commit it came from:
-#   scripts/update-rubocop-config REF PACKAGE...
 #
-# Each package keeps a full copy (no remote inherit_from), so linting needs no network and only
-# changes when this script is run.
+# Copy Hanakai's shared RuboCop config into each package, pinned to the
+# commit it came from.
+# Usage: scripts/update-rubocop-config REF PACKAGE...
+#
+# Each package keeps a full copy (no remote inherit_from), so linting needs
+# no network and only changes when this script is run.
 set -euo pipefail
 
-repo=https://github.com/hanakai-rb/repo-sync
-ref=$1
+readonly REPO='https://github.com/hanakai-rb/repo-sync'
+readonly COPY_1='# Copied from hanakai-rb/repo-sync, rubocop/'
+readonly COPY_2='rubocop.yml at commit '
+readonly UPDATE_NOTE_1="# Update it with \`make lint/config\`; keep local "
+readonly UPDATE_NOTE_2='changes out of it, so updates stay a plain copy.'
+
+if (( $# < 2 )); then
+  echo "usage: $0 REF PACKAGE..." >&2
+  exit 2
+fi
+
+ref="$1"
 shift
 
-sha=$(git ls-remote "$repo.git" "$ref" | awk 'NR == 1 { print $1 }')
-sha=${sha:-$ref} # a commit SHA is not listed by ls-remote; use it as given
-config=$(curl -fsSL "https://raw.githubusercontent.com/hanakai-rb/repo-sync/$sha/rubocop/rubocop.yml")
+sha="$(
+  git ls-remote "${REPO}.git" "${ref}" \
+    | awk 'NR == 1 { print $1 }'
+)"
+# A commit SHA is not listed by ls-remote; use it as given.
+sha="${sha:-${ref}}"
+config="$(curl -fsSL "${REPO}/${sha}/rubocop/rubocop.yml")"
 
 for package in "$@"; do
   {
-    echo "# Copied from hanakai-rb/repo-sync, rubocop/rubocop.yml at commit ${sha:0:12}:"
-    echo "# $repo/blob/$sha/rubocop/rubocop.yml"
-    echo "# Update it with \`make lint/config\`; keep local changes out of it, so updates stay a plain copy."
+    echo "${COPY_1}${COPY_2}${sha:0:12}:"
+    echo "# ${REPO}/blob/${sha}/rubocop/rubocop.yml"
+    echo "${UPDATE_NOTE_1}${UPDATE_NOTE_2}"
     echo
-    echo "$config"
-  } > "$package/.rubocop.yml"
-  echo "Updated $package/.rubocop.yml (${sha:0:12})"
+    echo "${config}"
+  } > "${package}/.rubocop.yml"
+  echo "Updated ${package}/.rubocop.yml (${sha:0:12})"
 done

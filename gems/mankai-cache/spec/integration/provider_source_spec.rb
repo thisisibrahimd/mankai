@@ -75,6 +75,21 @@ RSpec.describe Mankai::Cache::ProviderSource do
     expect(events).to contain_exactly(include(key: "a", hit: false))
   end
 
+  it "lets the provider subscribe to events, by Symbol, once it has started" do
+    events = []
+    app = Class.new(Dry::System::Container) do
+      register_provider(:cache, from: :mankai_cache) do
+        after(:start) do
+          target["notifications"].subscribe(:"mankai.cache.fetch") { |event| events << event.payload }
+        end
+      end
+    end
+    app.register("notifications", Dry::Monitor::Notifications.new(:test))
+
+    app["cache"].fetch("a") { |_key| 1 }
+    expect(events).to contain_exactly(include(key: "a", hit: false, time: kind_of(Numeric)))
+  end
+
   it "closes the store when the container stops" do
     store = Mankai::Cache::Stores::Null.new
     allow(store).to receive(:close)

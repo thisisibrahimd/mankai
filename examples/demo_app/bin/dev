@@ -1,8 +1,14 @@
-#!/usr/bin/env sh
+#!/usr/bin/env bash
+#
+# Start the demo app's web server and jobs worker (Procfile.dev) through foreman.
+set -euo pipefail
 
 if ! gem list foreman -i --silent; then
   echo "Installing foreman..."
-  gem install foreman
+  if ! gem install foreman; then
+    echo "Failed to install foreman" >&2
+    exit 1
+  fi
 fi
 
 exec foreman start -f Procfile.dev --env=/dev/null "$@"

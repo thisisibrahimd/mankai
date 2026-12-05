@@ -31,6 +31,9 @@ module Mankai
       # @api private
       # @since 0.1.0
       LOAD_ERRORS = [ArgumentError, TypeError, EncodingError, Zlib::Error, ::JSON::ParserError].freeze
+      # @api private
+      # @since 0.1.0
+      DUMP_ERRORS = [TypeError, ::JSON::GeneratorError].freeze
 
       # @api public
       # @since 0.1.0
@@ -48,11 +51,12 @@ module Mankai
       end
 
       # @return [String] binary
+      # @raise [SerializationError] when the serializer cannot dump the value
       #
       # @api public
       # @since 0.1.0
       def dump(entry)
-        payload = serializer.dump(entry.value).b
+        payload = serialize(entry.value)
         flags = 0
         if compress && payload.bytesize >= compress_threshold
           deflated = Zlib::Deflate.deflate(payload)
@@ -81,6 +85,17 @@ module Mankai
         )
       rescue *LOAD_ERRORS
         nil
+      end
+
+      private
+
+      # @api private
+      # @since 0.1.0
+      def serialize(value)
+        serializer.dump(value).b
+      rescue *DUMP_ERRORS => exception
+        raise SerializationError, "cannot cache #{value.class} with #{serializer} (#{exception.message}). Cache " \
+          "plain data instead, such as a struct's to_h, or configure a serializer that can dump it"
       end
     end
   end

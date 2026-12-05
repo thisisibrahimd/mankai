@@ -6,9 +6,15 @@ require "mankai/cache/version"
 
 Gem::Specification.new do |spec|
   spec.name          = "mankai-cache"
-  spec.authors       = ["Mankai contributors"]
+  spec.authors       = ["Ibrahim Diallo"]
+  spec.email         = ["thisis@ibrahimd.com"]
   spec.license       = "MIT"
   spec.version       = Mankai::Cache::VERSION.dup
+  spec.homepage      = "https://github.com/thisisibrahimd/mankai"
+  spec.metadata["github_repo"] = "https://github.com/thisisibrahimd/mankai"
+  spec.metadata["source_code_uri"] = "https://github.com/thisisibrahimd/mankai/tree/main/gems/mankai-cache"
+  spec.metadata["changelog_uri"] = "https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-cache/CHANGELOG.md"
+  spec.metadata["rubygems_mfa_required"] = "true"
 
   spec.summary       = "Caching for Hanami apps, with swappable stores"
   spec.description   = <<~TEXT

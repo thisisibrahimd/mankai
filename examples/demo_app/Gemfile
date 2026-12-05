@@ -42,6 +42,10 @@ gem "mankai-jobs-sql", path: "../../gems/mankai-jobs-sql", group: [:default, :cl
 # Caching: the "cache" component and the template helper.
 gem "mankai-cache", path: "../../gems/mankai-cache"
 
+# Websockets, in the :cli group too so `hanami sockets install` is available.
+gem "mankai-sockets", path: "../../gems/mankai-sockets", group: [:default, :cli]
+gem "mankai-sockets-sql", path: "../../gems/mankai-sockets-sql", group: [:default, :cli]
+
 group :test do
   # Database
   gem "database_cleaner-sequel"

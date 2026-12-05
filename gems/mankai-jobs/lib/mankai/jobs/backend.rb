@@ -6,7 +6,10 @@ module Mankai
     #
     # Required:
     #   push(envelope)              -> Envelope   store one job
-    #   push_many(envelopes)        -> [Envelope] store several jobs (atomically if possible)
+    #
+    # Provided, override if you can do better:
+    #   push_many(envelopes)        -> [Envelope] store several jobs (atomically if possible); the
+    #                                  default calls push for each
     #
     # A backend that enforces unique jobs returns a Unique::Duplicate in
     # place of an Envelope that it did not store because an equal job exists. Release a job's

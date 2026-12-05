@@ -13,7 +13,7 @@ module Mankai
     #
     #   Hanami.app.register_provider(:cache, from: :mankai_cache) do
     #     configure do |config|
-    #       config.store = Hanami.env?(:test) ? :null : :file
+    #       config.store = Hanami.env?(:test) ? :memory : :file
     #       config.expires_in = 3600
     #     end
     #   end

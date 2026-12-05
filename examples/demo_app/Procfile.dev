@@ -1,1 +1,2 @@
 web: bundle exec hanami server
+worker: bundle exec hanami jobs start

@@ -17,6 +17,10 @@ module Mankai
     #   clear
     #   cleanup
     #
+    # Events are Symbols, e.g. :"mankai.cache.fetch". They are registered when the instrumenter
+    # is built (when the cache provider starts), so subscribe after that. Every event has `time:`
+    # (milliseconds); when the operation raises, the event also has `exception:`.
+    #
     # @api private
     # @since 0.1.0
     class Instrumenter
@@ -48,17 +52,26 @@ module Mankai
 
         id = register(event)
         result = nil
+        started = now
         begin
           notifications.instrument(id, payload) { result = yield(payload) }
         rescue Exception => exception # rubocop:disable Lint/RescueException
           # dry-monitor skips the event when the block raises; publish it with the error instead.
-          notifications.instrument(id, payload.merge(exception: exception))
+          notifications.instrument(id, payload.merge(exception: exception, time: now - started))
           raise
         end
         result
       end
 
       private
+
+      # Milliseconds, like dry-monitor's `time:`.
+      #
+      # @api private
+      # @since 0.1.0
+      def now
+        Process.clock_gettime(Process::CLOCK_MONOTONIC, :millisecond)
+      end
 
       # @api private
       # @since 0.1.0

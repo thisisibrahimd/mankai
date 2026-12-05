@@ -1,0 +1,331 @@
+# frozen_string_literal: true
+
+require "dry/monads"
+
+module Mankai
+  module Sockets
+    # The protocol state machine for one connection. Every public entry point only posts to the
+    # mailbox; all state changes happen there, one command at a time.
+    #
+    # @api private
+    # @since 0.1.0
+    class Session
+      include Dry::Monads[:result]
+
+      # @api private
+      # @since 0.1.0
+      attr_reader :id
+
+      # @api private
+      # @since 0.1.0
+      def identity_key
+        @identity&.key
+      end
+
+      # @api private
+      # @since 0.1.0
+      def initialize(id:, socket:, mailbox:, request:, authentication:, channels:, hub:, sessions:,
+                     limits:, instrumenter:, clock:)
+        @id = id
+        @socket = socket
+        @mailbox = mailbox
+        @request = request
+        @authentication = authentication
+        @channels = channels
+        @hub = hub
+        @sessions = sessions
+        @limits = limits
+        @instrumenter = instrumenter
+        @clock = clock
+        @subscriptions = Subscriptions.new
+        @state = :awaiting_hello
+        @created_at = clock.call
+        @last_seen_at = @created_at
+        @last_ping_at = @created_at
+        @identity = nil
+      end
+
+      # @api private
+      # @since 0.1.0
+      def text_received(text)
+        post { handle_text(text) }
+      end
+
+      # @api private
+      # @since 0.1.0
+      def socket_closed(code)
+        post { finish(CloseCode.new(code: code, reason: "closed")) }
+      end
+
+      # @api private
+      # @since 0.1.0
+      def broadcast_received(broadcast)
+        post { deliver(broadcast) }
+      end
+
+      # @api private
+      # @since 0.1.0
+      def clock_ticked(now)
+        post { tick(now) }
+      end
+
+      # @api private
+      # @since 0.1.0
+      def close_requested(close_code)
+        post { finish(close_code) }
+      end
+
+      private
+
+      # @api private
+      # @since 0.1.0
+      def post(&block)
+        @mailbox.post do
+          block.call unless @state == :closed
+        end
+      end
+
+      # @api private
+      # @since 0.1.0
+      def handle_text(text)
+        @last_seen_at = @clock.call
+        result = Protocol.decode(text)
+        return finish(result.failure) if result.failure?
+
+        frame = result.value!
+        return finish(CloseCode::INVALID_FRAME) if @state == :awaiting_hello && !frame.is_a?(Frames::Hello)
+
+        case frame
+        in Frames::Hello then hello(frame)
+        in Frames::Subscribe then subscribe(frame)
+        in Frames::Unsubscribe then unsubscribe(frame)
+        in Frames::Action then action(frame)
+        in Frames::Ping then send_frame("pong")
+        in Frames::Pong then nil
+        end
+      end
+
+      # @api private
+      # @since 0.1.0
+      def hello(frame)
+        return finish(CloseCode::DUPLICATE_HELLO) unless @state == :awaiting_hello
+
+        result = @authentication.call(@request, frame.token, @id) do |exception|
+          report(exception)
+        end
+        return finish(result.failure) if result.failure?
+
+        identity = result.value!
+        count = @sessions.count_for_identity(identity.key)
+        return finish(CloseCode::TOO_MANY_CONNECTIONS) if count >= @limits.max_connections_per_identity
+
+        @identity = identity
+        @state = :open
+        @sessions.add(self)
+        send_frame("welcome", session_id: @id)
+        @instrumenter.instrument(:connect, session_id: @id, identity_key: identity.key)
+      end
+
+      # @api private
+      # @since 0.1.0
+      def subscribe(frame)
+        return finish(CloseCode::DUPLICATE_ID) if @subscriptions.key?(frame.id)
+        if @subscriptions.size >= @limits.max_subscriptions
+          return finish(CloseCode::TOO_MANY_SUBSCRIPTIONS)
+        end
+
+        channel = resolve_channel(frame)
+        params = channel && validated_params(channel, frame)
+        return unless channel && params
+
+        subscription = Subscription.new(
+          id: frame.id, channel: frame.channel, params: params, identity: @identity, session_id: @id
+        )
+        accepted = channel.subscribe(subscription)
+        return reject(frame.id, "unauthorized") if accepted.failure?
+
+        register_subscription(subscription, accepted.value!)
+      rescue StandardError => exception
+        report(exception)
+        reject(frame.id, "unauthorized")
+      end
+
+      # @api private
+      # @since 0.1.0
+      def resolve_channel(frame)
+        result = @channels.fetch(frame.channel)
+        return result.value! if result.success?
+
+        reject(frame.id, "invalid")
+        nil
+      end
+
+      # @api private
+      # @since 0.1.0
+      def validated_params(channel, frame)
+        result = channel.validate_params(frame.params)
+        return result.value! if result.success?
+
+        reject(frame.id, "invalid")
+        nil
+      end
+
+      # @api private
+      # @since 0.1.0
+      def register_subscription(subscription, result)
+        streams = result[:streams]
+        unless streams.is_a?(Array) && streams.all? { |stream| stream.is_a?(Stream) }
+          return reject(subscription.id, "invalid")
+        end
+
+        data = result[:data]
+        if data && JSON.generate(data).bytesize > @limits.max_payload_size
+          report(ArgumentError.new("subscribed data is too large"))
+          return reject(subscription.id, "internal")
+        end
+
+        @subscriptions.add(subscription.with(streams: streams))
+        @hub.add(self, streams)
+        fields = {id: subscription.id}
+        fields[:data] = data if data
+        send_frame("subscribed", **fields)
+        @instrumenter.instrument(:subscribe, session_id: @id, channel: subscription.channel,
+          subscription_id: subscription.id)
+      end
+
+      # @api private
+      # @since 0.1.0
+      def unsubscribe(frame)
+        subscription = @subscriptions.fetch(frame.id)
+        @subscriptions.remove(frame.id)
+        @hub.remove(self)
+        @subscriptions.each { |remaining| @hub.add(self, remaining.streams) }
+        @channels.fetch(subscription.channel).value!.unsubscribe(subscription)
+        @instrumenter.instrument(:unsubscribe, session_id: @id, subscription_id: frame.id)
+      rescue KeyError
+        nil
+      rescue StandardError => exception
+        report(exception)
+      end
+
+      # @api private
+      # @since 0.1.0
+      def action(frame)
+        return reply_error(frame, "invalid") unless @subscriptions.key?(frame.id)
+
+        subscription = @subscriptions.fetch(frame.id)
+        channel = @channels.fetch(subscription.channel)
+        return reply_error(frame, "invalid") if channel.failure?
+
+        result = channel.value!.receive(subscription, Message.new(name: frame.name, data: frame.data, ref: frame.ref))
+        reply_to_action(subscription, frame, result)
+      rescue StandardError => exception
+        report(exception)
+        instrument_action(subscription, frame, :error) if subscription
+        reply_error(frame, "internal")
+      end
+
+      # @api private
+      # @since 0.1.0
+      def reply_to_action(subscription, frame, result)
+        if result.success?
+          instrument_action(subscription, frame, :success)
+          reply_ack(frame, result.value!)
+        else
+          instrument_action(subscription, frame, :failure)
+          reply_error(frame, "unauthorized")
+        end
+      end
+
+      # @api private
+      # @since 0.1.0
+      def instrument_action(subscription, frame, outcome)
+        @instrumenter.instrument(:action, session_id: @id, channel: subscription.channel,
+          subscription_id: subscription.id, action: frame.name, outcome: outcome)
+      end
+
+      # @api private
+      # @since 0.1.0
+      def deliver(broadcast)
+        @subscriptions.each do |subscription|
+          next unless subscription.streams.any? { |stream| stream.name == broadcast.stream }
+
+          @socket.send_text(Protocol.encode_message(
+            id: subscription.id, stream_id: broadcast.stream, payload: broadcast.payload
+          ))
+        end
+      end
+
+      # @api private
+      # @since 0.1.0
+      def tick(now)
+        if @state == :awaiting_hello && now - @created_at >= @limits.hello_timeout
+          return finish(CloseCode::HELLO_TIMEOUT)
+        end
+        return finish(CloseCode::IDLE) if now - @last_seen_at >= 2 * @limits.heartbeat_interval
+        return if now - @last_ping_at < @limits.heartbeat_interval
+
+        @last_ping_at = now
+        send_frame("ping")
+        @socket.ping
+      end
+
+      # @api private
+      # @since 0.1.0
+      def finish(close_code)
+        @state = :closed
+        @subscriptions.each { |subscription| unsubscribe_channel(subscription) }
+        @hub.remove(self)
+        @sessions.remove(self)
+        @socket.close(close_code) unless @socket.closed?
+        @instrumenter.instrument(:disconnect, session_id: @id, identity_key: @identity&.key,
+          code: close_code.code)
+      end
+
+      # @api private
+      # @since 0.1.0
+      def unsubscribe_channel(subscription)
+        @channels.fetch(subscription.channel).value!.unsubscribe(subscription)
+      rescue StandardError => exception
+        report(exception)
+      end
+
+      # @api private
+      # @since 0.1.0
+      def send_frame(type, **fields)
+        @socket.send_text(Protocol.encode(type, **fields))
+      end
+
+      # @api private
+      # @since 0.1.0
+      def reject(id, reason)
+        send_frame("rejected", id: id, reason: reason)
+        @instrumenter.instrument(:reject, session_id: @id, subscription_id: id, reason: reason)
+      end
+
+      # @api private
+      # @since 0.1.0
+      def reply_ack(frame, value)
+        return unless frame.ref
+
+        fields = {ref: frame.ref}
+        fields[:data] = value[:data] if value.is_a?(Hash) && value[:data]
+        send_frame("ack", **fields)
+      end
+
+      # @api private
+      # @since 0.1.0
+      def reply_error(frame, reason)
+        return unless frame.ref
+
+        send_frame("error", ref: frame.ref, reason: reason)
+      end
+
+      # @api private
+      # @since 0.1.0
+      def report(exception)
+        @instrumenter.instrument(:error, session_id: @id, exception: exception)
+      end
+    end
+  end
+end

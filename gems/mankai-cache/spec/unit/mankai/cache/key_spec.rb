@@ -11,6 +11,12 @@ RSpec.describe Mankai::Cache::Key do
       expect(described_class.expand(Time.utc(2026, 1, 2, 3, 4, 5.5r))).to eq("20260102030405500000")
     end
 
+    it "does not change the Time it is given" do
+      time = Time.new(2026, 1, 2, 3, 4, 5, "+02:00")
+      expect(described_class.expand(time)).to eq("20260102010405000000")
+      expect(time.utc_offset).to eq(7200)
+    end
+
     it "joins arrays and sorted hashes" do
       expect(described_class.expand(["books", 1, [:en]])).to eq("books/1/en")
       expect(described_class.expand({page: 2, locale: "en"})).to eq("locale=en/page=2")

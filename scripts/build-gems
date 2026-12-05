@@ -1,10 +1,21 @@
 #!/usr/bin/env bash
-# Builds each gem into a directory: scripts/build-gems PKG_DIR GEM...
+#
+# Build each gem into a directory.
+# Usage: scripts/build-gems PKG_DIR GEM...
 set -euo pipefail
 
-pkg_dir=$(mkdir -p "$1" && cd "$1" && pwd)
+if (( $# < 2 )); then
+  echo "usage: $0 PKG_DIR GEM..." >&2
+  exit 2
+fi
+
+pkg_dir="$(mkdir -p "$1" && cd "$1" && pwd)"
 shift
 for name in "$@"; do
-  (cd "gems/$name" && gem build "$name.gemspec" --output "$pkg_dir/$name.gem" --quiet)
-  echo "Built $pkg_dir/$name.gem"
+  (
+    cd "gems/${name}"
+    gem build "${name}.gemspec" \
+      --output "${pkg_dir}/${name}.gem" --quiet
+  )
+  echo "Built ${pkg_dir}/${name}.gem"
 done

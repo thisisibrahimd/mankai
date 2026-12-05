@@ -5,8 +5,8 @@ require "dry/schema"
 module Mankai
   module Jobs
     module SQL
-      # Validates and fills in defaults for the backend options given in the provider's
-      # `backend_options` setting.
+      # Validates and fills in defaults for the options given to
+      # Mankai::Jobs::SQL.backend(...).
       #
       # @api private
       # @since 0.1.0

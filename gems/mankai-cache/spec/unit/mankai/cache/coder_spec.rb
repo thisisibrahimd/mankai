@@ -43,6 +43,14 @@ RSpec.describe Mankai::Cache::Coder do
     expect(coder.load(coder.dump(entry.with(value: "abc"))).value).to eq("abc")
   end
 
+  it "raises SerializationError when the serializer cannot dump the value" do
+    entry = Mankai::Cache::Entry.new(value: Float::NAN, expires_at: nil, version: nil)
+    expect { described_class.new(serializer: :json).dump(entry) }
+      .to raise_error(Mankai::Cache::SerializationError, /cannot cache Float with .*JSON/) { |error|
+        expect(error.cause).to be_a(JSON::GeneratorError)
+      }
+  end
+
   it "rejects unknown serializers" do
     expect { described_class.new(serializer: :yaml) }.to raise_error(Mankai::Cache::ConfigurationError)
   end

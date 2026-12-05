@@ -18,12 +18,13 @@ module Mankai
     #     include Deps["cache"]
     #   end
     #
-    #   <%= cache [book, book.updated_at] do %>
+    #   <%= cache ["books", book.id, book.updated_at] do %>
     #     <%= render "books/card", book: book %>
     #   <% end %>
     #
     # The key must change whenever the cached HTML should: include the records it shows and
-    # their update times (or give them `cache_key`/`cache_version`), and anything else the HTML
+    # their update times (a record can be a key part itself only if it has `cache_key`, and
+    # then `cache_version` versions it), and anything else the HTML
     # depends on, such as the locale or the current user's role. Changing the template does not
     # change the key, so add a version to it, e.g. `cache ["v2", book]`, when you change markup.
     #

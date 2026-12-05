@@ -1,13 +1,25 @@
 # frozen_string_literal: true
 
 require "tmpdir"
+require "sequel"
+
+# The store writes UTC times; keep the test connection's timezone neutral to the host.
+Sequel.database_timezone = :utc
+Sequel.application_timezone = :utc
 
 # Run against SQLite (default) or any database URL:
 #   DATABASE_URL=postgres:///mankai_cache_test bundle exec rspec
 # An empty DATABASE_URL counts as unset, so `make test/cache-sql` can always pass it through.
 USING_DEFAULT_DATABASE = ENV.fetch("DATABASE_URL", "").empty?
 DEFAULT_DATABASE_URL = "sqlite://#{Dir.tmpdir}/mankai_cache_test_#{Process.pid}.sqlite3".freeze
-DATABASE_URL = USING_DEFAULT_DATABASE ? DEFAULT_DATABASE_URL : ENV.fetch("DATABASE_URL")
+DATABASE_URL = (USING_DEFAULT_DATABASE ? DEFAULT_DATABASE_URL : ENV.fetch("DATABASE_URL")).then do |url|
+  # MySQL/MariaDB need this for sub-second expiry times.
+  if url.match?(/\A(mysql2?|trilogy):/) && !url.include?("fractional_seconds")
+    "#{url}#{url.include?("?") ? "&" : "?"}fractional_seconds=true"
+  else
+    url
+  end
+end
 
 # On SQLite, wait for locks without stalling other threads, as the README asks apps to.
 CONNECTION_OPTIONS = {max_connections: 10, pool_timeout: 10}.merge(

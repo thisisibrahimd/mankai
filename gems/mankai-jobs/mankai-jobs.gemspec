@@ -6,9 +6,15 @@ require "mankai/jobs/version"
 
 Gem::Specification.new do |spec|
   spec.name          = "mankai-jobs"
-  spec.authors       = ["Mankai contributors"]
+  spec.authors       = ["Ibrahim Diallo"]
+  spec.email         = ["thisis@ibrahimd.com"]
   spec.license       = "MIT"
   spec.version       = Mankai::Jobs::VERSION.dup
+  spec.homepage      = "https://github.com/thisisibrahimd/mankai"
+  spec.metadata["github_repo"] = "https://github.com/thisisibrahimd/mankai"
+  spec.metadata["source_code_uri"] = "https://github.com/thisisibrahimd/mankai/tree/main/gems/mankai-jobs"
+  spec.metadata["changelog_uri"] = "https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-jobs/CHANGELOG.md"
+  spec.metadata["rubygems_mfa_required"] = "true"
 
   spec.summary       = "Background jobs for Hanami apps, with swappable backends"
   spec.description   = <<~TEXT

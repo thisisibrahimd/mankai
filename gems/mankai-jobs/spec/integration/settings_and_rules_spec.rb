@@ -61,6 +61,16 @@ RSpec.describe "settings, concurrency rules, backoff and recurring tasks" do
       expect(tasks.last.next_time(Time.utc(2026, 1, 1, 7, 1, 0))).to eq(Time.utc(2026, 1, 1, 7, 5, 0))
     end
 
+    it "treats schedules as UTC unless a zone is given" do
+      tasks = described_class.build(
+        "digest" => {job: "jobs.digest", schedule: "0 7 * * *"},
+        "local" => {job: "jobs.local", schedule: "0 7 * * * America/New_York"}
+      )
+
+      expect(tasks.first.cron.zone).to eq("UTC")
+      expect(tasks.last.cron.zone).to eq("America/New_York")
+    end
+
     it "reports every invalid task" do
       expect {
         described_class.build("a" => {job: "jobs.a", schedule: "whenever"}, "b" => {schedule: "* * * * *"})

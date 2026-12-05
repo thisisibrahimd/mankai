@@ -1,0 +1,3 @@
+kind: Fixed
+body: Non-String versions (e.g. `version: 3`) now match on `read`, `fetch`, `exist?`, `read_multi` and `fetch_multi`; versions are compared as Strings.
+time: 2026-12-04T12:00:00.000000-05:00

@@ -1,6 +1,11 @@
 # frozen_string_literal: true
 
 require "tmpdir"
+require "sequel"
+
+# The gem stores times in UTC; keep the test connection's timezone neutral to the host.
+Sequel.database_timezone = :utc
+Sequel.application_timezone = :utc
 
 # Run against SQLite (default) or any database URL:
 #   DATABASE_URL=postgres:///mankai_jobs_test bundle exec rspec

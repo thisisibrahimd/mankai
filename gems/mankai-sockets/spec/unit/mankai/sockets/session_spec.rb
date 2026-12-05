@@ -1,0 +1,191 @@
+# frozen_string_literal: true
+
+require "json"
+
+RSpec.describe Mankai::Sockets::Session do
+  subject(:session) do
+    described_class.new(
+      id: "session-1", socket: socket, mailbox: SocketsSpecHelpers::Fakes::Mailbox.new,
+      request: Rack::Request.new({}), authentication: authentication,
+      channels: SocketsSpecHelpers::Fakes::Channels.new(channel), hub: hub, sessions: sessions,
+      limits: limits, instrumenter: instrumenter, clock: clock
+    )
+  end
+
+  let(:socket) { SocketsSpecHelpers::Fakes::Socket.new }
+  let(:hub) { SocketsSpecHelpers::Fakes::Hub.new }
+  let(:sessions) { SocketsSpecHelpers::Fakes::Sessions.new }
+  let(:instrumenter) { SocketsSpecHelpers::Fakes::Instrumenter.new }
+  let(:clock) { SocketsSpecHelpers::FakeClock.new }
+  let(:limits) do
+    Mankai::Sockets::Limits.new(
+      max_frame_size: 65_536, max_payload_size: 60_000, max_subscriptions: 2,
+      max_buffered_bytes: 1_048_576, max_connections_per_identity: 1,
+      hello_timeout: 10, heartbeat_interval: 15
+    )
+  end
+  let(:authentication) { SocketsSpecHelpers::Fakes::Authentication.new }
+  let(:channel) do
+    Class.new(Mankai::Sockets::Channel) do
+      params { required(:room).filled(:integer) }
+
+      def subscribe(subscription)
+        Success(streams: [Mankai::Sockets::Stream.of("chat", subscription.params[:room])], data: {room: subscription.params[:room]})
+      end
+
+      def receive(_subscription, message)
+        message.name == "speak" ? Success(data: {ok: true}) : Failure(:unknown_action)
+      end
+    end.new
+  end
+
+  def send_frame(hash)
+    session.text_received(JSON.generate(hash))
+  end
+
+  def frames
+    socket.frames.map { |text| JSON.parse(text) }
+  end
+
+  it "welcomes a hello and tracks the identity" do
+    send_frame(type: "hello")
+    expect(frames.first).to eq("type" => "welcome", "session_id" => "session-1")
+    expect(instrumenter.events.map(&:first)).to include(:connect)
+  end
+
+  it "rejects frames before hello" do
+    send_frame(type: "ping")
+    expect(socket.closes.first.code).to eq(4400)
+  end
+
+  it "rejects a second hello" do
+    send_frame(type: "hello")
+    send_frame(type: "hello")
+    expect(socket.closes.last.code).to eq(4410)
+  end
+
+  it "closes with 4401 when authentication fails" do
+    auth = SocketsSpecHelpers::Fakes::Authentication.new(failure: Mankai::Sockets::CloseCode::UNAUTHORIZED)
+    allow(authentication).to receive(:call).and_wrap_original { |_m, *| auth.call(nil, nil, nil) }
+    send_frame(type: "hello")
+    expect(socket.closes.first.code).to eq(4401)
+  end
+
+  it "enforces the connection limit per identity" do
+    sessions.add(double(id: "other", identity_key: "user:1"))
+    send_frame(type: "hello")
+    expect(socket.closes.first.code).to eq(4430)
+  end
+
+  it "subscribes, sends data and rejects invalid subscriptions" do
+    send_frame(type: "hello")
+    send_frame(type: "subscribe", id: "s1", channel: "chat", params: {room: 42})
+    expect(frames.last).to eq("type" => "subscribed", "id" => "s1", "data" => {"room" => 42})
+    expect(hub.added.length).to eq(1)
+
+    send_frame(type: "subscribe", id: "s2", channel: "unknown")
+    expect(frames.last).to eq("type" => "rejected", "id" => "s2", "reason" => "invalid")
+
+    send_frame(type: "subscribe", id: "s2", channel: "chat", params: {room: "bad"})
+    expect(frames.last["reason"]).to eq("invalid")
+  end
+
+  it "closes on a duplicate subscription id" do
+    send_frame(type: "hello")
+    send_frame(type: "subscribe", id: "s1", channel: "chat", params: {room: 1})
+    send_frame(type: "subscribe", id: "s1", channel: "chat", params: {room: 1})
+    expect(socket.closes.first.code).to eq(4409)
+  end
+
+  it "enforces the subscription limit" do
+    send_frame(type: "hello")
+    send_frame(type: "subscribe", id: "s1", channel: "chat", params: {room: 1})
+    send_frame(type: "subscribe", id: "s2", channel: "chat", params: {room: 2})
+    send_frame(type: "subscribe", id: "s3", channel: "chat", params: {room: 3})
+    expect(socket.closes.first.code).to eq(4429)
+  end
+
+  it "delivers broadcasts only to matching subscriptions" do
+    send_frame(type: "hello")
+    send_frame(type: "subscribe", id: "s1", channel: "chat", params: {room: 1})
+    session.broadcast_received(Mankai::Sockets::Broadcast.new(
+      stream: "chat:1", id: 1, payload: JSON.generate(body: "hi")
+    ))
+    expect(frames.last).to eq("type" => "message", "id" => "s1", "stream_id" => "chat:1", "data" => {"body" => "hi"})
+    session.broadcast_received(Mankai::Sockets::Broadcast.new(
+      stream: "chat:2", id: 2, payload: JSON.generate(body: "no")
+    ))
+    expect(frames.length).to eq(3)
+  end
+
+  it "acks actions and sends errors with a ref" do
+    send_frame(type: "hello")
+    send_frame(type: "subscribe", id: "s1", channel: "chat", params: {room: 1})
+    send_frame(type: "action", id: "s1", name: "speak", data: {}, ref: "r1")
+    expect(frames.last).to eq("type" => "ack", "ref" => "r1", "data" => {"ok" => true})
+    send_frame(type: "action", id: "s1", name: "other", data: {}, ref: "r2")
+    expect(frames.last).to eq("type" => "error", "ref" => "r2", "reason" => "unauthorized")
+    send_frame(type: "action", id: "nope", name: "speak", ref: "r3")
+    expect(frames.last).to eq("type" => "error", "ref" => "r3", "reason" => "invalid")
+  end
+
+  it "instruments each action with its outcome" do
+    send_frame(type: "hello")
+    send_frame(type: "subscribe", id: "s1", channel: "chat", params: {room: 1})
+    send_frame(type: "action", id: "s1", name: "speak", data: {body: "secret"})
+    send_frame(type: "action", id: "s1", name: "other", data: {})
+    actions = instrumenter.events.select { |name, _payload| name == :action }.map(&:last)
+    expect(actions).to eq([
+      {session_id: "session-1", channel: "chat", subscription_id: "s1", action: "speak", outcome: :success},
+      {session_id: "session-1", channel: "chat", subscription_id: "s1", action: "other", outcome: :failure}
+    ])
+  end
+
+  it "instruments an action that raises as an error outcome" do
+    channel.define_singleton_method(:receive) { |_subscription, _message| raise "boom" }
+    send_frame(type: "hello")
+    send_frame(type: "subscribe", id: "s1", channel: "chat", params: {room: 1})
+    send_frame(type: "action", id: "s1", name: "speak", data: {}, ref: "r1")
+    expect(frames.last).to eq("type" => "error", "ref" => "r1", "reason" => "internal")
+    expect(instrumenter.events.map(&:first)).to include(:error)
+    expect(instrumenter.events.select { |name, _| name == :action }.map { |_, payload| payload[:outcome] })
+      .to eq([:error])
+  end
+
+  it "answers ping and unsubscribes" do
+    send_frame(type: "hello")
+    send_frame(type: "ping")
+    expect(frames.last).to eq("type" => "pong")
+    send_frame(type: "subscribe", id: "s1", channel: "chat", params: {room: 1})
+    send_frame(type: "unsubscribe", id: "s1")
+    expect(hub.removed.length).to be >= 1
+    expect(instrumenter.events.map(&:first)).to include(:unsubscribe)
+  end
+
+  it "pings on ticks" do
+    send_frame(type: "hello")
+    session.clock_ticked(clock.now + 15)
+    expect(frames.last).to eq("type" => "ping")
+    expect(socket.pings).to eq(1)
+  end
+
+  it "closes a session that never said hello" do
+    session.clock_ticked(clock.now + 10)
+    expect(socket.closes.first.code).to eq(4408)
+  end
+
+  it "closes an idle session" do
+    send_frame(type: "hello")
+    session.clock_ticked(clock.now + 31)
+    expect(socket.closes.first.code).to eq(4000)
+  end
+
+  it "closes idempotently and releases everything" do
+    send_frame(type: "hello")
+    session.close_requested(Mankai::Sockets::CloseCode::GOING_AWAY)
+    session.close_requested(Mankai::Sockets::CloseCode::GOING_AWAY)
+    expect(socket.closes.length).to eq(1)
+    expect(socket.closes.first.code).to eq(1001)
+    expect(instrumenter.events.count { |event| event.first == :disconnect }).to eq(1)
+  end
+end

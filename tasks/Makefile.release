@@ -1,0 +1,46 @@
+# Release targets. Each gem versions and releases independently; tags are gems/<name>/v<version>.
+# Pass settings as make arguments, e.g.
+#   make release/batch GEM_NAME=mankai-jobs VERSION=0.2.0
+# `release/publish` is non-interactive for CI: set GEM_HOST_API_KEY (or use local credentials).
+#
+# GEM is the gem executable in the root Makefile, so the package name is GEM_NAME.
+
+GEM_NAME ?=
+VERSION ?=
+GEM_PUSH_ARGS ?=
+
+.PHONY: changie/new release/batch release/merge release/prepare release/build release/publish
+
+## Add a changelog fragment to one gem (interactive)
+changie/new:
+	@[ -n "$(GEM_NAME)" ] || { echo "GEM_NAME is required" >&2; exit 1; }
+	@cd gems/$(GEM_NAME) && changie new
+
+## Batch one gem's unreleased fragments into VERSION
+release/batch:
+	@[ -n "$(GEM_NAME)" ] || { echo "GEM_NAME is required" >&2; exit 1; }
+	@[ -n "$(VERSION)" ] || { echo "VERSION is required" >&2; exit 1; }
+	@cd gems/$(GEM_NAME) && changie batch $(VERSION)
+
+## Merge one gem's versions into its CHANGELOG and refresh both lockfiles
+release/merge:
+	@[ -n "$(GEM_NAME)" ] || { echo "GEM_NAME is required" >&2; exit 1; }
+	@cd gems/$(GEM_NAME) && changie merge
+	@$(BUNDLE) install
+	@cd examples/demo_app && $(BUNDLE) install
+
+## Batch and merge one gem's release, then refresh lockfiles
+release/prepare: release/batch release/merge
+
+## Build one gem into pkg/
+release/build:
+	@[ -n "$(GEM_NAME)" ] || { echo "GEM_NAME is required" >&2; exit 1; }
+	@$(MAKE) build GEMS="$(GEM_NAME)"
+
+## Build and push one gem to RubyGems (CI sets GEM_HOST_API_KEY)
+release/publish: release/build
+	@[ -n "$(GEM_NAME)" ] || { echo "GEM_NAME is required" >&2; exit 1; }
+	@[ -n "$(VERSION)" ] || { echo "VERSION is required" >&2; exit 1; }
+	@actual=$$($(GEM) specification $(PKG_DIR)/$(GEM_NAME).gem version | awk '/^version:/ { print $$2 }'); \
+	  [ "$$actual" = "$(VERSION)" ] || { echo "Built $(GEM_NAME) is $$actual, expected $(VERSION)" >&2; exit 1; }
+	@$(GEM) push $(PKG_DIR)/$(GEM_NAME).gem $(GEM_PUSH_ARGS)

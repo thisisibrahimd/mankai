@@ -56,13 +56,15 @@ module Mankai
 
         # Dispatches failed jobs again (as if newly enqueued, keeping their attempt count).
         #
+        # @param job_ids [Array<String, Integer>] job ids (the UUIDs `job(id)` takes and
+        #   `failed_jobs` returns as :uuid), or record ids (Integers, :id in `failed_jobs`)
         # @return [Integer] how many jobs were retried
         #
         # @api private
         # @since 0.1.0
         def retry_failed(job_ids)
           @database.transaction do
-            ids = table(:failed).where(job_id: job_ids).select_map(:job_id)
+            ids = failed_record_ids(job_ids)
             table(:failed).where(job_id: ids).delete
             table(:records).where(id: ids).update(scheduled_at: nil, semaphore_id: nil, updated_at: @database.now)
             @store.dispatch(table(:records).where(id: ids).all.map { |row| Record.new(row) })
@@ -72,11 +74,13 @@ module Mankai
 
         # Deletes failed jobs.
         #
+        # @param job_ids [Array<String, Integer>] as for #retry_failed
+        # @return [Integer] how many jobs were deleted
+        #
         # @api private
         # @since 0.1.0
         def discard_failed(job_ids)
-          ids = table(:failed).where(job_id: job_ids).select_map(:job_id)
-          table(:records).where(id: ids).delete
+          table(:records).where(id: failed_record_ids(job_ids)).delete
         end
 
         # Deletes finished jobs (and recurring run markers for deleted jobs) in batches.
@@ -200,6 +204,18 @@ module Mankai
 
         private
 
+        # Record ids of the failed jobs among `job_ids`: UUIDs (Strings) or record ids (Integers).
+        #
+        # @api private
+        # @since 0.1.0
+        def failed_record_ids(job_ids)
+          uuids, record_ids = Array(job_ids).partition { |id| id.is_a?(String) }
+          record_ids += table(:records).where(uuid: uuids).select_map(:id) if uuids.any?
+          return [] if record_ids.empty?
+
+          table(:failed).where(job_id: record_ids).select_map(:job_id)
+        end
+
         # @api private
         # @since 0.1.0
         def state_of(record, failed)
@@ -209,12 +225,12 @@ module Mankai
           %i[claimed ready scheduled blocked].find { |state| table(state).where(job_id: record.id).any? } || :unknown
         end
 
-        # Seconds since `oldest` (which SQLite returns as a String).
+        # Seconds since `oldest` (which SQLite returns as a zone-less UTC String).
         #
         # @api private
         # @since 0.1.0
         def latency(oldest, now)
-          oldest = Time.parse(oldest) if oldest.is_a?(String)
+          oldest = Time.parse("#{oldest} UTC") if oldest.is_a?(String)
           oldest ? (now - oldest).clamp(0, nil) : 0
         end
 

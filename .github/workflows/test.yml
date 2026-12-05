@@ -1,0 +1,121 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Ruby ${{ matrix.ruby }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['4.0.10', '3.4.13']
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.1'
+
+      - name: Run all suites
+        run: make test/all
+
+  build:
+    name: Build gems
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
+        with:
+          ruby-version: '4.0.10'
+          bundler-cache: true
+
+      - name: Build every gem
+        run: make build PKG_DIR=artifacts
+
+      - name: Check built gem metadata
+        run: |
+          set -euo pipefail
+          for gem in artifacts/*.gem; do
+            gem specification "$gem" version | grep -q '^version:'
+          done
+
+      - name: Upload gems
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gems
+          path: artifacts/*.gem
+          if-no-files-found: error
+
+  demo:
+    name: Demo app
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: demo_app_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d demo_app_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DEMO_DATABASE_URL: postgres://postgres@127.0.0.1:5432/demo_app_test
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The demo app has its own bundle, which path-depends on the gems.
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
+        with:
+          ruby-version: '4.0.10'
+          bundler-cache: true
+          working-directory: examples/demo_app
+
+      # POSTGRES_DB already created the database; skip the structure dump, which needs a
+      # pg_dump matching the server.
+      - name: Migrate the test database
+        working-directory: examples/demo_app
+        env:
+          HANAMI_ENV: test
+          DATABASE_URL: ${{ env.DEMO_DATABASE_URL }}
+        run: bundle exec hanami db migrate --no-dump
+
+      - name: Run the demo app's specs
+        run: make test/demo

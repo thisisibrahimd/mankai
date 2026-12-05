@@ -1,0 +1,9 @@
+.bundle/
+.venv/
+site/
+.cache/
+*.sqlite3
+examples/demo_app/log/
+examples/demo_app/tmp/
+/tmp/
+/pkg/

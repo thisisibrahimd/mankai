@@ -141,12 +141,21 @@ module Mankai
           store.admin.failed_jobs(limit: limit)
         end
 
+        # Retries failed jobs. Pass job ids: the UUIDs that `job(id)` takes and `failed_jobs`
+        # returns as :uuid. Record ids (Integers, :id in `failed_jobs`) work too.
+        #
+        # @return [Integer] how many jobs were retried
+        #
         # @api public
         # @since 0.1.0
         def retry_failed(*job_ids)
           store.admin.retry_failed(job_ids.flatten)
         end
 
+        # Deletes failed jobs. Takes the same ids as #retry_failed.
+        #
+        # @return [Integer] how many jobs were deleted
+        #
         # @api public
         # @since 0.1.0
         def discard_failed(*job_ids)

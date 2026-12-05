@@ -11,7 +11,7 @@ module Mankai
   # in a store. Inject it as the "cache" component (see ProviderSource), or build one directly:
   #
   #   cache = Mankai::Cache.new(store: Mankai::Cache::Stores::Memory.new, expires_in: 300)
-  #   cache.fetch(["book", id]) { book_repo.find(id) }
+  #   cache.fetch(["book", id]) { book_repo.find(id).to_h }
   #
   # @api public
   # @since 0.1.0
@@ -80,8 +80,8 @@ module Mankai
     end
 
     # @param key [Object] see Key.expand
-    # @param version [String, nil] the entry is a miss unless written with this version; taken
-    #   from the key's `cache_version` when not given
+    # @param version [#to_s, nil] the entry is a miss unless written with this version (compared
+    #   as a String, so 3 and "3" match); taken from the key's `cache_version` when not given
     # @return [Object, nil] the value, or nil on a miss
     #
     # @api public
@@ -90,7 +90,7 @@ module Mankai
       name = key_for(key)
       instrument(:read, key: name) do |payload|
         entry = read_entry(name)
-        payload[:hit] = usable?(entry, version || Key.version(key))
+        payload[:hit] = usable?(entry, version_for(key, version))
         payload[:hit] ? entry.value : nil
       end
     end
@@ -106,7 +106,7 @@ module Mankai
         store.read_multi(names.keys).each do |name, data|
           key = names.fetch(name)
           entry = coder.load(data)
-          found[key] = entry.value if usable?(entry, version || Key.version(key))
+          found[key] = entry.value if usable?(entry, version_for(key, version))
         end
         payload[:hits] = found.keys.map { |key| key_for(key) }
         found
@@ -124,7 +124,7 @@ module Mankai
       name = key_for(key)
       instrument(:write, key: name) do
         expires_at = expiry(expires_in, expires_at)
-        entry = Entry.new(value: value, expires_at: expires_at, version: version || Key.version(key))
+        entry = Entry.new(value: value, expires_at: expires_at, version: version_for(key, version))
         store.write(name, coder.dump(entry), expires_at: entry.expires_at)
         true
       end
@@ -138,7 +138,7 @@ module Mankai
     def write_multi(values, expires_in: self.expires_in, expires_at: nil, version: nil)
       expires_at = expiry(expires_in, expires_at)
       entries = values.to_h do |key, value|
-        entry = Entry.new(value: value, expires_at: expires_at, version: version || Key.version(key))
+        entry = Entry.new(value: value, expires_at: expires_at, version: version_for(key, version))
         [key_for(key), coder.dump(entry)]
       end
       instrument(:write_multi, keys: entries.keys) do
@@ -163,7 +163,7 @@ module Mankai
       raise ArgumentError, "fetch needs a block to compute missing values" unless block_given?
 
       name = key_for(key)
-      version = write_options[:version] || Key.version(key)
+      version = version_for(key, write_options[:version])
       instrument(:fetch, key: name) do |payload|
         entry = force ? nil : read_entry(name)
         payload[:hit] = usable?(entry, version)
@@ -197,7 +197,7 @@ module Mankai
     # @api public
     # @since 0.1.0
     def exist?(key, version: nil)
-      usable?(read_entry(key_for(key)), version || Key.version(key))
+      usable?(read_entry(key_for(key)), version_for(key, version))
     end
 
     # @return [Boolean] whether there was an entry
@@ -292,6 +292,16 @@ module Mankai
     def read_entry(name)
       data = store.read(name)
       data && coder.load(data)
+    end
+
+    # The version as stored: a String, or nil for none. Versions are compared as Strings, so 3
+    # and "3" are the same version.
+    #
+    # @api private
+    # @since 0.1.0
+    def version_for(key, version)
+      version = version.nil? ? Key.version(key) : version.to_s
+      version unless version.nil? || version.empty?
     end
 
     # @api private

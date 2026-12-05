@@ -28,7 +28,7 @@ module Mankai
         case key
         when String then key
         when Symbol, Numeric, true, false, nil, Date then key.to_s
-        when Time then key.utc.strftime("%Y%m%d%H%M%S%6N")
+        when Time then key.getutc.strftime("%Y%m%d%H%M%S%6N")
         when Array then key.map { |part| expand(part) }.join("/")
         when Hash then key.sort_by { |name, _| name.to_s }.map { |name, value| "#{name}=#{expand(value)}" }.join("/")
         else
