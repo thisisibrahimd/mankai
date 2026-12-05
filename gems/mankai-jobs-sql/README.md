@@ -2,18 +2,51 @@
 
 # mankai-jobs-sql
 
-The SQL backend for [mankai-jobs](https://github.com/thisisibrahimd/mankai/tree/main/gems/mankai-jobs). It stores jobs in your database and runs them with worker, dispatcher and scheduler processes.
+mankai-jobs-sql is the SQL backend for
+[mankai-jobs](https://github.com/thisisibrahimd/mankai/tree/main/gems/mankai-jobs). It stores jobs
+in your app's database and runs them in separate worker, dispatcher, and scheduler processes. Use it
+when jobs must survive a restart or run outside the web process, or when you need priorities,
+concurrency limits, transactional jobs, finished-job records, or recurring tasks.
+
+This page is the reference for its installation, options, process model, delivery guarantees,
+administration API, and events. For a task-focused walkthrough, see
+[Run jobs on the SQL backend](https://github.com/thisisibrahimd/mankai/blob/main/docs/guides/jobs/sql-backend.md).
+
+## Supported databases
+
+The following table lists the supported databases and the versions that the test suite runs on:
 
 | Database | Tested on | Notes |
 |---|---|---|
-| PostgreSQL 9.5+ | 16.16, 17.12, 18.7, 19.0 | |
-| MySQL 8+ | 9.7.4, 26.10.0 | claims use `FOR UPDATE SKIP LOCKED`; connect with `fractional_seconds=true` |
-| MariaDB 10.6+ | 12.3.4, 13.1.2 | as MySQL |
-| SQLite | 3 | writes are serialized, which is fine for small apps |
+| PostgreSQL 9.5 or later | 16.16, 17.12, 18.7, 19.0 | None. |
+| MySQL 8 or later | 9.7.4, 26.10.0 | Claims use `FOR UPDATE SKIP LOCKED`. Connect with `fractional_seconds=true`. |
+| MariaDB 10.6 or later | 12.3.4, 13.1.2 | The same as MySQL. |
+| SQLite | 3 | Writes are serialized, which suits small apps. Set a busy handler. |
 
-**MySQL and MariaDB:** add `fractional_seconds=true` to the database URL (for example `mysql2://.../app?fractional_seconds=true`), before running the migrations. Without it, Sequel stores whole seconds, so a job due "in 0.2 seconds" can run up to a second off, and mankai-jobs logs a warning at boot. If the migrations already ran without it, add it to the URL, then copy `add_mankai_jobs_controls` into a new migration (with a new timestamp) and migrate. It's idempotent, and with the option on it upgrades the time columns to microseconds.
+### MySQL and MariaDB
 
-**SQLite:** by default, a SQLite connection waiting for a lock holds Ruby's global lock, so every other thread in the process stops for up to 5 seconds, including the one holding the lock. Worker threads then stall, and can fail with "database is locked". Tell the connection to wait without blocking other threads:
+Add `fractional_seconds=true` to the database URL before you run the migrations, for example
+`mysql2://HOST/DATABASE?fractional_seconds=true`. Without this option, Sequel stores times in whole
+seconds, so a job that's due in 0.2 seconds can run up to a second off. If the option is missing,
+mankai-jobs logs a warning at boot.
+
+If the migrations already ran without the option, fix the time columns:
+
+1. Add `fractional_seconds=true` to the database URL.
+1. Copy the `TIMESTAMP_add_mankai_jobs_controls.rb` migration into a new migration file with a new
+   timestamp.
+1. Run `bundle exec hanami db migrate`. The migration is idempotent, and with the option on, it
+   converts the time columns to microsecond precision.
+
+### SQLite
+
+By default, a SQLite connection that waits for a database lock also holds Ruby's global VM lock
+(GVL), the lock that lets only one thread run Ruby code at a time. Every other thread in the process
+stops for up to 5 seconds, including the thread that holds the database lock. Worker threads then
+stall, and can fail with "database is locked".
+
+To make the connection wait without blocking other threads, set a busy handler in the database
+provider:
 
 ```ruby
 # config/providers/db.rb
@@ -24,93 +57,151 @@ Hanami.app.configure_provider :db do
 end
 ```
 
-mankai-jobs leaves your connection as it is and logs a warning at boot until it has an `after_connect`. The extra polling connections it opens itself (`silence_polling`) are set up this way already.
+mankai-jobs doesn't change your connection settings. Until the connection has an `after_connect`
+handler, mankai-jobs logs a warning at boot. The polling connections that mankai-jobs opens itself
+(see `silence_polling`) already use a busy handler.
 
-## Install
+## Installation
 
-```ruby
-# config/providers/queue.rb
-require "mankai/jobs"
-require "mankai/jobs/sql"
+To install the SQL backend, follow these steps:
 
-Hanami.app.register_provider(:queue, namespace: true, from: :mankai_jobs, source: :jobs) do
-  configure do |config|
-    config.backend =
-      if Hanami.env?(:test)
-        :memory
-      else
-        Mankai::Jobs::SQL.backend(
-          workers: [
-            {queues: ["realtime", "default"], threads: 5, processes: 2},
-            {queues: ["low*"], threads: 1, polling_interval: 1}
-          ]
-        )
+1. Configure the backend in `config/providers/queue.rb`. The following provider uses the memory
+   backend in tests and the SQL backend everywhere else, with two kinds of workers:
+
+    ```ruby
+    # config/providers/queue.rb
+    require "mankai/jobs"
+    require "mankai/jobs/sql"
+
+    Hanami.app.register_provider(:queue, namespace: true, from: :mankai_jobs, source: :jobs) do
+      configure do |config|
+        config.backend =
+          if Hanami.env?(:test)
+            :memory
+          else
+            Mankai::Jobs::SQL.backend(
+              workers: [
+                {queues: ["realtime", "default"], threads: 5, processes: 2},
+                {queues: ["low*"], threads: 1, polling_interval: 1}
+              ]
+            )
+          end
       end
-  end
-end
-```
+    end
+    ```
 
-Then install the tables and start the processes:
+1. Generate the migrations:
 
-```bash
-bundle exec hanami jobs install
-```
+    ```bash
+    bundle exec hanami jobs install
+    ```
 
-```bash
-bundle exec hanami db migrate
-```
+    The command writes the migrations that your app doesn't have yet into `config/db/migrate/`.
 
-```bash
-bundle exec hanami jobs start
-```
+1. Run the migrations:
 
-- `install` writes the migrations the app doesn't have yet, into `config/db/migrate/`:
-  - `<timestamp>_create_mankai_jobs_tables.rb`
-  - `<timestamp>_add_mankai_jobs_controls.rb`, which adds unique keys, recorded output, per-job retention, and an index for per-queue cleanup
+    ```bash
+    bundle exec hanami db migrate
+    ```
 
-  It recognises them by these names, so keep the names if you edit the files. With a custom `table_prefix:`, pass the same prefix: `hanami jobs install --table-prefix=queue_`.
-- `start` runs the supervisor, workers, dispatcher and, if there are recurring tasks, a scheduler. **Jobs run only while it's running**, so run it next to your web server in every environment that uses this backend. With `bin/dev`, add it to `Procfile.dev`:
+1. Start the jobs processes:
 
-  ```text
-  web: bundle exec hanami server
-  worker: bundle exec hanami jobs start
-  ```
+    ```bash
+    bundle exec hanami jobs start
+    ```
 
-  In production, run it as its own process (a `worker:` line in a `Procfile`, a systemd unit, or a container), from the same release and environment as the web process.
+    Jobs run only while this command is running. Run it next to your web server in every environment
+    that uses this backend. If you use `bin/dev`, add a `worker` line to `Procfile.dev`:
 
-**After upgrading the gem, run `hanami jobs install` again.** It adds only the new migrations, and does nothing when there are none. Until the second migration has run, jobs that don't use the new features keep working.
+    ```text
+    web: bundle exec hanami server
+    worker: bundle exec hanami jobs start
+    ```
 
-**The migrations are idempotent.** They create only tables, columns and indexes that don't exist yet, and their rollbacks only drop what does exist. So running them twice, or having two copies of a file, does no harm; `install` points out duplicate copies. Rolling back any copy of the create migration drops the tables.
+    In production, run it as its own process, such as a `worker:` line in a `Procfile`, a systemd
+    unit, or a container, from the same release and environment as the web process.
 
-The migrations are yours to edit. Put your own schema changes in regular migrations.
+On Hanami 3.1 or later in development, if the jobs tables are missing, the error page explains the
+problem and offers to install and run the migrations.
 
-In development on Hanami 3.1+, an error page caused by missing jobs tables explains the problem and offers to install and run the migration.
+### Migrations
+
+`hanami jobs install` writes the following migrations, where `TIMESTAMP` is the time the file was
+generated:
+
+- `TIMESTAMP_create_mankai_jobs_tables.rb` creates the tables.
+- `TIMESTAMP_add_mankai_jobs_controls.rb` adds unique keys, recorded output, per-job retention, and
+  an index for per-queue cleanup.
+
+The command identifies the migrations by these filenames, so keep the names if you edit the files.
+If you use a custom `table_prefix`, pass the same prefix to the command, for example
+`hanami jobs install --table-prefix=queue_`.
+
+After you upgrade the gem, run `hanami jobs install` again. It adds only new migrations, and does
+nothing when there are none. Until the second migration has run, jobs that don't use its features
+keep working.
+
+The migrations are idempotent: they create only the tables, columns, and indexes that don't exist
+yet, and their rollbacks drop only the objects that exist. Running a migration twice, or keeping two
+copies of a migration file, is harmless, and `install` warns you about duplicate copies. Rolling back
+any copy of the create migration drops the tables.
+
+The migrations belong to your app, and you can edit them. Put your own schema changes in regular
+migrations.
 
 ## Options
 
-| Option | Default | |
+Pass the following options to `Mankai::Jobs::SQL.backend(...)`:
+
+| Option | Default | Description |
 |---|---|---|
-| `gateway` | `"db.gateway"` | a container key (use `"db.gateways.jobs"` for a separate database), a ROM gateway, or a `Sequel::Database` |
-| `table_prefix` | `"jobs_"` | prefix for the tables; install the migrations with the same `--table-prefix` |
-| `preserve_finished` | `true` | keep finished jobs (clear them with `hanami jobs clear` or `backend.clear_finished`) |
-| `in_transaction` | `:join` | what happens when you enqueue inside an open transaction on the same database (see below) |
-| `workers` | `[{queues: ["*"], threads: 3, processes: 1, polling_interval: 0.1}]` | one entry per kind of worker: the queues it serves, in order (exact names, `prefix*` or `*`), its threads, how many processes run it, and seconds between polls when idle |
-| `dispatchers` | `[{polling_interval: 1, batch_size: 500, concurrency_maintenance_interval: 600}]` | seconds between polls, how many due jobs to move per poll, and seconds between concurrency maintenance passes |
-| `scheduler` | `true` | run a scheduler when there are recurring tasks |
-| `dynamic_recurring_tasks` | `false` | also run tasks added at runtime (see [Admin](#admin)) |
-| `recurring_reload_interval` | `5` | seconds between checks for changed runtime tasks |
-| `heartbeat_interval` | `60` | seconds |
-| `alive_threshold` | `300` | seconds without a heartbeat before a process is pruned |
-| `shutdown_timeout` | `5` | seconds running jobs get to finish on TERM |
-| `fork_boot_timeout` | `300` | seconds a forked process may take to register before it's killed and replaced |
-| `silence_polling` | `true` | processes poll through a second connection pool of the same size, without the app's SQL logging. A process can then hold up to twice the pool's connections; set it to `false` if the database's connection limit is tight |
-| `retention` | `{}` | seconds to keep finished jobs, per queue (see below) |
-| `retention_interval` | `600` | seconds between dispatchers' retention passes |
-| `hooks` | `{}` | lifecycle hooks (see below) |
+| `gateway` | `"db.gateway"` | The database: a container key, a ROM gateway, or a `Sequel::Database`. For a separate database, use a key such as `"db.gateways.jobs"`. |
+| `table_prefix` | `"jobs_"` | The prefix for the table names. Install the migrations with the same `--table-prefix`. |
+| `preserve_finished` | `true` | If `true`, keeps finished jobs until `hanami jobs clear`, `backend.clear_finished`, or retention deletes them. |
+| `in_transaction` | `:join` | What an enqueue does inside an open transaction on the same database. See [Enqueue inside a transaction](#enqueue-inside-a-transaction). |
+| `workers` | `[{queues: ["*"], threads: 3, processes: 1, polling_interval: 0.1}]` | One entry per kind of worker. See [Worker options](#worker-options). |
+| `dispatchers` | `[{polling_interval: 1, batch_size: 500, concurrency_maintenance_interval: 600}]` | One entry per dispatcher. See [Dispatcher options](#dispatcher-options). |
+| `scheduler` | `true` | If `true`, runs a scheduler when there are recurring tasks. |
+| `dynamic_recurring_tasks` | `false` | If `true`, also runs the recurring tasks that you add at runtime. See [Administration API](#administration-api). |
+| `recurring_reload_interval` | `5` | The number of seconds between checks for changed runtime tasks. |
+| `heartbeat_interval` | `60` | The number of seconds between process heartbeats. |
+| `alive_threshold` | `300` | The number of seconds without a heartbeat before a process is pruned. |
+| `shutdown_timeout` | `5` | The number of seconds that running jobs get to finish after a TERM signal. |
+| `fork_boot_timeout` | `300` | The number of seconds that a forked process can take to register before it's killed and replaced. |
+| `silence_polling` | `true` | If `true`, processes poll through a second connection pool of the same size, without the app's SQL logging. A process can then hold up to twice the pool's connections. Set it to `false` if the database's connection limit is tight. |
+| `retention` | `{}` | The number of seconds to keep finished jobs, per queue. See [Retention per queue](#retention-per-queue). |
+| `retention_interval` | `600` | The number of seconds between the dispatchers' retention passes. |
+| `hooks` | `{}` | Process lifecycle hooks. See [Hooks](#hooks). |
+
+### Worker options
+
+A *worker* is a process that claims jobs and runs them on its threads. To *claim* a job, a worker
+locks the job's row, so that no other worker can take it. Each entry in `workers` takes the following
+keys:
+
+| Key | Default | Description |
+|---|---|---|
+| `queues` | `["*"]` | The queues the worker serves, in order. Use exact names, `prefix*`, or `*`. |
+| `threads` | `3` | The number of threads that run jobs in each process. |
+| `processes` | `1` | The number of processes that run this kind of worker. |
+| `polling_interval` | `0.1` | The number of seconds between polls when the worker is idle. |
+
+### Dispatcher options
+
+A *dispatcher* is a process that moves due jobs to the ready state, maintains concurrency limits, and
+applies retention. Each entry in `dispatchers` takes the following keys:
+
+| Key | Default | Description |
+|---|---|---|
+| `polling_interval` | `1` | The number of seconds between polls. |
+| `batch_size` | `500` | The number of due jobs to move per poll. |
+| `concurrency_maintenance_interval` | `600` | The number of seconds between concurrency maintenance passes. |
 
 ### Retention per queue
 
-Dispatchers delete finished jobs once they're older than their queue's retention:
+Dispatchers delete finished jobs after they're older than their queue's retention. The following
+configuration keeps `mailers` jobs for an hour, `audit` jobs forever, and every other queue's jobs for
+a week:
 
 ```ruby
 Mankai::Jobs::SQL.backend(
@@ -122,14 +213,18 @@ Mankai::Jobs::SQL.backend(
 )
 ```
 
-- **Unlisted queues:** without `"*"`, they're kept forever.
-- **Failed jobs:** they're never deleted by retention.
-- **One job at a time:** a job's `config.preserve_finished = false` deletes it as soon as it finishes.
-- **Doing it by hand:** use `hanami jobs clear --older-than=SECONDS --queue=NAME`, or `backend.clear_finished(older_than:, queue:)`.
+Retention follows these rules:
+
+- If you don't set a `"*"` entry, the backend keeps finished jobs on unlisted queues forever.
+- Retention never deletes failed jobs.
+- To delete one job as soon as it finishes, set `config.preserve_finished = false` on the job class.
+- To delete finished jobs yourself, run `hanami jobs clear --older-than=SECONDS --queue=NAME`, or call
+  `backend.clear_finished(older_than:, queue:)`.
 
 ### Hooks
 
-Each hook is a callable (or an array of them) called with the process, inside that process:
+A hook is a callable, or an array of callables. The backend calls it with the process, inside that
+process:
 
 ```ruby
 Mankai::Jobs::SQL.backend(
@@ -140,84 +235,161 @@ Mankai::Jobs::SQL.backend(
 )
 ```
 
-The hooks are `supervisor_start`, `supervisor_stop`, `worker_start`, `worker_stop`, `dispatcher_start`, `dispatcher_stop`, `scheduler_start` and `scheduler_stop`. An error in a hook is logged, and the process carries on.
+The available hooks are `supervisor_start`, `supervisor_stop`, `worker_start`, `worker_stop`,
+`dispatcher_start`, `dispatcher_stop`, `scheduler_start`, and `scheduler_stop`. If a hook raises an
+error, the backend logs it, and the process continues.
 
 ## How it works
 
-Each job has a row in `jobs_records`. Its state is the execution table it currently sits in:
+Each job has a row in the `jobs_records` table. A job's state is the execution table that holds it.
+The following diagram shows how a job moves between states:
 
-```
+```text
 enqueue ─► scheduled ─(due)─► ready ─(claim)─► claimed ─► finished_at set
               ▲                 ▲                 │
               │                 │                 ├─(retry)──► scheduled
               │             blocked ◄─(no slot)   └─(failed)─► failed
 ```
 
-Moving a job is a delete plus an insert in one transaction. That keeps `jobs_ready`, the table workers poll, small and index-only. The envelope's `metadata` (retry counts per rule, step progress, locale) is stored with the record.
+A job is in one of the following states:
 
-- **Workers** claim up to their free thread count with `SELECT … FOR UPDATE SKIP LOCKED`. Queues are polled in the order listed, then by priority (lower first). Use exact names, `prefix*` or `*`. A worker on `*` alone takes the lowest priority across all queues.
-- **Dispatchers** move due scheduled jobs (including retries) to ready. They also run concurrency maintenance, which expires semaphores and unblocks waiting jobs.
-- **Schedulers** enqueue recurring tasks. A unique `(task_key, run_at)` row makes sure each run is enqueued once, even with several schedulers.
-- **The supervisor** forks or threads the processes and replaces any that exit. When a process dies, the supervisor fails the jobs it left behind.
-  - Signals: TERM and INT stop gracefully; QUIT stops immediately.
-  - Children watch the supervisor's pid, and stop if it goes away.
+- **Scheduled:** The job waits for its scheduled time. Retries wait here too.
+- **Ready:** The job is due, and a worker can claim it.
+- **Blocked:** The job waits for a free concurrency slot.
+- **Claimed:** A worker is running the job.
+- **Failed:** The job failed permanently.
+- **Finished:** The job succeeded or was discarded. Its record has `finished_at` set.
 
-## Unique jobs, output and transactional jobs
+Moving a job between states deletes one row and inserts another in the same transaction. This keeps
+`jobs_ready`, the table that workers poll, small and index-only. The record also stores the
+envelope's `metadata`: retry counts per rule, step progress, and the locale.
 
-These are job settings; see [Job settings](https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-jobs/README.md#job-settings). How this backend handles them:
+`hanami jobs start` runs the following processes:
 
-- **Unique jobs:** each key is held by a unique index on `jobs_records.unique_key`.
+- **Workers** claim up to their number of free threads with `SELECT … FOR UPDATE SKIP LOCKED`, so many
+  workers can poll without blocking each other. They poll queues in the order listed, then by
+  priority, lower first. A worker on `*` alone takes the lowest priority across all queues.
+- **Dispatchers** move due scheduled jobs, including retries, to ready. They also run concurrency
+  maintenance, which expires concurrency slots and unblocks waiting jobs.
+- **Schedulers** enqueue recurring tasks. A unique `(task_key, run_at)` row makes sure that each run
+  is enqueued once, even with several schedulers.
+- **The supervisor** forks the other processes, or runs them as threads, and replaces any that exit.
+  When a process dies, the supervisor fails the jobs it left behind. TERM and INT signals stop it
+  gracefully; QUIT stops it immediately. Each child process checks the supervisor's process ID (PID),
+  and stops if the supervisor exits.
+
+## Job settings on this backend
+
+Unique jobs, recorded output, and transactional jobs are job settings. See
+[Job settings](https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-jobs/README.md#job-settings)
+in the mankai-jobs reference. This backend handles them as follows:
+
+- **Unique jobs:** A unique index on `jobs_records.unique_key` holds each key.
   - A duplicate fails its insert inside a savepoint, so it never aborts the caller's transaction.
-  - The key is cleared when the job succeeds (unless it has a `period`), fails, or is discarded.
+  - The backend clears the key when the job succeeds (unless it has a `period`), fails, or is
+    discarded.
   - Retrying a failed job by hand doesn't restore its key.
-- **Recorded output:** stored as JSON in `jobs_records.output`, and read with `backend.job(id)[:output]`.
-  - Output over about 60 KB is dropped, with a `mankai.jobs.sql.output_dropped` event.
-  - A job deleted when it finishes (`preserve_finished = false`, or retention) takes its output with it.
-- **Transactional jobs:** a worker runs the job inside a transaction on the app's own connection (the one the job's repositories use), and marks it finished in that same transaction.
-  - **If it succeeds,** its writes and its completion commit together, so a crash can no longer leave the work done but the job unfinished.
-  - **If it fails, or its claim was taken away,** its writes roll back, and the failure is recorded afterwards.
-  - Jobs it enqueues join that transaction (with the default `in_transaction: :join`).
-  - The transaction stays open for the whole run, so keep these jobs short. On SQLite, a run holds the database's write lock.
+- **Recorded output:** The backend stores output as JSON in `jobs_records.output`. Read it with
+  `backend.job(id)[:output]`.
+  - The backend drops output larger than about 60 KB, and publishes a
+    `mankai.jobs.sql.output_dropped` event.
+  - A job that's deleted when it finishes (`preserve_finished = false`, or retention) takes its output
+    with it.
+- **Transactional jobs:** A worker runs the job inside a transaction on the app's own connection, the
+  one that the job's repositories use, and marks it finished in that same transaction.
+  - If the job succeeds, its writes and its completion commit together, so a crash can't leave the
+    work done but the job unfinished.
+  - If the job fails, or its claim was taken away, its writes roll back, and the backend records the
+    failure afterward.
+  - Jobs that it enqueues join that transaction, with the default `in_transaction: :join`.
+  - The transaction stays open for the whole run, so keep these jobs short. On SQLite, a run holds the
+    database's write lock.
 
-## Delivery guarantees and gotchas
+## Delivery guarantees
 
-- **Delivery is at least once, so make jobs idempotent.** What happens to an in-flight job depends on how its process stopped:
-  - **Stopped on purpose** (TERM/INT past `shutdown_timeout`, or QUIT): the job goes back to ready and runs again. A resumable job pauses at its next checkpoint instead, without using up an attempt.
-  - **A worker crashes or gets `kill -9`:** recorded as failed with `ProcessExitError`.
-  - **The supervisor is killed:** its children finish their running jobs, deregister and exit.
-  - **Lost host:** recorded as failed with `ProcessPrunedError` once heartbeats stop.
+Delivery is *at least once*: a job can run more than once, so make jobs idempotent. What happens to a
+running job depends on how its process stopped:
 
-  The job's own code never sees these errors, and the job's `retry_on` rules and `max_attempts` don't apply to them: the job goes straight to failed. No `mankai.jobs.fail` event is published and the `error_reporter` isn't called; subscribe to `mankai.jobs.sql.fail_claims` to hear about them. Recover them with `backend.retry_failed(id)` (see [Admin](#admin)).
-- **A stuck job on a live process is never recovered.** Heartbeats are per process, so add timeouts inside such jobs.
-- **Enqueuing inside your own transaction** on the same database **joins** it by default: a rollback drops the job, and the job is invisible until commit. This silently changes if you move jobs to another database. Choose explicitly:
-  - `in_transaction: :after_commit`: write after commit; the job is lost if the process dies in between.
-  - `in_transaction: :raise`: forbid enqueuing inside a transaction, to find any code that relies on either behaviour.
-- **Concurrency `duration` is a safety net, not a timeout.** If a job runs longer, another job with the same key may start. Limits guarantee no overlap, but not order. Limited jobs are also enqueued one at a time, so bulk enqueue loses its batching for them.
-- **Queue order beats priority.** Use one or the other.
-- **`prefix*` costs an extra `DISTINCT` query per poll**, and so does `*` once any queue is paused. Exact queue names and `*` with no paused queues are cheapest.
-- **Pool size:** each worker process needs `threads + 2` connections. Set `max_connections` on the database URL; a warning is logged if the pool is too small. With `silence_polling` (the default), polling uses a second pool of the same size, so count up to twice that against the database's connection limit.
-- **MySQL and MariaDB:**
-  - Transactions use `READ COMMITTED`, to avoid most gap-lock deadlocks between enqueue and claim.
-  - Concurrency slots are created with an atomic "insert if absent", and unique jobs are inserted in key order.
-  - Any remaining deadlock is retried, up to 5 times, because the database rolled the whole transaction back. This doesn't happen inside your own open transaction (with `in_transaction: :join`): only you can retry that, and the enqueue returns `Failure[:backend_error, error]`.
-- **Error details:** they are truncated to about 60 KB.
-- **Times** are stored in UTC and compared with the app clock, so keep hosts' clocks in sync.
-- **Booting:** `hanami jobs start` boots the app before forking, so children share its memory. Use `--prepare` for faster starts.
+| How the process stopped | What happens to the job |
+|---|---|
+| On purpose: TERM or INT past `shutdown_timeout`, or QUIT | The job goes back to ready and runs again. A resumable job pauses at its next checkpoint instead, without using up an attempt. |
+| A worker crashes or gets `kill -9` | The backend records the job as failed with `ProcessExitError`. |
+| The supervisor is killed | Its children finish their running jobs, deregister, and exit. |
+| The host is lost | After heartbeats stop, the backend records the job as failed with `ProcessPrunedError`. |
 
-## Admin
+The job's own code never sees these errors, and the job's `retry_on` rules and `max_attempts` don't
+apply to them: the job goes straight to failed. The backend doesn't publish `mankai.jobs.fail` or call
+the `error_reporter`. To hear about these failures, subscribe to `mankai.jobs.sql.fail_claims`. To
+recover the jobs, call `backend.retry_failed(id)`. See [Administration API](#administration-api).
+
+If a job hangs while its process stays alive, the backend can't detect it, because heartbeats track
+processes, not jobs. Add timeouts inside jobs that might hang.
+
+### Enqueue inside a transaction
+
+By default, if you enqueue a job inside an open transaction on the same database, the enqueue joins
+that transaction. A rollback removes the job, and workers can't see the job until the transaction
+commits. If you move jobs to a separate database, the enqueue can no longer join, so this behavior
+changes. To make the behavior explicit, set `in_transaction` to one of the following values:
+
+| Value | Description |
+|---|---|
+| `:join` | The default. The enqueue joins the open transaction. |
+| `:after_commit` | The backend writes the job after the transaction commits. The job is lost if the process dies in between. |
+| `:raise` | Enqueuing inside a transaction raises an error. Use it to find code that depends on either behavior. |
+
+### Concurrency and ordering
+
+- A concurrency limit's `duration` is a safety net, not a timeout. If a job runs longer, another job
+  with the same key might start.
+- Limits guarantee no overlap, but not order.
+- The backend enqueues limited jobs one at a time, so a bulk enqueue loses its batching for them.
+- Workers order jobs by queue first, then by priority, so a priority can't move a job ahead of an
+  earlier queue. Use queue order or priorities, not both.
+- A `prefix*` queue pattern costs an extra `DISTINCT` query per poll. So does `*`, once any queue is
+  paused. Exact queue names, and `*` with no paused queues, are cheapest.
+
+### Connection pool size
+
+Each worker process needs `threads + 2` database connections. Set `max_connections` on the database
+URL. If the pool is too small, the backend logs a warning. With `silence_polling` (the default),
+polling uses a second pool of the same size, so count up to twice that number against the database's
+connection limit.
+
+### MySQL and MariaDB behavior
+
+- Transactions use `READ COMMITTED`, which avoids most gap-lock deadlocks between enqueue and claim.
+- The backend creates concurrency slots with an atomic "insert if absent", and inserts unique jobs in
+  key order.
+- The backend retries any remaining deadlock up to 5 times, because the database rolled back the whole
+  transaction. Inside your own open transaction (with `in_transaction: :join`), it can't retry: only
+  you can, and the enqueue returns `Failure[:backend_error, error]`.
+
+### Other limits
+
+- The backend truncates error details to about 60 KB.
+- The backend stores times in UTC and compares them with the app's clock, so keep the hosts' clocks
+  in sync.
+- `hanami jobs start` boots the app before forking, so child processes share its memory. For faster
+  starts, use `--prepare`.
+
+## Administration API
+
+The backend provides methods to inspect and manage jobs, for example from `hanami console`:
 
 ```ruby
 backend = Hanami.app["queue.backend"]
 
 backend.counts                      # => {ready:, scheduled:, claimed:, blocked:, failed:, finished:}
 backend.queues                      # => [{name:, size:, latency:, paused:}, ...]
-backend.pause("mailers"); backend.resume("mailers")
-backend.clear_queue("low")          # delete a queue's ready jobs
+backend.pause("mailers")
+backend.resume("mailers")
+backend.clear_queue("low")          # deletes a queue's ready jobs
 
 backend.job(id)                     # => {id:, job:, queue:, state:, attempts:, args:, output:, error:, ...}
 backend.failed_jobs(limit: 20)      # => [{id: 42, uuid: "8f1c…", job:, queue:, attempts:, error: {...}, ...}, ...]
-backend.retry_failed(id1, id2)      # => how many were retried
-backend.discard_failed(id1)         # => how many were deleted
+backend.retry_failed(id1, id2)      # => the number of jobs retried
+backend.discard_failed(id1)         # => the number of jobs deleted
 backend.clear_finished(older_than: Time.now.utc - 86_400)
 backend.clear_finished(older_than: Time.now.utc - 3600, queue: "mailers")
 backend.apply_retention             # what dispatchers do every retention_interval
@@ -227,42 +399,60 @@ backend.schedule_recurring("nightly_report", job: "jobs.report", schedule: "ever
 backend.unschedule_recurring("nightly_report")
 ```
 
-**Job ids.** `id` is the job's id: the `envelope.id` that enqueuing returns, the `:id` of `backend.job(id)`, and the `:uuid` of each `failed_jobs` row. (A `failed_jobs` row's `:id` is the database row id; `retry_failed` and `discard_failed` accept it too.) For example, to retry every failed import:
+The methods identify a job by its *job ID*: the `envelope.id` that the enqueuer returns, which is
+also the `:id` of `backend.job(id)`. In `failed_jobs` results, the job ID is in `:uuid`, and `:id` is
+the database row ID. `retry_failed` and `discard_failed` accept either ID. `failed_jobs` returns the
+newest failures first, 100 by default.
+
+The following example retries every failed `jobs.import` job:
 
 ```ruby
 ids = backend.failed_jobs(limit: 1000).select { |job| job[:job] == "jobs.import" }.map { |job| job[:uuid] }
 backend.retry_failed(ids)
 ```
 
-- **Retrying** puts a failed job back on its queue as if newly enqueued. It keeps its attempt count, so a job that used up `max_attempts` fails again after one more error. A unique job's key isn't restored.
-- **Discarding** deletes the job.
-- Ids that don't name a failed job are skipped.
+The methods behave as follows:
 
-Runtime tasks are validated like configured ones. If a runtime task has the same key as a configured one, the configured task wins.
+- `retry_failed` puts a failed job back on its queue as if it were newly enqueued. The job keeps its
+  attempt count, so a job that used up `max_attempts` fails again after one more error. A unique job's
+  key isn't restored.
+- `discard_failed` deletes the job.
+- Both methods skip IDs that don't name a failed job.
+- The backend validates runtime recurring tasks like configured ones. If a runtime task has the same
+  key as a configured task, the configured task wins.
 
 ## Events
 
-These events are published on the app's notifications bus, alongside the [core events](https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-jobs/README.md#events). They're registered when the `queue` provider starts, so subscribe as the core events section shows, in the provider's `after(:start)`:
+The backend publishes the following events on the app's notifications bus, in addition to the
+[core events](https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-jobs/README.md#events).
+They're registered when the `queue` provider starts, so subscribe in the provider's `after(:start)`
+block, as the core events section shows:
 
-| Event | When | Payload |
+| Event | Published when | Payload |
 |---|---|---|
-| `mankai.jobs.sql.claim` | a worker claims jobs | `process_id:, size:` |
-| `mankai.jobs.sql.release_claims` | jobs go back to ready | `process_id:, size:` |
-| `mankai.jobs.sql.fail_claims` | a dead process's jobs are failed | `size:, error:` (the error class name) |
-| `mankai.jobs.sql.dispatch_scheduled` | due jobs move to ready | `size:` |
-| `mankai.jobs.sql.prune_processes` | processes without heartbeats are pruned | `size:` |
-| `mankai.jobs.sql.enqueue_recurring` | a scheduler enqueues a recurring run | `task:, run_at:, enqueued:` (`false` if another scheduler already had) |
-| `mankai.jobs.sql.apply_retention` | finished jobs past their retention are deleted | `size:` |
-| `mankai.jobs.sql.output_dropped` | a job's output was too large to store | `job:, id:, bytes:` |
+| `mankai.jobs.sql.claim` | A worker claims jobs. | `process_id:, size:` |
+| `mankai.jobs.sql.release_claims` | Jobs go back to ready. | `process_id:, size:` |
+| `mankai.jobs.sql.fail_claims` | A dead process's jobs are failed. | `size:, error:` (the error class name) |
+| `mankai.jobs.sql.dispatch_scheduled` | Due jobs move to ready. | `size:` |
+| `mankai.jobs.sql.prune_processes` | Processes without heartbeats are pruned. | `size:` |
+| `mankai.jobs.sql.enqueue_recurring` | A scheduler enqueues a recurring run. | `task:, run_at:, enqueued:` (`false` if another scheduler already enqueued it) |
+| `mankai.jobs.sql.apply_retention` | Finished jobs past their retention are deleted. | `size:` |
+| `mankai.jobs.sql.output_dropped` | A job's output was too large to store. | `job:, id:, bytes:` |
 
-## Tests
+## Run this gem's tests
+
+This section is for contributors to mankai-jobs-sql. To run the specs on SQLite, run the following
+command from the gem's directory:
 
 ```bash
 bundle exec rspec
 ```
 
+To run the specs on another database, set `DATABASE_URL`:
+
 ```bash
 DATABASE_URL=postgres:///mankai_jobs_test bundle exec rspec
 ```
 
-The first command runs the specs on SQLite. For MySQL or MariaDB, use a `trilogy://root@127.0.0.1:3306/mankai_jobs_test` URL (the specs add `fractional_seconds=true`).
+For MySQL or MariaDB, use a URL such as `trilogy://root@127.0.0.1:3306/mankai_jobs_test`. The specs
+add `fractional_seconds=true`.

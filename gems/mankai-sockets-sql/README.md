@@ -2,124 +2,176 @@
 
 # mankai-sockets-sql
 
-A database-backed backend for `mankai-sockets`, so broadcasts reach subscribers on other
-processes: several Puma workers or servers, a separate sockets process, or a job worker that
-broadcasts. Messages travel through a table that a polling listener reads and a trimmer prunes.
+mankai-sockets-sql is a backend for mankai-sockets that stores broadcasts in a database table, so
+that they reach subscribers in other processes. Use it when you run several Puma workers or
+servers, serve WebSocket connections from a separate process, or broadcast from a job worker or a
+console.
 
-## Install
+This page is the reference for installing the backend, its options, its delivery behavior, and its
+database requirements. For step-by-step instructions, see
+[Broadcast across processes](https://github.com/thisisibrahimd/mankai/blob/main/docs/guides/sockets/sql-backend.md).
+For the provider settings, see
+[mankai-sockets](https://github.com/thisisibrahimd/mankai/tree/main/gems/mankai-sockets).
 
-Both gems go in the `:cli` group, so `hanami sockets install` can load the SQL gem and write the
-migration:
+## Before you begin
 
-```ruby
-# Gemfile
-gem "mankai-sockets", group: [:default, :cli]
-gem "mankai-sockets-sql", group: [:default, :cli]
-```
+Your app needs the following:
 
-```bash
-bundle install
-bundle exec hanami sockets install --backend=sql
-bundle exec hanami db migrate
-```
+- mankai-sockets, set up as described in its
+  [installation steps](https://github.com/thisisibrahimd/mankai/tree/main/gems/mankai-sockets#installation).
+- hanami-db with a configured database, for example through `DATABASE_URL`. hanami-db registers
+  the `db.gateway` component that the backend uses by default.
+- PostgreSQL, MySQL, MariaDB, or SQLite.
 
-The installer writes `create_mankai_sockets_messages` into `config/db/migrate` (and copies the
-browser client; see mankai-sockets). The migration is idempotent: an existing table is left alone.
-Keep the table in the app's database, or put it in a separate one by pointing `gateway:` at a
-second gateway.
+## Installation
 
-The app needs hanami-db with a database configured, such as `DATABASE_URL`, so that `db.gateway`
-exists.
+To install the backend, complete the following steps:
 
-## Configure the provider
+1. Add both gems to your `Gemfile`, in the `:default` and `:cli` groups. The `hanami` command
+   loads only the `:cli` group, so the installer needs the SQL gem there to write the migration:
 
-Require the SQL gem and set the backend. Everything else stays as it is in a memory setup; the
-provider still needs `allowed_origins`, `channels`, and an `authenticator` (or
-`allow_anonymous = true`):
+    ```ruby
+    # Gemfile
+    gem "mankai-sockets", group: [:default, :cli]
+    gem "mankai-sockets-sql", group: [:default, :cli]
+    ```
 
-```ruby
-# config/providers/sockets.rb
-require "mankai/sockets"
-require "mankai/sockets/sql"
+2. Install the bundle:
 
-Hanami.app.register_provider(:sockets, namespace: true, from: :mankai_sockets, source: :sockets) do
-  configure do |config|
-    config.backend =
-      if Hanami.env?(:test)
-        :memory
-      else
-        Mankai::Sockets::SQL.backend(gateway: "db.gateway")
+    ```bash
+    bundle install
+    ```
+
+3. Generate the migration:
+
+    ```bash
+    bundle exec hanami sockets install --backend=sql
+    ```
+
+    The installer writes the `create_mankai_sockets_messages` migration to `config/db/migrate`. It
+    also copies the browser client, as described in mankai-sockets. If the migration exists, the
+    installer leaves it alone.
+
+4. Run the migration:
+
+    ```bash
+    bundle exec hanami db migrate
+    ```
+
+    The migration is idempotent: if the table exists, it does nothing. To keep the table in a
+    separate database, set the `gateway` option to a second gateway.
+
+5. Require the SQL gem in the provider and set `config.backend`. Keep the rest of the provider
+   configuration; it still needs `allowed_origins`, `channels`, and either an `authenticator` or
+   `allow_anonymous = true`:
+
+    ```ruby
+    # config/providers/sockets.rb
+    require "mankai/sockets"
+    require "mankai/sockets/sql"
+
+    Hanami.app.register_provider(:sockets, namespace: true, from: :mankai_sockets, source: :sockets) do
+      configure do |config|
+        config.backend =
+          if Hanami.env?(:test)
+            :memory
+          else
+            Mankai::Sockets::SQL.backend(gateway: "db.gateway")
+          end
+        config.authenticator = lambda do |request, _token_subject|
+          user_id = request.session[:user_id]
+          user_id && Mankai::Sockets::Identity.new(key: "user:#{user_id}", value: user_id)
+        end
+        config.allowed_origins = :same_origin
+        config.channels = {"chat" => "channels.chat"}
       end
-    config.authenticator = lambda do |request, _token_subject|
-      user_id = request.session[:user_id]
-      user_id && Mankai::Sockets::Identity.new(key: "user:#{user_id}", value: user_id)
     end
-    config.allowed_origins = :same_origin
-    config.channels = {"chat" => "channels.chat"}
-  end
-end
-```
+    ```
+
+    The test environment keeps the memory backend, so specs need neither the table nor a polling
+    thread.
 
 ## Options
 
-`Mankai::Sockets::SQL.backend(**options)` takes:
+`Mankai::Sockets::SQL.backend(**options)` returns a backend factory for `config.backend`. It
+accepts the following options:
 
 | Option | Default | Description |
 |---|---|---|
-| `gateway` | `"db.gateway"` | Container key, a gateway with `#connection`, or a `Sequel::Database` |
-| `table` | `:sockets_messages` | Table name |
-| `polling_interval` | `0.1` | Seconds between polls |
-| `batch_size` | `500` | Rows read per poll |
-| `retention` | `86_400` | Seconds to keep messages |
-| `trim_every` | `100` | Publishes between trims |
-| `trim_batch_size` | `200` | Rows deleted per trim |
-| `trim` | `:thread` | `:thread` trims on a background thread; `:inline` trims inside `publish` |
-| `silence_polling` | `true` | Poll with a second connection pool that has no loggers, so polls stay out of the SQL log |
+| `gateway` | `"db.gateway"` | The database: a container key, a gateway object that responds to `connection`, or a `Sequel::Database`. |
+| `table` | `:sockets_messages` | The name of the messages table, as a `Symbol` or `String`. |
+| `polling_interval` | `0.1` | The time between polls, in seconds. |
+| `batch_size` | `500` | The most rows that one poll reads. |
+| `retention` | `86_400` | How long to keep messages, in seconds. |
+| `trim_every` | `100` | The number of publishes between trims. |
+| `trim_batch_size` | `200` | The most rows that one trim deletes. |
+| `trim` | `:thread` | Where trims run: `:thread` runs them on a background thread, and `:inline` runs them inside `publish`. |
+| `silence_polling` | `true` | If `true`, the listener polls through a second connection pool without loggers, so polls stay out of the SQL log. If `false`, it polls through the app's pool. |
 
-Unknown or invalid options raise `Mankai::Sockets::ConfigurationError` at boot.
+Every number must be greater than zero. An unknown or invalid option raises
+`Mankai::Sockets::ConfigurationError` when the provider starts.
 
-## How it works
+## Behavior
 
-`publish` inserts a row on the app's connection, so it joins the caller's transaction and rolls
-back with it. It works without a listener, so a job worker or a console can broadcast without
-serving sockets. The row stores the first eight bytes of the stream name's SHA-256 digest as a
-signed integer and the payload as JSON in a TEXT column (65,535 bytes on MySQL, which is why the
-core gem's `max_payload_size` defaults to 60,000).
+### Publishing
 
-Each process that serves sockets starts one listener and, in `:thread` mode, one trim thread with
-its first websocket. The listener polls for new rows on the streams its connections watch, and
-checks the stored stream name before delivering, so a digest collision can never send a message
-to the wrong stream.
+`publish` inserts a row through the app's database connection, so it joins the caller's
+transaction and rolls back with it. Publishing doesn't need a listener, so a job worker or a
+console can broadcast without serving WebSocket connections.
 
-A stream receives only messages published after it started being watched. Rows kept for
-`retention` are never replayed: not when a listener starts, and not when a client subscribes to a
-stream nobody in that process was watching. Delivery is at most once and isn't retried, so don't
-rely on this backend for durable event delivery.
+Each row stores the following data:
 
-## Database notes
+- The stream name, and a signed integer made from the first 8 bytes of the name's SHA-256 digest.
+- The payload, as JSON in a `TEXT` column. On MySQL and MariaDB, `TEXT` holds up to 65,535 bytes,
+  which is why mankai-sockets sets `max_payload_size` to 60,000 by default.
+- The time the row was created.
 
-The app's pool needs `executor_threads` connections for channel code that queries, plus one for
-the listener. With `silence_polling`, the listener polls through a second pool built from the same
-settings, which opens one more connection per process. Warnings are logged at boot for:
+### Listening
 
-- An app pool smaller than the executor threads plus one. Raise `max_connections` on the database
-  URL.
-- MySQL or MariaDB connections without fractional seconds. Add `fractional_seconds=true` to the URL.
-- SQLite connections without a busy handler.
+A process that serves WebSocket connections starts one listener thread when it accepts its first
+connection. In `:thread` trim mode, it also starts one trim thread. A process that only publishes,
+such as a job worker, starts no listener. In `:thread` trim mode, it starts a trim thread the first
+time it trims.
 
-The gem never changes the app's connection; it says how to fix it.
+The listener polls the table for rows with higher IDs on the streams that its connections watch.
+Before it delivers a row, it checks the stored stream name, so a digest collision can't send a
+message to the wrong stream. If a poll fails, the listener publishes a `mankai.sockets.error`
+event and retries with a growing delay of up to 5 seconds.
 
-## Retention
+### Delivery guarantees
+
+Delivery is at most once. A process delivers only the messages published after it began to watch
+a stream. It never replays stored rows, either when its listener starts or when a client subscribes
+to a stream that no connection in that process was watching. The backend doesn't retry failed
+deliveries, so don't use it for durable event delivery.
+
+### Retention
 
 Every `trim_every` publishes, the trimmer deletes up to `trim_batch_size` rows older than
-`retention`, oldest first. Run it on demand with:
+`retention`, oldest first. To trim immediately, call `trim` on the backend:
 
 ```ruby
 Hanami.app["sockets.backend"].trim
 ```
 
-## Tests
+## Database requirements
 
-Use the `:memory` backend in your app's tests. This gem's own specs use SQLite by default; set
-`DATABASE_URL` to run them on PostgreSQL, MySQL or MariaDB, and `make test/matrix` runs every
-supported database.
+A process that serves WebSocket connections needs a pool of at least `executor_threads`
+connections for channel code that queries the database, plus one for the listener. With
+`silence_polling`, the listener polls through a second pool built from the same settings, which
+opens one more connection in each process that polls.
+
+When the provider starts, the backend logs a warning for each of the following problems:
+
+| Problem | Fix |
+|---|---|
+| The app's pool is smaller than `executor_threads` plus one. | Raise `max_connections` on the database URL. |
+| A MySQL or MariaDB connection stores times in whole seconds. | Add `fractional_seconds=true` to the database URL. |
+| A SQLite connection has no busy handler. | Add `after_connect: ->(conn) { conn.busy_handler_timeout = 5000 }` to the connection options. |
+
+The backend never changes the app's connection settings. Each warning names the setting to change.
+
+## Testing
+
+Use the memory backend in your app's tests, as in the provider example in
+[Installation](#installation).

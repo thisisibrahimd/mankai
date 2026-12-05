@@ -1,11 +1,17 @@
 # Define and enqueue jobs
 
-This page covers the job class, its arguments and results, and the enqueue API. Use it after
-[How jobs work](overview.md).
+This guide shows you how to write a job class, pass it arguments, return a result, and enqueue it
+from your app. It assumes that you've set up the queue provider, as described in
+[Install Mankai](../../get-started/installation.md). For the ideas behind jobs, such as job keys,
+envelopes, and backends, see [How jobs work](../../explanation/jobs.md). For every setting, see the
+[mankai-jobs reference](../../reference/jobs/index.md).
 
-## The base class
+The examples use `Bookshelf` as the app module. Replace it with your app's module.
 
-Create one base job per app, the same way Hanami apps have `app/action.rb`:
+## Create a base job class
+
+Create one base job class for your app, just as Hanami apps have a base action in `app/action.rb`.
+Create `app/job.rb` with the following content:
 
 ```ruby
 # app/job.rb
@@ -18,12 +24,14 @@ module Bookshelf
 end
 ```
 
-Settings, rules and callbacks are inherited, so put shared behaviour on the base class.
+The `auto_register: false` comment stops Hanami from registering the base class as a job. Subclasses
+inherit settings, rules, and callbacks, so put shared behavior on the base class.
 
 ## Define a job
 
-A job declares its queue, reliability rules, argument contract and collaborators, then implements
-`#call`:
+A job is a class in `app/jobs/` that implements `#call`. Hanami registers it under its *job key*, the
+`jobs` namespace plus the filename. The following job, in `app/jobs/send_welcome.rb`, has the job key
+`jobs.send_welcome`:
 
 ```ruby
 # app/jobs/send_welcome.rb
@@ -31,17 +39,13 @@ module Bookshelf
   module Jobs
     class SendWelcome < Bookshelf::Job
       config.queue = "mailers"
-      config.priority = 0
       config.max_attempts = 3
-      config.backoff = :exponential
-      config.jitter = 0.15
 
       contract do
         required(:user_id).filled(:integer)
       end
 
       retry_on Net::ReadTimeout, attempts: 5, wait: :exponential
-      retry_on :rate_limited, attempts: :unlimited, wait: ->(attempt, _error) { 60 * attempt }
       discard_on :user_missing, report: true
 
       include Deps["repos.user_repo", "mailers.welcome"]
@@ -56,41 +60,31 @@ module Bookshelf
 end
 ```
 
-The main settings:
+The class declares the following:
 
-| Setting | Default | What it controls |
-|---|---|---|
-| `queue` | `"default"` | The named queue. Can be a lambda over the arguments. |
-| `priority` | `0` | Lower runs first within a queue (SQL backend only). Can be a lambda. |
-| `max_attempts` | `1` | Runs for errors no rule matches, including the first. `1` never retries. |
-| `backoff` | `:polynomial` | `:polynomial`, `:exponential`, seconds, or a lambda. |
-| `jitter` | `0.15` | Randomness added to the retry delay, as a fraction of it. |
-| `unique` | `nil` | At most one pending job per key. See [Reliability](reliability-and-operations.md#unique-jobs). |
-| `timeout` | `nil` | Seconds a run may take before `JobTimeoutError` is raised inside it. |
-| `concurrency` | `nil` | At most `limit` jobs per key running at once (SQL backend only). See [Reliability](reliability-and-operations.md#concurrency-limits). |
+- `config.queue` and `config.max_attempts` are job settings. The job runs on the `mailers` queue and
+  runs at most three times for errors that no rule matches.
+- `contract` checks the arguments. See [Pass arguments](#pass-arguments).
+- `retry_on` and `discard_on` are rules that decide what happens after an error. See
+  [Make jobs reliable](reliability-and-operations.md).
+- `Deps` injects the job's collaborators, as in any Hanami component.
+- `#call` receives the arguments as keywords and returns a result. See
+  [Return a result](#return-a-result).
 
-`record_output`, `preserve_finished` and `transactional` are covered in the
-[reference](../../jobs/index.md#job-settings).
+**Caution:** Outside tests, Hanami creates each component once and reuses it, so several threads
+might run the same job instance at the same time. Don't keep per-run state in instance variables.
 
-## Arguments are plain JSON
+For every job setting, see [Job settings](../../reference/jobs/index.md#job-settings) in the
+mankai-jobs reference.
 
-By default, arguments must survive a JSON round trip unchanged: strings, integers, finite floats,
-booleans, nil, arrays, and hashes with string or symbol keys. Pass ids, not records:
+## Pass arguments
 
-```ruby
-enqueuer.call("jobs.send_welcome", {user_id: user.id})
-```
+Job arguments are stored as JSON, so by default they must survive a JSON round trip unchanged:
+strings, integers, finite floats, booleans, `nil`, arrays, and hashes with string or symbol keys. Pass
+IDs, not records. The enqueuer rejects any other value with `:unserializable_args`.
 
-Anything else fails with `:unserializable_args`. To opt in to more types, configure serializers:
-
-```ruby
-config.serializers = [Mankai::Jobs::Serializers::Time, Mankai::Jobs::Serializers::Date]
-config.serializers = Mankai::Jobs::Serializers::ALL # Time, Date, BigDecimal, Symbol
-```
-
-A serializer is any object with `key`, `match?(value)`, `dump(value)` and `load(dumped)`.
-
-Use a contract to check the shape when the job is enqueued and again before it runs:
+To check the arguments, declare a *contract*, a dry-schema JSON schema. It runs when the job is
+enqueued and again before it runs. The following contract requires `user_id` and allows `locale`:
 
 ```ruby
 contract do
@@ -99,71 +93,68 @@ contract do
 end
 ```
 
-A contract failure returns `:invalid_args` from the enqueuer and prevents the run.
+If the arguments don't match the contract, the enqueuer returns `Failure[:invalid_args, errors]` and
+doesn't store the job.
 
-The job stores what the contract returns, so **keys the contract doesn't declare are dropped without
-an error**. If `#call` takes `locale:` but the contract leaves it out, the job runs without it.
-Declare every argument.
+**Caution:** A contract drops every argument that it doesn't declare, without an error. If `#call`
+takes `locale:` but the contract leaves it out, the job runs without it. Declare every keyword that
+`#call` takes.
 
-## What `#call` can return
-
-| Return value | Outcome |
-|---|---|
-| `Success(...)` or any non-`Result` | The job succeeded. |
-| `discard(reason)` | Finished, not recorded as failed. |
-| `retry_later(reason, wait: seconds)` | Retried after `wait`, counted against `max_attempts`. |
-| `snooze(seconds)` | Run again later without using an attempt. |
-| `Failure(reason)` | Matched against retry and discard rules. |
-| Raised exception | Matched against retry and discard rules. |
-
-Without a matching rule, a `Failure` or exception retries with backoff while `max_attempts` allow,
-then is recorded as failed.
-
-`retry_later` counts against `max_attempts` too. With the default of `1`, the job fails at once, so
-set `max_attempts` on any job that returns it:
+Optional: To accept more types, such as `Time` and `Date`, set the `serializers` provider setting in
+`config/providers/queue.rb`:
 
 ```ruby
-config.max_attempts = 5
+config.serializers = [Mankai::Jobs::Serializers::Time, Mankai::Jobs::Serializers::Date]
+```
 
-def call(report_id:)
-  return retry_later(:not_ready, wait: 30) unless report_ready?(report_id)
-  # ...
+For the other serializers, see [Serializers](../../reference/jobs/index.md#serializers).
+
+## Return a result
+
+The value that `#call` returns tells the runner what happens next:
+
+| Return value | Result |
+|---|---|
+| `Success(...)`, or any value that isn't a `Result` | The job succeeds. |
+| `discard(reason)` | The job finishes as discarded, not failed. |
+| `retry_later(reason, wait: seconds)` | The job runs again after `wait` seconds, and uses up an attempt. |
+| `snooze(seconds)` | The job runs again after `seconds`, without using up an attempt. |
+| `Failure(reason)`, or a raised exception | The runner applies the job's `discard_on` and `retry_on` rules. |
+
+If no rule matches a failure, the runner retries the job with backoff until it reaches
+`max_attempts`, then records it as failed. The default `max_attempts` is `1`, so by default a failed
+job isn't retried. To set up retries, see [Retry failed jobs](reliability-and-operations.md#retry-failed-jobs).
+
+## Add callbacks
+
+A callback runs your code at a point in the job's life. Each callback takes a method name or a block,
+and runs on the job instance. The following callback cancels the enqueue of a report that was already
+sent:
+
+```ruby
+before_enqueue do |envelope|
+  Failure(:already_sent) if report_sent?(envelope.args["report_id"])
 end
 ```
 
-Use `snooze` instead when waiting isn't a failure and shouldn't use up attempts.
+The following callbacks are available:
 
-Rules match exception classes, class names as strings, or failure symbols:
+| Callback | Runs |
+|---|---|
+| `before` | Before `#call`. Return a `Failure` to stop the run. |
+| `after` | After a successful `#call`. |
+| `around` | Around `#call`. The block must call `run.call` and return its result. Use it for metrics or tracing. |
+| `after_discard` | After the job is discarded, or fails with no attempts left. |
+| `before_enqueue` | Before the job is stored. Return a `Failure` to cancel the enqueue, or a changed envelope to store instead. |
+| `after_enqueue` | After the job is stored. |
 
-```ruby
-retry_on Net::ReadTimeout, attempts: 5, wait: :exponential
-retry_on "Faraday::TimeoutError", attempts: 3
-retry_on :rate_limited, attempts: :unlimited, wait: 60
-discard_on :user_missing, report: true
-```
+For each callback's block arguments, see [Callbacks](../../reference/jobs/index.md#callbacks).
 
-Each `retry_on` rule counts its own attempts. See [Reliability](reliability-and-operations.md) for
-the full model.
+## Run an operation as a job
 
-## Callbacks
-
-Each callback takes a method name or a block and runs on the job instance:
-
-```ruby
-before { |envelope| ... }                 # return a Failure to stop the run
-after  { |envelope, result| ... }         # after a successful #call
-around { |envelope, run| run.call }       # must call run and return its result
-after_discard { |envelope, error| ... }   # given up: discarded or out of attempts
-before_enqueue { |envelope| ... }         # return a Failure to cancel, or a changed Envelope
-after_enqueue  { |envelope| ... }
-```
-
-Use `around` for metrics or tracing. Use `before_enqueue` to add metadata or reject work that is no
-longer valid. Callbacks are inherited from the base class.
-
-## Operations as jobs
-
-Include `Mankai::Jobs::Performable` to turn another object into a job, such as a dry-operation:
+To turn another kind of object into a job, such as a dry-operation, include
+`Mankai::Jobs::Performable`. Define the class inside your app's `Jobs` module in `app/jobs/`, so that
+Hanami can load it:
 
 ```ruby
 # app/jobs/import_feed.rb
@@ -182,53 +173,52 @@ module Bookshelf
 end
 ```
 
-The object keeps its own API and becomes enqueueable by key, here `"jobs.import_feed"`. Like any
-component in `app/jobs/`, it must be defined under your app's `Jobs` namespace to load.
+The operation keeps its own API, and you can enqueue it by its job key, `jobs.import_feed`. The
+runner treats the `Success` or `Failure` that the operation returns like any other result.
 
-## Mailers
+## Deliver mail in a job
 
-`MailerJob` delivers a Hanami mailer later:
+`Mankai::Jobs::MailerJob` delivers a Hanami mailer in a job. To use it, follow these steps:
 
-```ruby
-# app/jobs/deliver_mail.rb
-module Bookshelf
-  module Jobs
-    class DeliverMail < Mankai::Jobs::MailerJob
-      def initialize(mailers: Bookshelf::App, **) = super
+1. Subclass `MailerJob` in your app. The following class also retries deliveries that raise a
+   network error:
+
+    ```ruby
+    # app/jobs/deliver_mail.rb
+    module Bookshelf
+      module Jobs
+        class DeliverMail < Mankai::Jobs::MailerJob
+          retry_on "Net::SMTPServerBusy", "Net::ReadTimeout", attempts: 5, wait: :exponential
+
+          def initialize(mailers: Bookshelf::App, **) = super
+        end
+      end
     end
-  end
-end
+    ```
 
-enqueuer.call(
-  "jobs.deliver_mail",
-  {mailer: "mailers.welcome", input: {name: "Ada", email: "ada@example.com"}}
-)
-```
+1. Enqueue a delivery with the mailer's key and its input:
 
-Only keys under `mailers.` are reachable. `input` is passed to `#deliver` as keywords, so keep it
-JSON: pass ids and plain values, and load records inside the mailer.
+    ```ruby
+    enqueuer.call(
+      "jobs.deliver_mail",
+      {mailer: "mailers.welcome", input: {name: "Ada", email: "ada@example.com"}}
+    )
+    ```
 
-`MailerJob` runs on the `mailers` queue. Make sure a worker serves that queue, or set `config.queue` in
-your subclass. A delivery whose result isn't successful is retried up to 5 times. A raised exception
-follows `max_attempts`, which is `1`, so it fails at once; add a `retry_on` rule to retry it:
+`MailerJob` can deliver only mailers whose keys start with `mailers.`. It passes `input` to
+`#deliver` as keywords, so keep `input` JSON-safe: pass IDs and plain values, and load records inside
+the mailer.
 
-```ruby
-# app/jobs/deliver_mail.rb
-module Bookshelf
-  module Jobs
-    class DeliverMail < Mankai::Jobs::MailerJob
-      retry_on "Net::SMTPServerBusy", "Net::ReadTimeout", attempts: 5, wait: :exponential
+`MailerJob` runs on the `mailers` queue, so make sure that a worker serves that queue, or set
+`config.queue` in your subclass. If a delivery returns an unsuccessful result, `MailerJob` retries it
+up to 5 times. If a delivery raises an exception, the job fails immediately, because `max_attempts` is
+`1`. That's why the subclass in step 1 adds a `retry_on` rule.
 
-      def initialize(mailers: Bookshelf::App, **) = super
-    end
-  end
-end
-```
+## Make a job resumable
 
-## Resumable jobs
-
-Declare `steps:` to receive a `Steps` object. Completed steps are skipped on a retry, and an
-unfinished step resumes from its last cursor:
+A long job, such as an import, can record its progress so that it doesn't start over after an
+interruption. To make a job resumable, declare a `steps:` keyword and split the work into named
+steps:
 
 ```ruby
 def call(import_id:, steps:)
@@ -243,53 +233,63 @@ def call(import_id:, steps:)
 end
 ```
 
-Code between checkpoints may run again after an interruption, so keep each unit of work idempotent.
-Transactional jobs can't use resumable steps.
+When the job runs again, it skips completed steps, and the `process` step resumes after the last row
+ID that it passed to `advance!`. Each call to `advance!` is a *checkpoint*. If the worker is stopping,
+the job pauses at its next checkpoint, without using up an attempt.
+
+Code between checkpoints might run again after an interruption, so make each unit of work
+idempotent: running it twice must have the same effect as running it once. Transactional jobs can't
+use resumable steps.
 
 ## Enqueue a job
 
-Inject the enqueuer and call it with the job key and arguments:
+To enqueue a job, inject the enqueuer and call it with the job key and a hash of arguments:
 
 ```ruby
 include Deps["queue.enqueuer"]
 
-enqueuer.call("jobs.send_welcome", {user_id: 1})
-enqueuer.call("jobs.send_welcome", {user_id: 1}, wait: 60)
-enqueuer.call("jobs.send_welcome", {user_id: 1}, at: Time.now + 3600)
-enqueuer.call("jobs.send_welcome", {user_id: 1}, queue: "low", priority: 5)
+enqueuer.call("jobs.send_welcome", {user_id: user.id})
 ```
 
-Enqueuing returns `Success(envelope)` or a `Failure`:
+Pass the arguments as a positional hash. Keyword arguments are reserved for the following options:
 
-| Failure | Meaning |
-|---|---|
-| `[:unknown_job, msg]` | The key doesn't resolve to a job. |
-| `[:invalid_args, errors]` | The contract rejected the arguments. |
-| `[:unserializable_args, msg]` | An argument isn't JSON-safe. |
-| `[:invalid_options, msg]` | An enqueue option is invalid. |
-| `[:cancelled, value]` | `before_enqueue` or middleware cancelled the job. |
-| `[:duplicate, existing_job_id]` | A unique job like it is already pending. |
-| `[:backend_error, exception]` | The backend rejected the write. |
+```ruby
+enqueuer.call("jobs.send_welcome", {user_id: 1}, wait: 60)                 # in 60 seconds
+enqueuer.call("jobs.send_welcome", {user_id: 1}, at: Time.now + 3600)      # at a time
+enqueuer.call("jobs.send_welcome", {user_id: 1}, queue: "low", priority: 5) # override settings
+```
 
-Handle failures where the job matters. A dropped job is often a bug the user never sees.
+The enqueuer returns `Success(envelope)`, or a `Failure` whose first value names the problem, such as
+`:invalid_args` or `:duplicate`. For every failure, see
+[Enqueue results](../../reference/jobs/index.md#enqueue-results).
+
+If the job matters, check the result. An enqueue failure that you ignore loses the job, and nothing
+tells you that it happened:
+
+```ruby
+result = enqueuer.call("jobs.send_welcome", {user_id: user.id})
+logger.error("Could not enqueue welcome email: #{result.failure.inspect}") if result.failure?
+```
 
 ## Enqueue many jobs
 
-`call_many` stores a batch and returns one result per request:
+To enqueue a batch, call `call_many` with a list of job keys and arguments:
 
 ```ruby
 enqueuer.call_many([
   ["jobs.send_welcome", {user_id: 1}],
-  ["jobs.send_welcome", {user_id: 2}],
+  ["jobs.send_welcome", {user_id: 2}]
 ])
 ```
 
-If any request fails, `call_many` enqueues nothing. With unique jobs, the skipped entries return a
-`Unique::Duplicate` in place of the envelope.
+If any request fails, `call_many` enqueues nothing. Otherwise, it returns `Success` with one entry per
+request. For a unique job that's already pending, the entry is a `Unique::Duplicate` instead of an
+envelope, and the rest of the batch is still stored.
 
-## Slices
+## Enqueue jobs from a slice
 
-Register the provider in a slice to give it its own enqueuer:
+To give a slice its own enqueuer, register the queue provider in the slice, and share the app's
+backend:
 
 ```ruby
 # slices/admin/config/providers/queue.rb
@@ -298,19 +298,22 @@ Admin::Slice.register_provider(:queue, namespace: true, from: :mankai_jobs, sour
 end
 ```
 
-The slice's enqueuer stores keys like `"admin:jobs.import"`. Any runner can resolve them, and the app
-can enqueue a slice job by its qualified key. A slice's enqueuer turns unqualified keys such as
-`"jobs.import"` into its own slice's keys; a qualified key such as `"main:jobs.sync"` still reaches
-another slice.
+The slice's enqueuer stores *slice-qualified keys*, such as `admin:jobs.import`. Any worker can run
+them, and the app can enqueue a slice's job by its slice-qualified key. A slice's enqueuer turns an
+unqualified key, such as `jobs.import`, into its own slice's key.
 
-The slice shares the app's backend, so workers run its jobs with the **app** provider's runner. Set
-`middleware`, `log_jobs`, `retry_policy`, `error_reporter` and `recurring` on the app's provider;
-on the slice's provider they have no effect. The slice's `enqueue_middleware`, `queue_prefix` and
-`capture_locale` apply when it enqueues. Give both providers the same `serializers`.
+Workers run every job with the app provider's settings. The following table shows where to set each
+provider setting:
 
-## Next
+| Set on the app's provider | Set on each slice's provider |
+|---|---|
+| `middleware`, `log_jobs`, `retry_policy`, `error_reporter`, and `recurring` | `enqueue_middleware`, `queue_prefix`, and `capture_locale`, which apply when the slice enqueues |
 
-- [Reliability and operations](reliability-and-operations.md): retries, uniqueness, transactions and
-  workers.
-- [Testing jobs](testing.md): exercise jobs without a worker.
-- [Jobs reference](../../jobs/index.md): every setting and result.
+Give both providers the same `serializers`, so that workers can load what the slice stored.
+
+## What's next
+
+- [Make jobs reliable](reliability-and-operations.md): retries, unique jobs, concurrency limits, and
+  timeouts.
+- [Test jobs](testing.md): test jobs and enqueues without a worker.
+- [mankai-jobs reference](../../reference/jobs/index.md): every setting and result.

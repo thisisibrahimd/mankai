@@ -1,64 +1,46 @@
 # Cache data and views
 
-This page covers the cache API, key design, invalidation and the view helper. Read
-[How the cache works](overview.md) first.
+This guide shows how to cache the results of expensive work and view fragments, build keys that
+change when your data changes, and invalidate stale entries. For the full list of methods and
+options, see the [mankai-cache reference](../../reference/cache/index.md#api-reference).
 
-## Read, write and fetch
+## Before you begin
 
-```ruby
-cache.write("greeting", "hello", expires_in: 60)
-cache.read("greeting")                       # => "hello"
-cache.exist?("greeting")                     # => true
-cache.delete("greeting")                     # => true
+Register the cache provider, as described in
+[Installation](../../reference/cache/index.md#installation). The examples use `Bookshelf` as the
+app module and assume a `books` relation with a `repos.book_repo` repository.
 
-cache.fetch(["books", id]) { book_repo.find(id).to_h }  # plain data, not the struct
-cache.fetch(key, force: true) { ... }        # always run the block and store the result
-cache.fetch(key, skip_nil: true) { ... }     # don't store nil
-```
+## Cache the result of expensive work
 
-`write`, `write_multi`, `fetch` and `fetch_multi` accept `expires_in:` (seconds), `expires_at:` (a
-`Time`) and `version:`. `read`, `read_multi` and `exist?` accept `version:`.
+1. Inject the cache into the class that does the work:
 
-Cache plain data. Repo structs can't be stored with the default serializer and raise
-`Mankai::Cache::SerializationError`; see [Serializers](stores.md#serializers).
+    ```ruby
+    include Deps["cache", "repos.book_repo"]
+    ```
 
-## Keys
+2. Wrap the work in `fetch`, with a key and a lifetime in seconds. Return plain data, such as a
+   `Hash`, instead of a struct:
 
-A key can be a String, Symbol, number, boolean, `nil`, `Time` or `Date`; an object with a `cache_key`
-method; or an Array or Hash of those. Arrays join with `/`:
-
-```ruby
-cache.fetch(["books", 1, :en]) { ... } # stored as "books/1/en"
-```
-
-Anything else raises `Mankai::Cache::InvalidKeyError`. Most objects' `to_s` includes a memory address,
-which would never hit, so the cache rejects them instead of silently missing forever.
-
-Give a record a `cache_key` when you want to use it as a key:
-
-```ruby
-# app/structs/book.rb
-module Bookshelf
-  module Structs
-    class Book < Bookshelf::DB::Struct
-      def cache_key = "books/#{id}"
+    ```ruby
+    def count
+      cache.fetch(["books", "count"], expires_in: 300) { book_repo.count }
     end
-  end
-end
-```
 
-## Versions
+    def find(id)
+      cache.fetch(["books", id], expires_in: 600) { book_repo.find(id)&.to_h }
+    end
+    ```
 
-An entry written with a version is a miss when read with another version, or with none. Versions
-are compared as Strings, so `version: 3` and `version: "3"` match:
+The first call runs the block and stores the result. Later calls return the stored value until it
+expires. To expire an entry at a fixed time, pass `expires_at:` with a `Time` instead of
+`expires_in:`. To skip storing `nil`, for example when a record isn't found, pass `skip_nil: true`.
 
-```ruby
-cache.write("settings", settings, version: 3)
-cache.read("settings", version: 3) # => settings
-cache.read("settings", version: 4) # => nil
-```
+For why structs can't be cached, see [What you can cache](../../explanation/cache.md#what-you-can-cache).
 
-An object with a `cache_version` method supplies its own version:
+## Use a record as a key
+
+To use a struct directly as a key, define `cache_key` on its struct class. To replace the entry
+when the record changes, also define `cache_version`:
 
 ```ruby
 # app/structs/book.rb
@@ -72,18 +54,88 @@ module Bookshelf
 end
 ```
 
+With these methods, `cache.fetch(book) { ... }` stores the entry under `"books/1"` for book 1. When
+the book's `updated_at` changes, the version changes, so the next `fetch` misses and recomputes the
+value. If you don't define `cache_key`, the cache raises `Mankai::Cache::InvalidKeyError` for a
+struct key; build the key from its ID instead, such as `["books", book.id, book.updated_at]`.
+
+For every type a key can contain, see [Keys](../../reference/cache/index.md#keys).
+
+## Cache a view fragment
+
+1. Include `Mankai::Cache::ViewHelpers` in `app/views/helpers.rb`:
+
+    ```ruby
+    # app/views/helpers.rb
+    module Bookshelf
+      module Views
+        module Helpers
+          include Mankai::Cache::ViewHelpers
+        end
+      end
+    end
+    ```
+
+2. Inject the cache into `app/views/context.rb`:
+
+    ```ruby
+    # app/views/context.rb
+    module Bookshelf
+      module Views
+        class Context < Hanami::View::Context
+          include Deps["cache"]
+        end
+      end
+    end
+    ```
+
+3. In a template, wrap the fragment in the `cache` view helper. Include a template version, the
+   records that the fragment shows, and anything else the HTML depends on:
+
+    ```erb
+    <% books.each do |book| %>
+      <%= cache ["v1", book, locale] do %>
+        <%= render "books/card", book: book %>
+      <% end %>
+    <% end %>
+    ```
+
+    This example assumes that the view exposes `books` and `locale`, and that the `Book` struct
+    defines `cache_key` and `cache_version`.
+
+4. When you change the fragment's markup, change the template version in the key, for example from
+   `"v1"` to `"v2"`. The helper doesn't track template changes.
+
+The helper accepts the same options as `fetch`, such as `expires_in:`. It stores entries under
+`"views/"`, so they don't collide with your own keys.
+
+## Invalidate entries
+
+Choose the cheapest strategy that keeps results correct. The following table compares the
+strategies:
+
+| Strategy | Use it when |
+|---|---|
+| Delete the key after a write | Writes are rare, and you know the key. |
+| Put `updated_at` or `cache_version` in the key | The record changes often, and you can derive the key from it. |
+| Change a version string in a fragment key | You changed the template, and the old HTML can be discarded. |
+| Let the entry expire | A short window of stale data is acceptable. |
+
+To delete an entry after a write, call `delete` with the same key that you cached it under:
+
 ```ruby
-cache.fetch(book) { render_card(book) }
+book_repo.update(id, title: title)
+cache.delete(["books", id])
 ```
 
-The key stays stable while the version changes, so an update invalidates the entry without deleting
-it. The struct is only the key; the cached value is the String `render_card` returns.
+To delete several entries, use `delete_multi`. `cache.clear` deletes every entry in the store,
+including entries that other namespaces wrote, so don't use it to invalidate one feature's data.
 
-## Expiry and stampedes
+## Prevent stampedes on popular entries
 
-`expires_in:` and `expires_at:` set the lifetime. When a popular entry expires, many requests can miss
-at once. `race_condition_ttl:` lets the first caller write the expired value back for a few seconds
-and recompute it while other callers get the old value:
+When a popular entry expires, every request that misses it recomputes the value at the same time.
+To let one request recompute while the others get the old value, pass `race_condition_ttl:` with a
+few seconds:
 
 ```ruby
 cache.fetch("homepage/stats", expires_in: 300, race_condition_ttl: 10) do
@@ -91,110 +143,39 @@ cache.fetch("homepage/stats", expires_in: 300, race_condition_ttl: 10) do
 end
 ```
 
-## Multiple keys and counters
+Set `race_condition_ttl` a little longer than the block takes to run.
+
+## Read and write several entries at once
+
+To fetch several entries in one call, use `fetch_multi`. The block runs once for each missing key,
+and the result is a `Hash` in the order of the keys:
 
 ```ruby
-cache.write_multi({"a" => 1, "b" => 2})
-cache.read_multi("a", "b", "c")              # => {"a" => 1, "b" => 2}
-cache.fetch_multi("a", "b", "c") { |key| compute(key) } # computes only "c"
-cache.delete_multi(["a", "b"])               # => 2
-
-cache.increment("signups")                   # => 1, atomically
-cache.decrement("signups", 1)                # => 0
-```
-
-`increment` and `decrement` depend on the store. The SQL store locks the row, so counters are safe
-across processes. The memory store is per process.
-
-`cache.clear` deletes every entry in the store, including entries written under other namespaces.
-
-## Cache a view fragment
-
-Hanami generates `app/views/helpers.rb` and `app/views/context.rb`. Add the helper to the first and
-the cache to the second:
-
-```ruby
-# app/views/helpers.rb
-module Bookshelf
-  module Views
-    module Helpers
-      include Mankai::Cache::ViewHelpers
-    end
-  end
+cards = cache.fetch_multi(*ids.map { |id| ["books", id, "card"] }) do |key|
+  render_card(key[1])
 end
 ```
 
-```ruby
-# app/views/context.rb
-module Bookshelf
-  module Views
-    class Context < Hanami::View::Context
-      include Deps["cache"]
-    end
-  end
-end
-```
+In this example, `render_card` stands for your own method that returns a `String`. With a store
+that supports batches, such as the SQL store, `fetch_multi` reads all keys in one query.
 
-Then wrap the fragment:
+## Count events across processes
 
-```erb
-<% books.each do |book| %>
-  <%= cache ["v1", book] do %>
-    <%= render "books/card", book: book %>
-  <% end %>
-<% end %>
-```
-
-The helper takes the same options as `fetch` and stores entries under `views/`. Every part of the
-key must be a valid [key](#keys): `book` here needs a `cache_key` method, or the helper raises
-`Mankai::Cache::InvalidKeyError`. Without one, use its id and update time:
-
-```erb
-<%= cache ["v1", "books", book.id, book.updated_at] do %>
-```
-
-The key must change whenever the HTML should:
-
-- Include the records the fragment shows and their versions.
-- Include the locale, role or anything else the HTML depends on.
-- Bump a version in the key when you change the template.
-
-Template changes aren't tracked automatically.
-
-## Invalidate
-
-Pick the cheapest invalidation that is correct:
-
-| Pattern | Use it when |
-|---|---|
-| Delete the key after a write | The write is rare and the key is known. |
-| Put `updated_at` or `cache_version` in the key | The record changes often and the key is easy to derive. |
-| Use a version in a fragment key | The template changed and old HTML is still valid to drop. |
-| Let it expire | A short staleness window is acceptable. |
+To keep a counter, use `increment` and `decrement`. Each call updates the value atomically and
+returns the new `Integer`:
 
 ```ruby
-cache.delete(["books", id])
+cache.increment(["signups", Date.today], expires_in: 86_400)   # => 1
 ```
 
-## Events
+Whether a counter is shared across processes depends on the store. The SQL store locks the row, so
+counters are consistent across processes and servers. The file store holds a lock file, so counters
+are consistent on one machine. The memory store keeps a separate counter in each process.
 
-The cache publishes events on the app's `"notifications"` bus. Event names are Symbols, such as
-`:"mankai.cache.fetch"`:
+## Log cache hits and misses
 
-| Event | Payload |
-|---|---|
-| `read`, `fetch` | `key:`, `hit:` |
-| `read_multi` | `keys:`, `hits:` (the keys that hit) |
-| `write`, `delete` | `key:` |
-| `write_multi`, `delete_multi` | `keys:` |
-| `increment` | `key:`, `amount:` (negative for `decrement`) |
-| `clear`, `cleanup` | |
-
-Keys are the stored strings, after namespacing. Every event also has `time:` in milliseconds, and
-`exception:` when the operation raised.
-
-The events are registered when the cache provider starts, and subscribing before that raises
-`Dry::Events::InvalidSubscriberError`. Subscribe in the provider's `after(:start)` callback:
+The cache publishes an event for each operation. To log hits and misses, subscribe to the
+`:"mankai.cache.fetch"` event in the provider's `after(:start)` callback:
 
 ```ruby
 # config/providers/cache.rb
@@ -216,10 +197,11 @@ Hanami.app.register_provider(:cache, from: :mankai_cache) do
 end
 ```
 
-Read optional keys from `event.payload`: `event[:name]` raises `KeyError` when the payload lacks it.
+For each `fetch`, the log shows whether it was a hit or a miss, the stored key, and how long the call took. For every event and
+its payload, see [Events](../../reference/cache/index.md#events).
 
-## Next
+## What's next
 
-- [Stores and serialization](stores.md): choose a store and serializer.
-- [Testing the cache](testing.md): test stores and cache behaviour.
-- [Cache reference](../../cache/index.md): every method and option.
+- [Choose a store and serializer](stores.md): pick a store for each environment.
+- [Test the cache](testing.md): test code that caches.
+- [mankai-cache reference](../../reference/cache/index.md): every method and option.

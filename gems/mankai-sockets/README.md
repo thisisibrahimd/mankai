@@ -2,129 +2,199 @@
 
 # mankai-sockets
 
-Websockets for Hanami apps: an endpoint you mount in routes, channels that are container
-components, a validated frame protocol, and a dependency-free browser client.
+mankai-sockets adds WebSockets to Hanami 3 apps. It provides a Rack endpoint that you mount in your
+routes, channels that are ordinary container components, a validated frame protocol, and a browser
+client with no dependencies.
 
-The wire contract is in [PROTOCOL.md](https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-sockets/PROTOCOL.md).
+Use mankai-sockets when the server must push updates to the browser without waiting for a request,
+for example for chat, notifications, or live dashboards. This page is the reference for the
+provider settings, the channel and broadcaster APIs, authentication, the browser client, events,
+testing helpers, and the backend contract.
 
-## Setup
+- If you're new to WebSockets in Mankai, follow
+  [Add your first WebSocket channel](https://github.com/thisisibrahimd/mankai/blob/main/docs/get-started/tutorials/first-websocket.md).
+- For the concepts behind the API, see
+  [How WebSockets work](https://github.com/thisisibrahimd/mankai/blob/main/docs/explanation/websockets.md).
+- For task-based instructions, see the
+  [WebSockets guides](https://github.com/thisisibrahimd/mankai/tree/main/docs/guides/sockets).
+- For the frame format and close codes, see the
+  [mankai-sockets protocol](https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-sockets/PROTOCOL.md).
 
-```ruby
-# Gemfile: the :cli group adds the `hanami sockets ...` commands
-gem "mankai-sockets", group: [:default, :cli]
-# Optional: broadcasts between processes (see "Backends")
-gem "mankai-sockets-sql", group: [:default, :cli]
-```
+## Requirements
 
-```bash
-bundle install
-bundle exec hanami sockets install                  # --backend=sql is the default
-bundle exec hanami sockets install --backend=memory # no migration
-```
+mankai-sockets needs the following:
 
-The installer copies the browser client into the app and prints the provider, route and session
-snippets below. With hanami-assets in the bundle it copies the client to
-`app/assets/js/mankai-sockets.js`; without it, to `public/js/mankai-sockets.js`. With
-`--backend=sql` it also writes the `create_mankai_sockets_messages` migration, but only when
-`mankai-sockets-sql` is in the `:cli` group: `hanami` loads only that group, and without the gem it
-prints a reminder and writes nothing.
+- Ruby 3.3 or later.
+- Hanami 3.0 or later.
+- Rack 3.
+- A web server that supports Rack full hijack, which lets the app take over the client's TCP
+  socket. Puma, Hanami's default server, supports it.
 
-Add a base class for your channels, like `app/action.rb` is for actions. It requires the gem, so
-channel classes load in specs and the console before the provider starts:
+## Installation
 
-```ruby
-# app/channel.rb
-# auto_register: false
-require "mankai/sockets"
+To add WebSockets to a Hanami app, complete the following steps:
 
-module Bookshelf
-  class Channel < Mankai::Sockets::Channel
-  end
-end
-```
+1. Add the gem to your `Gemfile`, in both the `:default` and `:cli` groups. The `:cli` group makes
+   the `hanami sockets` commands available:
 
-Register the provider:
+    ```ruby
+    # Gemfile
+    gem "mankai-sockets", group: [:default, :cli]
+    # Optional: share broadcasts between processes. See Backends.
+    gem "mankai-sockets-sql", group: [:default, :cli]
+    ```
 
-```ruby
-# config/providers/sockets.rb
-require "mankai/sockets"
+2. Install the bundle:
 
-Hanami.app.register_provider(:sockets, namespace: true, from: :mankai_sockets, source: :sockets) do
-  configure do |config|
-    config.backend = :memory
-    config.authenticator = lambda do |request, _token_subject|
-      user_id = request.session[:user_id]
-      user_id && Mankai::Sockets::Identity.new(key: "user:#{user_id}", value: user_id)
+    ```bash
+    bundle install
+    ```
+
+3. Run the installer. The following command uses the memory backend and writes no migration:
+
+    ```bash
+    bundle exec hanami sockets install --backend=memory
+    ```
+
+    The installer copies the browser client into your app and prints the provider, route, and
+    session snippets for the next steps. For every option, see
+    [The `hanami sockets install` command](#the-hanami-sockets-install-command).
+
+4. Add a base class for your channels, in the same way that `app/action.rb` is the base class for
+   actions. The file requires the gem, so that channel classes also load in specs and in the
+   console before the provider starts:
+
+    ```ruby
+    # app/channel.rb
+    # auto_register: false
+    require "mankai/sockets"
+
+    module Bookshelf
+      class Channel < Mankai::Sockets::Channel
+      end
     end
-    config.allowed_origins = :same_origin
-    config.channels = {"chat" => "channels.chat"}
-  end
-end
-```
+    ```
 
-The authenticator reads `request.session`, so enable sessions. rack-session needs a secret of at
-least 64 bytes:
+5. Register the provider in `config/providers/sockets.rb`:
 
-```ruby
-# config/app.rb
-config.actions.sessions = :cookie, {secret: settings.session_secret}
-```
+    ```ruby
+    # config/providers/sockets.rb
+    require "mankai/sockets"
 
-Mount the endpoint:
+    Hanami.app.register_provider(:sockets, namespace: true, from: :mankai_sockets, source: :sockets) do
+      configure do |config|
+        config.backend = :memory
+        config.authenticator = lambda do |request, _token_subject|
+          user_id = request.session[:user_id]
+          user_id && Mankai::Sockets::Identity.new(key: "user:#{user_id}", value: user_id)
+        end
+        config.allowed_origins = :same_origin
+        config.channels = {"chat" => "channels.chat"}
+      end
+    end
+    ```
 
-```ruby
-# config/routes.rb
-mount Hanami.app["sockets.endpoint"], at: "/sockets"
-```
+    The app doesn't boot until every container key in `config.channels` exists. For the
+    `channels.chat` example, create `app/channels/chat.rb`; see [Channels](#channels).
 
-The endpoint is a plain Rack app inside the app's middleware stack, so sessions, logging and
-security middleware run for the upgrade request. It needs a server with Rack full hijack, such as
-Puma. Then [load the browser client](#loading-the-client).
+6. Enable sessions, because this authenticator reads `request.session`. rack-session needs a
+   secret of at least 64 bytes:
 
-The provider registers these components:
+    ```ruby
+    # config/app.rb
+    config.actions.sessions = :cookie, {secret: settings.session_secret}
+    ```
 
-| Key | What it is |
+7. Mount the endpoint in `config/routes.rb`. The path is your choice; the Mankai docs use
+   `/sockets`:
+
+    ```ruby
+    # config/routes.rb
+    mount Hanami.app["sockets.endpoint"], at: "/sockets"
+    ```
+
+    The endpoint is a Rack app inside your app's middleware stack, so sessions, logging, and
+    security middleware run for the upgrade request.
+
+8. Load the browser client on a page. See [Load the browser client](#load-the-browser-client).
+
+### The `hanami sockets install` command
+
+The installer copies the browser client into your app and prints configuration snippets. It
+accepts the following option:
+
+| Option | Default | Description |
+|---|---|---|
+| `--backend` | `sql` | The backend to set up: `sql` or `memory`. With `sql`, the installer also writes the `create_mankai_sockets_messages` migration. |
+
+The installer copies the client to one of the following paths:
+
+- `app/assets/js/mankai-sockets.js`, if hanami-assets is in the bundle.
+- `public/js/mankai-sockets.js`, otherwise.
+
+With `--backend=sql`, the installer can write the migration only if mankai-sockets-sql is in the
+`:cli` group, because the `hanami` command loads only that group. If the gem isn't loaded, the
+installer prints a reminder and writes no migration. If the migration exists, the installer leaves
+it alone.
+
+After you upgrade the gem, run the installer again to copy the matching client.
+
+## Configuration
+
+### Components
+
+The provider registers the following components in your app's container:
+
+| Key | Description |
 |---|---|
-| `sockets.endpoint` | The Rack app to mount |
-| `sockets.broadcaster` | Publishes to a stream; inject it where you broadcast |
-| `sockets.server` | Owns this process's connections; `disconnect` lives here |
-| `sockets.backend` | The configured backend |
-| `sockets.channels` | The channel map built from `config.channels` |
-| `sockets.tokens` | Issues and verifies tokens; only registered when `token_secret` is set |
+| `sockets.endpoint` | The Rack app to mount in `config/routes.rb`. |
+| `sockets.broadcaster` | The [broadcaster](#broadcaster). Inject it wherever you broadcast. |
+| `sockets.server` | The object that owns this process's connections. It provides [`disconnect`](#disconnect-an-identity). |
+| `sockets.backend` | The configured backend. |
+| `sockets.channels` | The channel map built from `config.channels`. |
+| `sockets.tokens` | The [token issuer](#tokens). Registered only when `token_secret` is set. |
 
-The provider validates its settings when it starts, so mistakes fail at boot with
-`Mankai::Sockets::ConfigurationError`. Starting it builds objects only: threads and database
-connections start with the first websocket.
+The provider validates its settings when it starts, so a mistake fails at boot with
+`Mankai::Sockets::ConfigurationError`. Starting the provider only builds objects. Threads and
+database connections start when the process accepts its first WebSocket connection.
 
 ### Provider settings
 
+The following table lists the provider settings and their defaults:
+
 | Setting | Default | Description |
 |---|---|---|
-| `backend` | `:memory` | `:memory`, a backend object, or a factory such as `Mankai::Sockets::SQL.backend(...)` |
-| `authenticator` | `nil` | `->(request, token_subject) { Identity or nil }`. Required unless `allow_anonymous` |
-| `allow_anonymous` | `false` | Accept clients the authenticator returns `nil` for, each with its own anonymous identity |
-| `allowed_origins` | `nil` | Required. `:same_origin` or an Array of origins; see [Allowed origins](#allowed-origins) |
-| `token_secret` | `nil` | At least 32 bytes. Enables [tokens](#tokens) and registers `sockets.tokens` |
-| `channels` | `{}` | Required. Public channel name => container key, such as `{"chat" => "channels.chat"}` |
-| `max_frame_size` | `65_536` | Largest inbound frame in bytes; larger ones close the connection with 1009 |
-| `max_payload_size` | `60_000` | Largest broadcast, and largest `data` in a `subscribed` frame, in bytes of JSON |
-| `max_subscriptions` | `100` | Subscriptions per connection; one more closes it with 4429 |
-| `max_buffered_bytes` | `1_048_576` | Unsent bytes per connection before it's closed as a slow consumer (4008) |
-| `max_connections_per_identity` | `20` | Connections per identity key, per process; one more closes with 4430 |
-| `hello_timeout` | `10` | Seconds a client has to send `hello` (4408) |
-| `heartbeat_interval` | `15` | Seconds between server pings; silent connections close after twice this (4000) |
-| `executor_threads` | `4` | Threads that run the authenticator and channel code |
-| `logger_key` | `"logger"` | Container key of the logger, if registered |
-| `notifications_key` | `"notifications"` | Container key of the dry-monitor bus for [events](#events) |
-| `clock` | `-> { Time.now.utc }` | Current UTC time; replace it in tests |
+| `backend` | `:memory` | The backend: `:memory`, a backend object, or a factory such as `Mankai::Sockets::SQL.backend(...)`. See [Backends](#backends). |
+| `authenticator` | `nil` | A callable, `->(request, token_subject) { identity_or_nil }`. Required unless `allow_anonymous` is `true`. See [Authentication](#authentication). |
+| `allow_anonymous` | `false` | If `true`, accepts clients for which the authenticator returns `nil`, each with its own anonymous identity. If `false`, closes their connections with code 4401. |
+| `allowed_origins` | `nil` | Required. The pages that can connect: `:same_origin` or an `Array` of origins. See [Allowed origins](#allowed-origins). |
+| `token_secret` | `nil` | The secret that signs tokens, at least 32 bytes. Setting it enables [tokens](#tokens) and registers `sockets.tokens`. |
+| `channels` | `{}` | Required. A `Hash` that maps each public channel name to a container key, such as `{"chat" => "channels.chat"}`. |
+| `max_frame_size` | `65_536` | The largest inbound frame, in bytes. A larger frame closes the connection with code 1009. |
+| `max_payload_size` | `60_000` | The largest broadcast, and the largest `data` in a `subscribed` frame, in bytes of JSON. |
+| `max_subscriptions` | `100` | The most subscriptions on one connection. One more closes the connection with code 4429. |
+| `max_buffered_bytes` | `1_048_576` | The most unsent bytes for one connection. Over this limit, the connection closes as a slow consumer with code 4008. |
+| `max_connections_per_identity` | `20` | The most connections for one identity key in one process. One more closes with code 4430. |
+| `hello_timeout` | `10` | The seconds a client has to send `hello` after it connects. A late client is closed with code 4408. |
+| `heartbeat_interval` | `15` | The seconds between server pings. A connection that sends nothing for twice this interval closes with code 4000. |
+| `executor_threads` | `4` | The number of threads that run the authenticator and channel code. |
+| `logger_key` | `"logger"` | The container key of the logger, if one is registered. |
+| `notifications_key` | `"notifications"` | The container key of the dry-monitor bus that receives [events](#events). |
+| `clock` | `-> { Time.now.utc }` | A callable that returns the current UTC time. Replace it in tests. |
 
-Channel code runs on the executor threads, so a database pool needs at least `executor_threads`
-connections for channels that query, plus one for the SQL backend's listener.
+Channel code runs on the executor threads. If your channels query the database, size the database
+pool for at least `executor_threads` connections, plus one for the SQL backend's listener.
+
+For the close codes in this table, see
+[Close codes](https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-sockets/PROTOCOL.md#close-codes)
+in the protocol.
 
 ## Channels
 
-Channels are stateless container components. Declare their params, choose streams in `subscribe`,
-and dispatch actions in `receive` yourself. Put business logic in an operation and inject it:
+A channel is a stateless container component that inherits from `Mankai::Sockets::Channel`. It
+declares its params, chooses streams when a client subscribes, and handles actions from the client.
+
+The following example is a complete channel that delegates its business logic to an operation:
 
 ```ruby
 # app/channels/chat.rb
@@ -164,342 +234,351 @@ module Bookshelf
 end
 ```
 
-`config.channels` lists every channel a client can reach; there is no discovery. Keys are container
-keys: `"channels.chat"` for `app/channels/chat.rb`, or `"admin:channels.reports"` for a channel in
-the `admin` slice. The provider checks each key at boot without building the channel, so a channel
-may inject components the provider registers, such as `sockets.broadcaster`.
+### Channel registration
 
-Params and action data are symbol-keyed hashes. Without a `params` block, a subscription must
-send no params.
+`config.channels` lists every channel that a client can reach. Mankai has no channel discovery.
+Each entry maps a public name to a container key:
 
-### What the client receives
+- A public name is 1 to 128 characters of lowercase letters, digits, `_`, `:`, and `-`. The client
+  sends it as `channel`.
+- A container key names the channel component, such as `"channels.chat"` for
+  `app/channels/chat.rb`. For a channel in a slice, prefix the key with the slice name, such as
+  `"admin:channels.reports"`.
 
-`subscribe` returns:
+At boot, the provider checks that every key is registered, but it doesn't build the channels. A
+channel can therefore depend on components that the provider registers, such as an operation that
+injects `sockets.broadcaster`. Mankai resolves the component again for each request, so code
+reloading picks up changes.
 
-- `Success(streams: [...])`: required. The streams this subscription listens to. The client gets
-  `subscribed` and its `connected(data)` callback runs.
-- `Success(streams: [...], data: {...})`: `data` goes only to this subscriber, in its `subscribed`
-  frame.
-- `Failure(reason)`: the client gets `rejected` and its `rejected(reason)` callback runs.
+### Channel methods
 
-`receive` returns:
+A channel class has the following methods:
 
-- `Success(data: {...})`: the client's `perform` promise resolves with `data`.
-- `Success()` or `Success` with any other value: `perform` resolves with `undefined`.
-- `Failure(reason)`: `perform` rejects.
+| Method | Description |
+|---|---|
+| `params(&block)` | Class method. Declares the dry-schema for subscription params. Without a `params` block, a subscription must send no params. |
+| `subscribe(subscription)` | Required. Accepts or rejects a subscription and chooses its streams. |
+| `receive(subscription, message)` | Handles one action from the client. Dispatch on `message.name` yourself. The default returns `Failure(:unknown_action)`. |
+| `unsubscribe(subscription)` | Optional. Runs when the subscription ends, including when the connection closes. Mankai ignores its return value. |
 
-Your reason never reaches the client. The wire carries a generic reason instead:
+`subscribe` and `receive` get a `Mankai::Sockets::Subscription` with the following attributes:
+
+| Attribute | Description |
+|---|---|
+| `id` | The subscription ID that the client chose. Unique on its connection. |
+| `channel` | The public channel name. |
+| `params` | The validated params, as a `Hash` with `Symbol` keys. |
+| `identity` | The connection's [`Identity`](#identities). |
+| `session_id` | The connection ID, the same as `session_id` in events. |
+
+`receive` also gets a `Mankai::Sockets::Message` with the following attributes:
+
+| Attribute | Description |
+|---|---|
+| `name` | The action name, a non-empty `String`. |
+| `data` | The action data, as a `Hash` with `Symbol` keys. |
+| `ref` | The client's reply reference, or `nil`. |
+
+### Return values
+
+`subscribe` and `receive` return a dry-monads `Result`. The following table shows what each result
+does on the client:
+
+| Method | Return value | What the client gets |
+|---|---|---|
+| `subscribe` | `Success(streams: [...])` | A `subscribed` frame. The browser client runs `connected(data)`. `streams` is required and must be an `Array` of `Stream` objects. |
+| `subscribe` | `Success(streams: [...], data: {...})` | The same, with `data` in the `subscribed` frame. Only this subscriber gets `data`. |
+| `subscribe` | `Failure(reason)` | A `rejected` frame. The browser client runs `rejected(reason)` with a generic reason. |
+| `receive` | `Success(data: {...})` | An `ack` frame. The `perform` promise resolves with `data`. |
+| `receive` | `Success()`, or `Success` with any other value | An `ack` frame. The `perform` promise resolves with `undefined`. |
+| `receive` | `Failure(reason)` | An `error` frame. The `perform` promise rejects with a generic reason. |
+
+The server sends `ack` and `error` frames only when the action had a `ref`. The browser client
+always sends one.
+
+### Failure reasons sent to the client
+
+Your `Failure` reason never reaches the client, so it can't leak details. The client gets one of
+three generic reasons instead, as the following table shows:
 
 | Situation | Frame | Reason |
 |---|---|---|
-| `subscribe` returned `Failure`, or raised | `rejected` | `unauthorized` |
-| Unknown channel, invalid params, or `streams:` isn't an Array of `Stream`s | `rejected` | `invalid` |
-| `subscribed` data over `max_payload_size` | `rejected` | `internal` |
+| `subscribe` returned `Failure` or raised an exception | `rejected` | `unauthorized` |
+| Unknown channel, invalid params, or `streams:` isn't an `Array` of `Stream` objects | `rejected` | `invalid` |
+| The `subscribed` data is larger than `max_payload_size` | `rejected` | `internal` |
 | `receive` returned `Failure` | `error` | `unauthorized` |
-| `receive` raised | `error` | `internal` |
+| `receive` raised an exception | `error` | `internal` |
 | An action for a subscription that doesn't exist | `error` | `invalid` |
 
-`error` is only sent when the client's action carried a `ref`; the browser client always sends
-one. Exceptions go to the `mankai.sockets.error` event.
+Exceptions from channel code are published as `mankai.sockets.error` [events](#events).
 
-`unsubscribe` runs when the subscription ends, including when the connection closes. Its return
-value is ignored.
+## Broadcaster
 
-### Returning an operation's result
-
-A dry-operation's `call` wraps its return value in `Success`, so a method that ends with
-`return Failure(...)` produces `Success(Failure(...))` and the client gets an ack. Use `step`,
-which stops at the first `Failure`:
+`sockets.broadcaster` publishes a message to every subscription that listens to a stream. Inject it
+in an action, job, operation, or channel. The following example broadcasts to a chat room:
 
 ```ruby
-# app/operations/post_message.rb
-module Bookshelf
-  module Operations
-    class PostMessage < Bookshelf::Operation
-      include Deps["sockets.broadcaster"]
-
-      def call(room:, body:, user_id:)
-        body = step validate(body)
-        step broadcaster.call(Mankai::Sockets::Stream.of("chat", room), body: body, user_id: user_id)
-      end
-
-      private
-
-      def validate(body)
-        text = body.to_s.strip
-        text.empty? ? Failure(:empty_body) : Success(text)
-      end
-    end
-  end
-end
-```
-
-`call` now returns `Success(message id)` or `Failure(:empty_body)`, which the channel can return as
-is.
-
-## Broadcasting
-
-```ruby
-# In an action, job or operation:
 include Deps["sockets.broadcaster"]
 
 broadcaster.call(Mankai::Sockets::Stream.of("chat", room), body: "Hello", user_id: user.id)
 ```
 
-`call` returns `Success(message id)`, or `Failure(:too_large)` when the JSON is over
-`max_payload_size`. It raises `ArgumentError` when the stream isn't a `Stream` or the data isn't a
-Hash. Every subscription whose channel selected that stream receives the data in a `message` frame.
+`call(stream, data)` takes the following arguments:
 
-`Stream.of` joins its parts with `":"`. Parts are Strings, Symbols or Integers and can't contain
-`":"`. A stream name is at most 255 bytes, and names starting with `mankai.` are reserved.
+| Argument | Description |
+|---|---|
+| `stream` | The destination, a `Mankai::Sockets::Stream`. |
+| `data` | The message, a `Hash` that Mankai encodes as JSON. |
 
-With the memory backend, a broadcast reaches connections in the same process only; a job running
-in a worker process reaches nobody. Use the [SQL backend](#backends) to cross processes.
+`call` returns one of the following results:
 
-## Different messages for different subscribers
+- `Success(id)`, where `id` is the message ID, an `Integer`, that the backend assigned.
+- `Failure(:too_large)`, if the JSON is larger than `max_payload_size`.
 
-There is no per-delivery filter: running app code for every recipient would hide work and make
-reloading unsafe. Choose the audience when the subscription is accepted instead:
+`call` raises `ArgumentError` if `stream` isn't a `Stream` or `data` isn't a `Hash`. Each
+subscription whose channel selected the stream receives `data` in a `message` frame.
+
+Publishing doesn't need a running server, so a job or a console can broadcast. With the memory
+backend, though, a broadcast reaches only connections in the same process. To reach other
+processes, use the SQL backend; see [Backends](#backends).
+
+### Streams
+
+A stream is a named destination for broadcasts. `Mankai::Sockets::Stream.of(*parts)` builds one by
+joining its parts with `:`. The following example builds the stream `chat:42:admins`:
 
 ```ruby
-streams = [Mankai::Sockets::Stream.of("chat", room)]
-streams << Mankai::Sockets::Stream.of("chat", room, "admins") if admin?
-Success(streams: streams)
+Mankai::Sockets::Stream.of("chat", 42, "admins")
 ```
 
-Then broadcast to the audience stream that should receive the message.
+`Stream.of` raises `ArgumentError` if any of the following rules is broken:
+
+- Each part is a non-empty `String`, `Symbol`, or `Integer`, and doesn't contain `:`.
+- The full name is at most 255 bytes.
+- The name doesn't start with `mankai.`, which Mankai reserves.
 
 ## Authentication
 
-The authenticator is called once per connection, on `hello`, on an executor thread. It receives
-the `Rack::Request` of the upgrade request, so cookies and `request.session` work, and the verified
-token subject or `nil`. Return a `Mankai::Sockets::Identity` to accept the connection, or `nil` to
-close it with 4401. An exception also closes with 4401 and is reported as an `error` event.
+### Authenticator
 
-`Identity.new(key:, value:)`: the key is a non-empty String that groups a person's connections for
-`max_connections_per_identity` and `disconnect`, such as `"user:42"`. The value is yours, never sent
-to a client, and available as `subscription.identity.value`.
+The authenticator decides who a connection belongs to. Mankai calls it once per connection, when
+the client sends its `hello` frame, on an executor thread. It receives the following arguments:
 
-Session authentication needs `config.actions.sessions` in `config/app.rb`, and the browser must
-send the session cookie, which it does for a same-origin websocket.
+| Argument | Description |
+|---|---|
+| `request` | The `Rack::Request` of the upgrade request. Cookies and `request.session` work if the app has sessions enabled. |
+| `token_subject` | The verified [token](#tokens) subject, a `String`, or `nil` if the client sent no token. |
 
-`config.allow_anonymous = true` accepts clients the authenticator returns `nil` for. Each gets its
-own `anonymous:<session id>` identity. Use it in development or for public feeds only.
+The authenticator returns one of the following values:
+
+- A `Mankai::Sockets::Identity`, which accepts the connection.
+- `nil`, which closes the connection with code 4401, unless `allow_anonymous` is `true`.
+
+If the authenticator raises an exception, Mankai closes the connection with code 4401 and publishes
+the exception as a `mankai.sockets.error` event.
+
+The browser sends the session cookie with a same-origin WebSocket connection. Session
+authentication also needs `config.actions.sessions` in `config/app.rb`.
+
+### Identities
+
+`Mankai::Sockets::Identity.new(key:, value: nil)` has the following attributes:
+
+| Attribute | Description |
+|---|---|
+| `key` | A non-empty `String`, such as `"user:42"`, that groups one person's connections. Mankai uses it for `max_connections_per_identity` and `disconnect`. Keep it stable. |
+| `value` | Any value your app needs, such as a user ID. Mankai never sends it to a client. Channels read it as `subscription.identity.value`. |
+
+With `allow_anonymous = true`, each anonymous connection gets the key `anonymous:SESSION_ID`, where
+`SESSION_ID` is the connection ID, and the value `nil`. Use anonymous connections only in
+development or for public feeds.
 
 ### Tokens
 
-Tokens are for clients that can't send the session cookie, such as a socket on another host. A
-token is a short-lived signed subject. Add a setting for the secret:
+A token is a short-lived, signed subject for clients that can't send the session cookie, such as a
+browser that connects to another host. Setting `token_secret` registers `sockets.tokens`, a
+`Mankai::Sockets::Tokens` with the following methods:
 
-```ruby
-# config/settings.rb
-module Bookshelf
-  class Settings < Hanami::Settings
-    setting :session_secret, constructor: Types::String.constrained(min_size: 64)
-    setting :sockets_token_secret, constructor: Types::String.constrained(min_size: 32)
-  end
-end
-```
+| Method | Description |
+|---|---|
+| `issue(subject, expires_in: 60)` | Returns a signed token for `subject` that expires after `expires_in` seconds. Converts `subject` with `to_s`. Raises `ArgumentError` if `subject` is `nil` or empty. |
+| `verify(token)` | Returns `Success(subject)`, `Failure(:invalid)`, or `Failure(:expired)`. Mankai calls it for you on `hello`. |
 
-Pass it to the provider, and use the subject in the authenticator. The subject is always a String:
+The client sends the token in its `hello` frame, at most 2048 bytes. Mankai checks the token only
+when the connection opens. An invalid or expired token closes the connection with code 4401. So
+does any token if `token_secret` isn't set.
 
-```ruby
-# config/providers/sockets.rb
-configure do |config|
-  config.token_secret = Hanami.app.settings.sockets_token_secret
-  config.authenticator = lambda do |request, token_subject|
-    user_id = token_subject || request.session[:user_id]
-    user_id && Mankai::Sockets::Identity.new(key: "user:#{user_id}", value: user_id)
-  end
-  # ...
-end
-```
+For the steps to issue tokens from an action, see
+[Authenticate connections](https://github.com/thisisibrahimd/mankai/blob/main/docs/guides/sockets/authentication.md).
 
-Issue tokens from an action:
+### Allowed origins
 
-```ruby
-# config/routes.rb
-get "/sockets/token", to: "sockets.token"
-mount Hanami.app["sockets.endpoint"], at: "/sockets"
-```
+`config.allowed_origins` is required. It accepts one of the following values:
 
-```ruby
-# app/actions/sockets/token.rb
-module Bookshelf
-  module Actions
-    module Sockets
-      class Token < Bookshelf::Action
-        include Deps["sockets.tokens"]
+- `:same_origin`, which accepts the app's own origin.
+- An `Array` of patterns. A pattern is an exact origin, such as `"https://example.com"`, or a
+  subdomain wildcard, such as `"https://*.example.com"`.
 
-        def handle(request, response)
-          user_id = request.session[:user_id]
-          halt 401 unless user_id
+Origins match as follows:
 
-          response.headers["Cache-Control"] = "no-store"
-          response.format = :txt
-          response.body = tokens.issue(user_id, expires_in: 60)
-        end
-      end
-    end
-  end
-end
-```
+- An exact origin matches scheme, host, and port. A missing port means the scheme's default port.
+- A wildcard matches subdomains only. To accept the bare domain too, list it separately.
+- Mankai has no "allow all" value.
+- Mankai refuses a request without an `Origin` header.
 
-`issue(subject, expires_in: 60)` converts the subject with `to_s`, so `issue(current_user.id)`
-works; a `nil` or empty subject raises `ArgumentError`. Give the client a function, so it fetches a
-fresh token before every connect and reconnect:
-
-```js
-const consumer = createConsumer("/sockets", {
-  token: async () => {
-    const response = await fetch("/sockets/token", {credentials: "same-origin"});
-    if (!response.ok) throw new Error(`token request failed (${response.status})`);
-    return response.text();
-  },
-});
-```
-
-Tokens are at most 2048 bytes. An invalid or expired token closes the connection with 4401, and so
-does any token when `token_secret` isn't set.
-
-## Allowed origins
-
-`config.allowed_origins` is required. Use `:same_origin`, an exact origin such as
-`"https://example.com"`, or a subdomain wildcard such as `"https://*.example.com"` (the bare
-domain must be listed separately). An exact origin matches scheme, host and port. There is no
-"allow all" value and a missing `Origin` is refused. Patterns are parsed when the provider starts;
-invalid ones fail at boot.
+A refused origin gets an HTTP 403 response before the upgrade and a `mankai.sockets.reject` event.
+Mankai parses the patterns when the provider starts, so an invalid pattern fails at boot.
 
 ## Browser client
 
-### Loading the client
+The browser client is one ES module, `mankai-sockets.js`, with no dependencies. The installer
+copies it into your app.
 
-The client is a single ES module with no dependencies. Load your page code as a module file, not
-an inline `<script>`: Hanami's default Content Security Policy (`script-src 'self'`) blocks inline
-scripts.
+### Load the browser client
 
-Without hanami-assets, the installer puts the client in `public/js`. Hanami doesn't serve
-`public/` on its own, so add `Rack::Static` for that directory (in production, your proxy can
-serve it instead):
+Load your page code as a module file, not an inline `<script>`, because Hanami's default Content
+Security Policy (`script-src 'self'`) blocks inline scripts. How you load the client depends on
+whether your app uses hanami-assets:
 
-```ruby
-# config/app.rb
-require "hanami"
-require "rack/static"
+- **With hanami-assets**, import the client from your entry point. The asset build bundles it into
+  the script that your layout loads with `javascript_tag "app"`:
 
-module Bookshelf
-  class App < Hanami::App
-    config.middleware.use Rack::Static, urls: ["/js"], root: File.expand_path("../public", __dir__)
-  end
-end
-```
+    ```js
+    // app/assets/js/app.js
+    import {createConsumer} from "./mankai-sockets.js";
+    ```
 
-```js
-// public/js/chat.js
-import {createConsumer} from "./mankai-sockets.js";
-```
+- **Without hanami-assets**, serve `public/js` with `Rack::Static`, because Hanami doesn't serve
+  `public/` on its own. In production, your proxy can serve the directory instead:
 
-```erb
-<%# app/templates/chat/show.html.erb %>
-<script type="module" src="/js/chat.js"></script>
-```
+    ```ruby
+    # config/app.rb
+    require "hanami"
+    require "rack/static"
 
-With hanami-assets, the installer puts the client in `app/assets/js`. Import it from your entry
-point, and the asset build bundles it into the script your layout's `javascript_tag "app"` loads:
+    module Bookshelf
+      class App < Hanami::App
+        config.middleware.use Rack::Static, urls: ["/js"], root: File.expand_path("../public", __dir__)
+      end
+    end
+    ```
 
-```js
-// app/assets/js/app.js
-import {createConsumer} from "./mankai-sockets.js";
-```
+    Then import the client from a module file next to it, and load that file from a template:
 
-Run the installer again after upgrading the gem to copy the new client.
+    ```js
+    // public/js/chat.js
+    import {createConsumer} from "./mankai-sockets.js";
+    ```
 
-### Using the client
+    ```erb
+    <%# app/templates/chat/show.html.erb %>
+    <script type="module" src="/js/chat.js"></script>
+    ```
+
+### Client API
+
+The following example creates a consumer, subscribes to a channel, and opens the connection:
 
 ```js
 const consumer = createConsumer("/sockets", {
-  token: async () => (await fetch("/sockets/token", {credentials: "same-origin"})).text(), // optional
   reconnect: {minDelay: 500, maxDelay: 30_000},
-  logger: console, // optional; off by default
+  logger: console,
 });
 
 const subscription = consumer.subscriptions.create(
   {channel: "chat", params: {room: 42}},
   {
-    connected(data) {},     // subscribed; data is the channel's optional data
-    received(data) {},      // a broadcast
-    rejected(reason) {},    // "invalid", "unauthorized" or "internal"; the subscription is gone
-    disconnected() {},      // the connection dropped after this subscription was accepted
+    connected(data) {},
+    received(data) {},
+    rejected(reason) {},
+    disconnected() {},
   },
 );
 
-consumer.connect(); // nothing opens before this call
+consumer.connect();
 ```
 
-`perform(name, data)` sends an action and returns a promise. It rejects with `not connected` until
-the server has welcomed the connection, so call it from `connected` or a later user event, not
-right after `connect()`:
+`createConsumer(url, options)` returns a consumer. `url` is one of the following:
 
-```js
-{
-  async connected() {
-    await subscription.perform("speak", {body: "hi"});
-  },
-}
-```
+- A path, such as `"/sockets"`. The scheme follows the page: `wss:` on an `https:` page, and `ws:`
+  otherwise.
+- A `ws://` or `wss://` URL.
+- A function that returns a path or URL. The client calls it before each connection attempt.
 
-The promise resolves with the channel's `Success(data:)`, or rejects with an `Error` whose message
-is the generic reason. Pending promises reject when the connection drops.
+Any other URL, including an `http://` URL, is logged, and nothing connects.
 
-`subscription.unsubscribe()` ends one subscription. `consumer.close()` closes the connection for
-good: a closed consumer never reconnects, and `connect()` does nothing; create a new consumer
-instead.
+`createConsumer` accepts the following options:
 
-The URL is a path such as `"/sockets"` (the scheme follows the page: `wss:` on `https:`) or a
-`ws://` or `wss://` URL. Anything else, including `http://`, is logged and nothing connects. The URL
-may also be a function, called on every connect.
+| Option | Default | Description |
+|---|---|---|
+| `token` | None | A token `String`, or a function that returns one or a promise of one. The client calls the function before each connection attempt. |
+| `reconnect` | `{minDelay: 500, maxDelay: 30_000}` | The bounds of the reconnection delay, in milliseconds. |
+| `logger` | None | An object with `debug`, `info`, `warn`, and `error` methods, such as `console`. Logging is off without it. |
 
-The client answers `ping` with `pong`, reconnects with full-jitter backoff (reset after each
-successful connection), and re-sends its subscriptions after a reconnect, except ones that were
-rejected or unsubscribed. It does not reconnect after close codes 4400, 4401, 4429 or 4430, since
-the next attempt would fail the same way.
+A consumer has the following members:
+
+| Member | Description |
+|---|---|
+| `connect()` | Opens the connection. Nothing connects before you call it. |
+| `close()` | Closes the connection for good. A closed consumer never reconnects, and `connect()` does nothing. To connect again, create a new consumer. |
+| `subscriptions.create(params, callbacks)` | Creates a subscription. `params` is `{channel, params}`. The client sends it when the connection is ready, and again after each reconnect. |
+
+The `callbacks` object can have the following functions:
+
+| Callback | When it runs |
+|---|---|
+| `connected(data)` | The server accepted the subscription, including after a reconnect. `data` is the channel's optional `data`. |
+| `received(data)` | A broadcast arrived on one of the subscription's streams. |
+| `rejected(reason)` | The server refused the subscription with `invalid`, `unauthorized`, or `internal`. The subscription is gone. |
+| `disconnected()` | The connection dropped after the server had accepted this subscription. |
+
+A subscription has the following methods:
+
+| Method | Description |
+|---|---|
+| `perform(name, data)` | Sends an action and returns a promise. The promise resolves with the channel's `Success(data:)` value. It rejects with an `Error` whose message is a generic reason, or `not connected`. |
+| `unsubscribe()` | Ends this subscription. |
+
+`perform` rejects with `not connected` until the server has accepted the connection, so call it
+from `connected` or from a later user event, not right after `connect()`. Pending promises reject
+when the connection drops.
+
+The client replies to server pings. After a dropped connection, it reconnects after a random delay
+that grows with each failed attempt (full-jitter backoff) and resets after a successful connection.
+After a reconnect, it re-sends every subscription except the rejected and unsubscribed ones. It
+doesn't reconnect after close code 4400, 4401, 4429, or 4430, because the next attempt fails in the
+same way.
 
 ## HTTP responses
 
-Before the upgrade, the endpoint answers:
+Before the upgrade, the endpoint can refuse a request with HTTP 426, 403, 400, or 501. For the
+cause of each status, see
+[Handshake responses](https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-sockets/PROTOCOL.md#handshake-responses)
+in the protocol. A 501 response means that the web server doesn't support Rack full hijack; use
+Puma.
 
-| Status | When |
-|---|---|
-| 426 Upgrade Required | A plain HTTP request, not a websocket upgrade |
-| 403 Forbidden | The `Origin` isn't allowed (also a `mankai.sockets.reject` event) |
-| 400 Bad Request | The client didn't offer the `mankai.sockets.v1` subprotocol |
-| 501 Not Implemented | The server doesn't support Rack full hijack |
+## Disconnect an identity
 
-## Disconnecting people
+To close every connection that belongs to an identity, call `disconnect` with the identity key:
 
 ```ruby
 Hanami.app["sockets.server"].disconnect("user:42")
 ```
 
-`disconnect` publishes a control message through the backend, and every process that receives it
-closes that identity's sessions with 4401. It works from a process that serves no sockets, such as
-a job worker, but only the SQL backend carries it to other processes: with `:memory` it reaches
-this process only.
+`disconnect` publishes a control message through the backend. Each process that receives it closes
+that identity's connections with code 4401, and the browser client doesn't reconnect. You can call
+`disconnect` from a process that serves no WebSocket connections, such as a job worker. Only the
+SQL backend carries the message to other processes; with the memory backend, it reaches only the
+current process.
 
-`max_connections_per_identity` is enforced per process; behind a load balancer each process applies
-it separately.
-
-## Limits and close codes
-
-The limits are the provider settings above. The server pings every `heartbeat_interval`, sends a
-WebSocket ping for proxies, and closes connections it hasn't heard from in twice that interval.
-Close codes and their generic reasons are listed in
-[PROTOCOL.md](https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-sockets/PROTOCOL.md#close-codes).
+Each process enforces `max_connections_per_identity` separately. Behind a load balancer, one
+identity can hold that many connections in every process.
 
 ## Events
 
-Events go on the app's `notifications` bus (the `notifications_key` setting). They carry ids,
-names and byte counts, never tokens, params or message data:
+Mankai publishes events on the app's notifications bus, which the `notifications_key` setting
+names. Events carry IDs, names, and byte counts, but never tokens, params, or message data. The
+following table lists each event and its payload:
 
 | Event | Payload |
 |---|---|
@@ -507,12 +586,13 @@ names and byte counts, never tokens, params or message data:
 | `mankai.sockets.disconnect` | `session_id`, `identity_key`, `code` |
 | `mankai.sockets.subscribe` | `session_id`, `channel`, `subscription_id` |
 | `mankai.sockets.unsubscribe` | `session_id`, `subscription_id` |
-| `mankai.sockets.reject` | `session_id`, `subscription_id`, `reason`; or `origin`, `reason: :origin` from the endpoint |
-| `mankai.sockets.action` | `session_id`, `channel`, `subscription_id`, `action`, `outcome` (`:success`, `:failure` or `:error`) |
+| `mankai.sockets.reject` | `session_id`, `subscription_id`, `reason` for a rejected subscription; `origin`, `reason: :origin` for a refused origin |
+| `mankai.sockets.action` | `session_id`, `channel`, `subscription_id`, `action`, `outcome` (`:success`, `:failure`, or `:error`) |
 | `mankai.sockets.broadcast` | `stream`, `bytes` |
-| `mankai.sockets.error` | `exception`, and `session_id` when it came from a connection |
+| `mankai.sockets.error` | `exception`, plus `session_id` if the error came from a connection |
 
-The events are registered when the provider starts, so subscribe in an `after(:start)` hook:
+The provider registers the events when it starts, so subscribe in an `after(:start)` hook. The
+following example logs every error:
 
 ```ruby
 # config/providers/sockets.rb
@@ -531,8 +611,11 @@ end
 
 ## Testing
 
-Channels are components, so build one with its dependencies and call `subscribe` and `receive`
-directly. `RecordingBroadcaster` records broadcasts instead of sending them:
+`require "mankai/sockets/testing"` loads helpers for testing channels without a connection. Because
+channels are components, a spec can build one with test dependencies and call `subscribe` and
+`receive` directly.
+
+The following spec tests the chat channel with a recording broadcaster:
 
 ```ruby
 # spec/channels/chat_spec.rb
@@ -558,73 +641,68 @@ RSpec.describe Bookshelf::Channels::Chat do
       Mankai::Sockets::Stream.of("chat", 1), a_hash_including(body: "hi", user_id: "7")
     )
   end
-
-  it "fails on an empty message" do
-    result = channel.receive(subscription, message("speak", body: " "))
-
-    expect(result).to be_failure
-    expect(broadcaster.broadcasts).to be_empty
-  end
 end
 ```
 
-- `subscription_for(params:, identity:, id:, channel:)` and `message(name, data)` build the inputs.
-- `have_broadcast(stream, data = nil)` matches a recorded broadcast to that stream. `data` is a Hash
-  compared with `==`, or a matcher such as `a_hash_including`; leave it out to match any data.
-- `assert_broadcast(broadcaster, stream, data = nil)` is the Minitest equivalent. It raises
-  `Minitest::Assertion` when Minitest is loaded, and `RuntimeError` otherwise.
+`Mankai::Sockets::Testing` provides the following helpers:
 
-Use the `:memory` backend in the test environment. Backend authors can use the shared examples in
-`mankai/sockets/testing/backend_examples`.
+| Helper | Description |
+|---|---|
+| `Channels#subscription_for(params: {}, identity:, id: "s1", channel: "test")` | Builds a `Subscription`. The default identity has the key `"test"`. |
+| `Channels#message(name, data = {})` | Builds a `Message`. Keyword arguments also work, such as `message("speak", body: "hi")`. |
+| `RecordingBroadcaster` | A broadcaster that records each `[stream, data]` pair in `broadcasts` instead of sending it. `call` returns `Success` with a counter. |
+| `Matchers#have_broadcast(stream, data = nil)` | An RSpec matcher for a recorded broadcast to `stream`. `data` is a `Hash` compared with `==`, or a matcher such as `a_hash_including`. Leave it out to match any data. |
+| `Matchers#assert_broadcast(broadcaster, stream, data = nil)` | The Minitest equivalent. Raises `Minitest::Assertion` if Minitest is loaded, and `RuntimeError` otherwise. |
+
+Use the memory backend in the test environment. To test your own backend, use the shared examples
+in `mankai/sockets/testing/backend_examples`; see [Backend contract](#backend-contract).
 
 ## Backends
 
-| Backend | Reaches | Use |
+A backend carries broadcasts from the broadcaster to the connections that listen to a stream.
+Mankai has two backends, which differ in which connections a broadcast reaches:
+
+| Backend | Reaches | Use it for |
 |---|---|---|
-| `:memory` | Connections in the same process | Development, tests, a single Puma process |
-| `Mankai::Sockets::SQL.backend(...)` | Every process using the database | Several Puma workers or servers, broadcasts from jobs ([mankai-sockets-sql](https://github.com/thisisibrahimd/mankai/tree/main/gems/mankai-sockets-sql)) |
+| `:memory` | Connections in the same process. | Development, tests, and apps with one Puma process. |
+| `Mankai::Sockets::SQL.backend(...)` | Connections in every process that uses the database. | Several Puma workers or servers, a separate WebSocket process, or broadcasts from jobs. See [mankai-sockets-sql](https://github.com/thisisibrahimd/mankai/tree/main/gems/mankai-sockets-sql). |
 
-The memory backend delivers synchronously, inside `publish`, on the caller's thread.
+The memory backend delivers each broadcast synchronously, inside `publish`, on the caller's thread.
 
-A backend is an object with these methods; `config.backend` accepts it directly, or a factory that
-responds to `call(context)` and returns one:
+### Backend contract
 
-| Method | Contract |
+`config.backend` accepts a backend object, or a factory that responds to `call(context)` and
+returns one. A backend has the following methods:
+
+| Method | Description |
 |---|---|
-| `publish(stream_name, payload)` | Store or send the JSON String `payload`; return an Integer id. Must work before `start` |
-| `subscribe(stream_name, listener)` | Call `listener.call(broadcast)` for each message on that stream |
-| `unsubscribe(stream_name, listener)` | Stop calling that listener |
-| `start` | Start threads or connections; called with the first websocket in each process |
-| `stop` | Stop them; called when the provider stops |
+| `publish(stream_name, payload)` | Stores or sends `payload`, a JSON `String`, and returns an `Integer` message ID. Must work before `start`. |
+| `subscribe(stream_name, listener)` | Calls `listener.call(broadcast)` for each message on that stream. |
+| `unsubscribe(stream_name, listener)` | Stops calling that listener. |
+| `start` | Starts threads or connections. Mankai calls it when each process accepts its first WebSocket connection. |
+| `stop` | Stops them. Mankai calls it when the provider stops. |
 
-A `broadcast` is a `Mankai::Sockets::Broadcast` with `stream`, `id` and `payload`. Listeners must
-not block, because they run on the backend's thread. The factory's `context` is a
-`Mankai::Sockets::Context` with `container`, `instrumenter`, `logger`, `clock` and
-`executor_threads`.
+A `broadcast` is a `Mankai::Sockets::Broadcast` with `stream`, `id`, and `payload` attributes.
+Listeners run on the backend's thread, so they must return quickly and must not block.
 
-## Running sockets in a separate process
+The factory's `context` is a `Mankai::Sockets::Context` with the following attributes:
+`container`, `instrumenter`, `logger`, `clock`, and `executor_threads`.
 
-Sockets run inside your web process by default. To move them to their own process, start a second
-Puma with the same `config.ru` and route `/sockets` to it at your proxy. It runs the whole
-middleware stack, so session authentication keeps working.
-
-If you authenticate with tokens only, the second process can serve the endpoint alone:
+To check a backend against the contract, use the shared examples:
 
 ```ruby
-# sockets.ru
-require "hanami/boot"
+require "mankai/sockets/testing/backend_examples"
 
-run Hanami.app["sockets.endpoint"]
+RSpec.describe MyBackend do
+  subject(:backend) { MyBackend.new }
+
+  it_behaves_like "a mankai-sockets backend"
+end
 ```
 
-```bash
-bundle exec puma sockets.ru -p 2301
-```
+## What's next
 
-This file skips the app's middleware, so `request.session` is empty there. With either setup,
-broadcasts from the web process and from jobs reach the sockets process only through the SQL
-backend.
-
-## Requirements
-
-Puma (or another server with Rack full hijack), Rack 3 and Ruby 3.3+.
+- [Build channels and broadcast](https://github.com/thisisibrahimd/mankai/blob/main/docs/guides/sockets/channels.md)
+- [Authenticate connections](https://github.com/thisisibrahimd/mankai/blob/main/docs/guides/sockets/authentication.md)
+- [Use the browser client](https://github.com/thisisibrahimd/mankai/blob/main/docs/guides/sockets/browser-client.md)
+- [Run and test WebSockets](https://github.com/thisisibrahimd/mankai/blob/main/docs/guides/sockets/operations.md)

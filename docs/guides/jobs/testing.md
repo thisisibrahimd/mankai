@@ -1,23 +1,27 @@
-# Testing jobs
+# Test jobs
 
-Jobs are components, so you can test them without a worker or a queue. This page covers unit tests,
-enqueue assertions and draining the memory backend.
+This guide shows you how to test jobs with RSpec or Minitest: how to unit-test a job's work, how to
+check that your code enqueues a job, and how to run enqueued jobs inside a test. You don't need a
+worker process or a database queue. For the full list of matchers and helpers, see
+[Testing helpers](../../reference/jobs/index.md#testing-helpers) in the mankai-jobs reference.
 
 ## Use the memory backend in tests
 
-Configure the test environment with `:memory`:
+The memory backend keeps jobs in memory until your test runs them. It doesn't store anything or run
+anything in the background, so each test decides when jobs run. To use it in tests, set the backend
+in `config/providers/queue.rb`:
 
 ```ruby
 # config/providers/queue.rb
 config.backend = Hanami.env?(:test) ? :memory : Mankai::Jobs::SQL.backend
 ```
 
-Jobs wait in memory until the test drains them. Nothing is persisted and nothing runs in the
-background, so a test controls when work happens.
+The testing helpers work only with the memory backend.
 
 ## Test a job directly
 
-Resolve the job and call it. This is the fastest way to test the work:
+A job is a component, so the fastest way to test its work is to resolve it and call it. The following
+spec tests both outcomes of the `jobs.send_welcome` job:
 
 ```ruby
 # spec/jobs/send_welcome_spec.rb
@@ -34,16 +38,17 @@ RSpec.describe Bookshelf::Jobs::SendWelcome do
 end
 ```
 
-Because the job is a component, `Deps` collaborators resolve as they do in the app. Stub the mailer
-or repository in the usual way.
+The job's `Deps` collaborators resolve as they do in the app. To isolate the job, stub its mailer or
+repository as you would for any Hanami component.
 
-Calling the job runs only `#call`, so you get its raw result. Contracts, callbacks and rules such as
-`discard_on :user_missing` apply when a runner runs the job; use `perform_enqueued_jobs` (below) to
-test those.
+Calling the job directly runs only `#call` and returns its raw result. It doesn't apply the contract,
+callbacks, or rules such as `discard_on :user_missing`. To test those, enqueue the job and run it; see
+[Run enqueued jobs](#run-enqueued-jobs).
 
 ## Include the test helpers
 
-Require the helpers and include them in RSpec:
+To use the matchers and helpers, require `mankai/jobs/testing` and include `Mankai::Jobs::Testing` in
+RSpec. Clear the backend before each test, so that one test never sees another test's jobs:
 
 ```ruby
 # spec/spec_helper.rb
@@ -55,111 +60,124 @@ RSpec.configure do |config|
 end
 ```
 
-`jobs_backend` is the app's `queue.backend`, which must be the memory backend. Clear it between
-tests so one test never sees another test's jobs. If your provider has another name, override the
+`jobs_backend` returns the app's `queue.backend`. If your provider has another name, override the
 method:
 
 ```ruby
 def jobs_backend = Hanami.app["jobs_queue.backend"]
 ```
 
-## Assert that code enqueued a job
+## Check that code enqueues a job
+
+To check that a block enqueues a job, use the `enqueue_job` matcher. The following spec checks that
+signing up enqueues one welcome email on the `mailers` queue:
 
 ```ruby
 expect { post "/signup", email: "ada@example.com" }
   .to enqueue_job("jobs.send_welcome").with(user_id: 1).on_queue("mailers").once
+```
 
+To check every job enqueued since the backend was last cleared, use the `have_enqueued_job` matcher
+on the backend:
+
+```ruby
 expect(jobs_backend).to have_enqueued_job("jobs.send_welcome").at(Time.now..Time.now + 60)
 ```
 
-`enqueue_job` looks only at what the block enqueued. `have_enqueued_job` looks at everything enqueued
-since the backend was last cleared. Use them in request specs to verify that an action enqueues the
-job without running it. Both take these chains:
+Neither matcher runs the job. Both accept the following chain methods:
 
-| Chain | Matches |
+| Chain method | Matches |
 |---|---|
 | `.with(user_id: 1)` | Exactly these arguments, as stored. Give every argument, not a subset. |
-| `.on_queue("mailers")` | The queue, as stored. With a `queue_prefix`, give the prefixed name (`"staging_mailers"`). |
+| `.on_queue("mailers")` | The queue, as stored. With a `queue_prefix`, give the prefixed name, such as `"staging_mailers"`. |
 | `.with_priority(5)` | The priority. |
 | `.at(time)` | The scheduled time, within a millisecond, or a `Range` of times. |
-| `.once`, `.twice`, `.exactly(n)` | How many matching jobs. Without one, at least one. |
+| `.once`, `.twice`, `.exactly(n)` | The number of matching jobs. Without one of these, at least one. |
+
+To check that a block doesn't enqueue a job, negate the matcher:
 
 ```ruby
-expect { post "/reports", id: 7 }
-  .to enqueue_job("jobs.build_report").with(report_id: 7).with_priority(10).exactly(1)
-
 expect { post "/signup", email: "ada@example.com" }.not_to enqueue_job("jobs.send_digest")
 ```
 
 ## Run enqueued jobs
 
+To run the jobs that a block enqueues, wrap the block in `perform_enqueued_jobs`. It also runs the
+jobs that those jobs enqueue, and returns their outcomes:
+
 ```ruby
-perform_enqueued_jobs do
+outcomes = perform_enqueued_jobs do
   post "/signup", email: "ada@example.com"
 end
+
+expect(outcomes.map(&:status)).to eq([:succeeded])
 ```
 
-`perform_enqueued_jobs` runs what the block enqueues, then what those jobs enqueue. Without a block,
-it runs every due job. Both return the outcomes:
+The runner applies the contract, callbacks, and rules, as a worker does. Without a block,
+`perform_enqueued_jobs` runs every due job. `jobs_backend.drain` does the same on the backend, and
+`jobs_backend.failed` returns the outcomes of the jobs that failed.
 
-```ruby
-outcomes = perform_enqueued_jobs
-outcomes.map(&:status) # => [:succeeded]
-
-jobs_backend.drain     # the same, on the backend
-jobs_backend.enqueued  # the envelopes still waiting
-jobs_backend.failed    # the outcomes of jobs that failed
-```
-
-Jobs scheduled for later (`wait:`, `at:`, or a retry after its backoff) aren't due yet. Pass `now:`
-to run them:
+A job is *due* when its scheduled time has passed. A job enqueued with `wait:` or `at:`, or a retry
+that's waiting for its backoff, isn't due yet, so `perform_enqueued_jobs` skips it. To run it, pass a
+later time as `now:`:
 
 ```ruby
 enqueuer.call("jobs.send_reminder", {user_id: 1}, wait: 3600)
 perform_enqueued_jobs(now: Time.now + 3600)
 ```
 
-## Minitest
+## Use Minitest assertions
+
+For Minitest, include `Mankai::Jobs::Testing::Assertions` in your test class. It also includes
+`Mankai::Jobs::Testing`, so `jobs_backend` and `perform_enqueued_jobs` are available. The following
+assertions are available:
 
 ```ruby
-include Mankai::Jobs::Testing::Assertions # includes Mankai::Jobs::Testing
+include Mankai::Jobs::Testing::Assertions
 
 assert_enqueued_job("jobs.send_welcome", {user_id: 1}, queue: "mailers") do
   post "/signup", email: "ada@example.com"
 end
 
 assert_enqueued_job("jobs.send_welcome", priority: 0, at: Time.now..Time.now + 60, count: 1)
-assert_enqueued_jobs(2) { ... }
-assert_enqueued_jobs(1, "jobs.send_welcome") { ... }
-assert_no_enqueued_jobs("jobs.send_welcome") { ... }
+assert_enqueued_jobs(2) { post "/signup", email: "ada@example.com" }
+assert_enqueued_jobs(1, "jobs.send_welcome") { post "/signup", email: "ada@example.com" }
+assert_no_enqueued_jobs("jobs.send_welcome") { post "/login", email: "ada@example.com" }
 ```
 
-Without a block, the assertions look at everything enqueued since the backend was last cleared.
+Without a block, an assertion checks every job enqueued since the backend was last cleared.
 
-## Slices
+## Test a slice's jobs
 
-Resolve the slice's enqueuer and backend explicitly:
+To test a slice's jobs, enqueue through the slice's enqueuer and match the slice-qualified key:
 
 ```ruby
 let(:enqueuer) { Admin::Slice["queue.enqueuer"] }
 
-expect { enqueuer.call("jobs.import", {name: "Ada"}) }
-  .to enqueue_job("admin:jobs.import").with(name: "Ada")
+it "enqueues the import" do
+  expect { enqueuer.call("jobs.import", {name: "Ada"}) }
+    .to enqueue_job("admin:jobs.import").with(name: "Ada")
+end
 ```
 
-The slice stores keys like `admin:jobs.import`, and the shared runner resolves them.
+The slice shares the app's backend, so `jobs_backend` also holds the slice's jobs.
 
-## What to test
+## Decide what to test
 
-- The job's work: success, failure, discard and retry paths.
-- The action or operation that enqueues: key, arguments, queue and timing.
-- The contract: missing and invalid arguments.
+Write tests for the following:
+
+- The job's success, failure, discard, and retry paths.
+- The action or operation that enqueues the job: the key, arguments, queue, and timing.
+- The contract's handling of missing and invalid arguments.
 - Uniqueness, if the job relies on it.
 
-You don't need to test the backend itself; the gems' specs cover that.
+The memory backend ignores priorities, concurrency limits, and transactional jobs, and doesn't run
+recurring tasks, so tests with it don't exercise those SQL backend features. You don't need to test
+the backends themselves; the gems' own specs cover them. To check a job end to end on the SQL backend,
+enqueue it in development with a worker running, as in
+[Run jobs on the SQL backend](sql-backend.md#set-up-the-backend).
 
-## Next
+## What's next
 
-- [Reliability and operations](reliability-and-operations.md): retries, uniqueness and workers.
-- [Jobs reference](../../jobs/index.md#testing): the full testing API.
-- [Jobs SQL](../sql/jobs.md): testing against the SQL backend.
+- [Make jobs reliable](reliability-and-operations.md): retries, unique jobs, and concurrency limits.
+- [Testing helpers](../../reference/jobs/index.md#testing-helpers): every matcher and helper.

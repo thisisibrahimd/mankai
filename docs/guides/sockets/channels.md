@@ -1,113 +1,120 @@
-# Channels and broadcasting
+# Build channels and broadcast
 
-A channel decides who may subscribe, which streams they listen to, and what a client action does.
-This page covers the channel API, streams and broadcast patterns.
+This page shows how to write a channel, choose the streams that each subscriber listens to, and
+broadcast messages from anywhere in your app. It assumes that mankai-sockets is installed and the
+provider is registered, as in
+[Add your first WebSocket channel](../../get-started/tutorials/first-websocket.md). For the terms
+*channel*, *subscription*, *stream*, and *broadcast*, see
+[How WebSockets work](../../explanation/websockets.md#the-parts).
 
-## Define a channel
+## Create a channel
 
-Channels live in `app/channels/` and inherit from your app's base class (see
-[Setup](overview.md#setup)). They are components, so they get their collaborators through `Deps`:
+To create a channel that browsers can subscribe to, complete the following steps:
 
-```ruby
-# app/channels/chat.rb
-module Bookshelf
-  module Channels
-    class Chat < Bookshelf::Channel
-      include Deps["operations.post_message"]
+1. Create the channel class in `app/channels/`. It inherits from your app's base class,
+   `Bookshelf::Channel`, and gets its collaborators through `Deps`:
 
-      params do
-        required(:room).filled(:integer)
-      end
+    ```ruby
+    # app/channels/chat.rb
+    module Bookshelf
+      module Channels
+        class Chat < Bookshelf::Channel
+          include Deps["operations.post_message"]
 
-      def subscribe(subscription)
-        room = subscription.params[:room]
-        return Failure(:not_allowed) unless room > 0
+          params do
+            required(:room).filled(:integer)
+          end
 
-        Success(
-          streams: [Mankai::Sockets::Stream.of("chat", room)],
-          data: {room: room}
-        )
-      end
+          def subscribe(subscription)
+            room = subscription.params[:room]
+            return Failure(:not_allowed) unless room > 0
 
-      def receive(subscription, message)
-        case message.name
-        when "speak"
-          post_message.call(
-            room: subscription.params[:room],
-            body: message.data[:body],
-            user_id: subscription.identity.value
-          )
-        else
-          Failure(:unknown_action)
+            Success(
+              streams: [Mankai::Sockets::Stream.of("chat", room)],
+              data: {room: room}
+            )
+          end
+
+          def receive(subscription, message)
+            case message.name
+            when "speak"
+              post_message.call(
+                room: subscription.params[:room],
+                body: message.data[:body],
+                user_id: subscription.identity.value
+              )
+            else
+              Failure(:unknown_action)
+            end
+          end
+
+          def unsubscribe(subscription)
+          end
         end
       end
-
-      def unsubscribe(subscription)
-      end
     end
-  end
-end
-```
+    ```
 
-Register the channel name in the provider:
+    Hanami registers the class under the container key `channels.chat`.
 
-```ruby
-# config/providers/sockets.rb
-config.channels = {"chat" => "channels.chat"}
-```
+2. In `config/providers/sockets.rb`, map a public name to the container key:
 
-The browser subscribes with `channel: "chat"`. Only listed channels can be reached. A channel in a
-slice uses the slice prefix: `{"reports" => "admin:channels.reports"}`.
+    ```ruby
+    # config/providers/sockets.rb
+    config.channels = {"chat" => "channels.chat"}
+    ```
 
-The provider checks every key at boot without building the channel, so a channel may inject an
-operation that injects `sockets.broadcaster`.
+    The browser passes the public name, `"chat"`, as `channel:`. A browser can reach only the
+    channels that you list. For a channel in a slice, prefix the container key with the slice
+    name, for example `{"reports" => "admin:channels.reports"}`.
 
-## `subscribe`
+3. Restart the server. If a container key doesn't exist, the provider raises
+   `Mankai::Sockets::ConfigurationError` at boot.
 
-`subscribe` receives a `Subscription` with validated, symbol-keyed `params`, the connection's
-`identity`, and an `id`. Return:
+At boot, the provider checks that every key exists but doesn't build the channels. A channel can
+therefore depend on components that the provider registers, such as an operation that injects
+`sockets.broadcaster`.
 
-- `Success(streams: [...])`: required. The streams this subscription listens to.
-- `Success(streams: [...], data: {...})`: `data` goes only to this subscriber, in its `subscribed`
-  frame, and the browser's `connected(data)` callback receives it.
-- `Failure(reason)`: the subscription is rejected and the browser's `rejected` callback runs.
+## Accept a subscription with `subscribe`
 
-Without a `params` block, a subscription must send no params; with invalid params it is rejected
-before `subscribe` runs.
+`subscribe` receives a `Subscription` with the validated `params` (with `Symbol` keys), the
+connection's `identity`, and the subscription `id`. Return one of the following results:
+
+- `Success(streams: [...])` accepts the subscription and attaches it to the streams.
+- `Success(streams: [...], data: {...})` also sends `data` to this subscriber only. The browser's
+  `connected(data)` callback receives it.
+- `Failure(reason)` rejects the subscription. The browser's `rejected` callback runs.
+
+If the channel has no `params` block, the browser must not send params. If the params fail
+validation, Mankai rejects the subscription before `subscribe` runs.
 
 `unsubscribe` runs when the subscription ends, including when the connection closes. It's
-optional, but useful for presence cleanup.
+optional; use it, for example, to clean up presence data.
 
-## `receive`
+## Handle actions with `receive`
 
-`receive` gets a `Message` with a `name` and symbol-keyed `data`. Dispatch on `message.name`
-yourself, and put business logic in an operation or job. Return:
+`receive` gets the subscription and a `Message` with a `name` and `data` (with `Symbol` keys).
+Mankai doesn't route actions to methods, so use `case message.name` to dispatch them. Keep business
+logic in an operation or a job. Return one of the following results:
 
 - `Success(data: {...})`: the browser's `perform` promise resolves with `data`.
-- `Success()`, or `Success` with any other value: `perform` resolves with `undefined`.
-- `Failure(reason)`: `perform` rejects.
+- `Success()`, or `Success` with any other value: the `perform` promise resolves with `undefined`.
+- `Failure(reason)`: the `perform` promise rejects.
 
-## Failure reasons stay on the server
+The reason in your `Failure` never reaches the browser, so it can't leak details. The browser gets
+a generic reason instead: `invalid`, `unauthorized`, or `internal`. For the full mapping, see
+[Failure reasons sent to the client](../../reference/sockets/index.md#failure-reasons-sent-to-the-client).
+If you need the real reason, log or instrument it in your operation. Mankai publishes exceptions
+as `mankai.sockets.error` events.
 
-The reason in your `Failure` never reaches the browser, so it can't leak details. The client sees
-a generic reason:
+## Return an operation's result
 
-| What happened | The browser sees |
-|---|---|
-| `subscribe` returned `Failure`, or raised | `rejected("unauthorized")` |
-| Unknown channel or invalid params | `rejected("invalid")` |
-| `receive` returned `Failure` | `perform` rejects with `unauthorized` |
-| `receive` raised | `perform` rejects with `internal` |
+A channel can return an operation's result directly, but watch for one trap. dry-operation wraps
+whatever `call` returns in `Success`. If `call` ends with `return Failure(...)`, the channel gets
+`Success(Failure(...))`, and the browser treats the action as successful.
 
-Log or instrument the real reason in your operation if you need it. Exceptions are published as
-`mankai.sockets.error` events.
-
-## Call an operation from `receive`
-
-A channel can return an operation's result directly, as long as a `Failure` stays a `Failure`.
-dry-operation wraps the return value of `call` in `Success`, so `return Failure(...)` inside `call`
-arrives as `Success(Failure(...))`, and the browser gets an ack. Use `step`, which unwraps a
-`Success` and stops at the first `Failure`:
+To avoid this, use `step`, which unwraps a `Success` and stops at the first `Failure`. The
+following operation validates the message and broadcasts it:
 
 ```ruby
 # app/operations/post_message.rb
@@ -136,23 +143,26 @@ module Bookshelf
 end
 ```
 
-`call` returns `Success(message id)`, `Failure(:empty_body)` or `Failure(:too_large)`.
+`call` returns `Success(message_id)`, `Failure(:empty_body)`, or `Failure(:too_large)`, and the
+channel can return that result unchanged.
 
-## Streams
+## Name streams
 
-A stream is built from parts joined with `":"`:
+Build a stream name from parts with `Stream.of`, which joins them with `:`. The following examples
+build `chat:42` and `chat:42:admins`:
 
 ```ruby
 Mankai::Sockets::Stream.of("chat", room)
 Mankai::Sockets::Stream.of("chat", room, "admins")
 ```
 
-Parts are Strings, Symbols or Integers and can't contain `":"`. A name is at most 255 bytes, and
-names starting with `mankai.` are reserved. Each raises `ArgumentError`.
+Each part must be a `String`, `Symbol`, or `Integer` and can't contain `:`. For every rule, see
+[Streams](../../reference/sockets/index.md#streams) in the reference.
 
 ## Broadcast from anywhere
 
-Inject the broadcaster in an action, job or operation:
+To broadcast from an action, a job, or an operation, inject `sockets.broadcaster` and call it with a
+stream and a `Hash`:
 
 ```ruby
 include Deps["sockets.broadcaster"]
@@ -164,17 +174,21 @@ broadcaster.call(
 )
 ```
 
-`call` takes a `Stream` and a Hash, and returns `Success(message id)`, or `Failure(:too_large)` when
-the JSON is over `max_payload_size` (60,000 bytes by default).
+`call` returns `Success(message_id)`, or `Failure(:too_large)` if the JSON is larger than
+`max_payload_size` (60,000 bytes by default).
 
-Publishing works without serving sockets, so a job can broadcast on its own. With the memory
-backend, only connections in that process receive it: a job in a worker process reaches nobody.
-Use the [SQL backend](../sql/sockets.md) to cross processes.
+Publishing doesn't need a running WebSocket server, so a job can broadcast on its own. With the
+memory backend, though, only connections in the same process receive the broadcast, so a job in a
+worker process reaches nobody. To reach other processes, use the SQL backend; see
+[Broadcast across processes](sql-backend.md).
 
-## Design the audience at subscription time
+## Send different messages to different subscribers
 
-There is no per-delivery filter. Running app code for every recipient would hide work and make code
-reloading unsafe. Choose the audience when the subscription is accepted:
+To send different messages to different subscribers, give each subscriber different streams when
+you accept the subscription. Mankai has no per-delivery filter; for the reason, see
+[Design choices](../../explanation/websockets.md#design-choices).
+
+The following `subscribe` code adds an extra stream for admins:
 
 ```ruby
 streams = [Mankai::Sockets::Stream.of("chat", room)]
@@ -182,46 +196,12 @@ streams << Mankai::Sockets::Stream.of("chat", room, "admins") if admin?
 Success(streams: streams)
 ```
 
-Then broadcast to the stream that should receive the message.
+Then broadcast admin-only messages to `Stream.of("chat", room, "admins")`, and messages for
+everyone to `Stream.of("chat", room)`.
 
-## Disconnect people
+## What's next
 
-```ruby
-Hanami.app["sockets.server"].disconnect("user:42")
-```
-
-Every process that receives the request closes that identity's connections with code 4401, and the
-browser client doesn't reconnect. With the memory backend that's only the current process; with
-the SQL backend it's every process, including from a job.
-
-## Events
-
-The app's `notifications` bus publishes `mankai.sockets.connect`, `disconnect`, `reject`,
-`subscribe`, `unsubscribe`, `action`, `broadcast` and `error`. They carry ids, names and byte
-counts, never tokens, params or message data. The `action` event has the action name and its
-`outcome`: `:success`, `:failure` or `:error`.
-
-The events are registered when the provider starts, so subscribe in an `after(:start)` hook:
-
-```ruby
-# config/providers/sockets.rb
-Hanami.app.register_provider(:sockets, namespace: true, from: :mankai_sockets, source: :sockets) do
-  configure do |config|
-    # ...
-  end
-
-  after(:start) do
-    target["notifications"].subscribe(:"mankai.sockets.action") do |event|
-      target["logger"].info("socket action #{event[:channel]}.#{event[:action]}: #{event[:outcome]}")
-    end
-  end
-end
-```
-
-The [Sockets reference](../../sockets/index.md#events) lists every payload.
-
-## Next
-
-- [Authentication and the browser](authentication.md): identities, tokens, origins and the client.
-- [Operations and testing](operations.md): limits, separate processes and tests.
-- [Sockets reference](../../sockets/index.md): every channel and provider setting.
+- [Authenticate connections](authentication.md)
+- [Use the browser client](browser-client.md)
+- [Run and test WebSockets](operations.md)
+- [mankai-sockets reference](../../reference/sockets/index.md#channels)

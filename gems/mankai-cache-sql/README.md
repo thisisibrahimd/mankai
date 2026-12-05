@@ -2,49 +2,81 @@
 
 # mankai-cache-sql
 
-A SQL store for [mankai-cache](https://github.com/thisisibrahimd/mankai/tree/main/gems/mankai-cache): entries live in a table, shared by every server
-that uses the database. Works with PostgreSQL, MySQL 8+, MariaDB and SQLite.
+mankai-cache-sql is a SQL store for
+[mankai-cache](https://github.com/thisisibrahimd/mankai/tree/main/gems/mankai-cache). It keeps
+cache entries in a database table, so every process and server that uses the database shares them.
+It supports PostgreSQL, MySQL 8 and later, MariaDB, and SQLite.
 
-## Setup
+Use the SQL store when several processes, such as Puma workers, or several hosts must see the same
+cache. If your app runs as one process, or on one server, the memory or file store in mankai-cache
+is enough. For a step-by-step guide, see
+[Share the cache with the SQL store](https://github.com/thisisibrahimd/mankai/blob/main/docs/guides/cache/sql-store.md).
 
-```ruby
-# Gemfile
-gem "mankai-cache"
-gem "mankai-cache-sql"
-```
+## Installation
 
-Add the table's migration to your app, then run it:
+Before you begin, make sure that your Hanami app has a configured database (`DATABASE_URL`). The
+store uses the app's default database gateway.
 
-```bash
-bundle exec ruby -e 'require "mankai/cache/sql"; Mankai::Cache::SQL::Migration.install(root: ".")'
-```
+To install the SQL store, follow these steps:
 
-```bash
-bundle exec hanami db migrate
-```
+1. Add both gems to your `Gemfile`:
 
-The migration is yours to adapt. It is idempotent, so running it twice does no harm. Pass
-`table: :my_cache` to `install` for another table name, and the same `table:` to the store.
+    ```ruby
+    # Gemfile
+    gem "mankai-cache"
+    gem "mankai-cache-sql"
+    ```
 
-```ruby
-# config/providers/cache.rb
-require "mankai/cache"
-require "mankai/cache/sql"
+2. Install the bundle:
 
-Hanami.app.register_provider(:cache, from: :mankai_cache) do
-  configure do |config|
-    config.store = Hanami.env?(:test) ? :memory : Mankai::Cache::SQL.store(max_age: 7 * 86_400)
-  end
-end
-```
+    ```bash
+    bundle install
+    ```
 
-The store uses the app's default database gateway (`"db.gateway"`), so the app needs Hanami's
-database set up (`DATABASE_URL`). Tests use the memory store here; to test against the table,
-use the SQL store in tests too and clear it before each example.
+3. Add the table's migration to your app:
 
-### SQLite
+    ```bash
+    bundle exec ruby -e 'require "mankai/cache/sql"; Mankai::Cache::SQL::Migration.install(root: ".")'
+    ```
 
-By default, a SQLite connection waiting for a lock holds Ruby's global lock, so every other thread in the process (web requests, background expiry) stops for up to 5 seconds. Tell the connection to wait without blocking other threads:
+    The command prints `Created config/db/migrate/<timestamp>_create_mankai_cache_entries.rb`. If
+    the app already has the migration, it prints `Migration already exists` and changes nothing.
+
+4. Run the migration:
+
+    ```bash
+    bundle exec hanami db migrate
+    ```
+
+5. In `config/providers/cache.rb`, select the SQL store:
+
+    ```ruby
+    # config/providers/cache.rb
+    require "mankai/cache"
+    require "mankai/cache/sql"
+
+    Hanami.app.register_provider(:cache, from: :mankai_cache) do
+      configure do |config|
+        config.store = Hanami.env?(:test) ? :memory : Mankai::Cache::SQL.store(max_age: 7 * 86_400)
+      end
+    end
+    ```
+
+    In this configuration, the test environment uses the memory store. For the other options, see
+    [Options](#options).
+
+6. If you use SQLite, [set a busy handler](#sqlite-busy-handler).
+
+The migration is a file in your app, so you can edit it. It's idempotent: if the table exists, the
+migration leaves it alone. To use a different table name, pass the same `table:` option, for
+example `table: :my_cache`, to both `Migration.install` and `Mankai::Cache::SQL.store`.
+
+### SQLite busy handler
+
+By default, a SQLite connection that waits for a database lock also holds Ruby's global VM lock
+(GVL). While it waits, for up to 5 seconds, every other thread in the process stops, including web
+requests and background expiry. To let other threads run while the connection waits, set a busy
+handler in the database provider:
 
 ```ruby
 # config/providers/db.rb
@@ -55,89 +87,106 @@ Hanami.app.configure_provider :db do
 end
 ```
 
-mankai-cache-sql leaves your connection as it is and prints a warning until it has an `after_connect`.
+mankai-cache-sql doesn't change your connection settings. If a SQLite connection has no
+`after_connect` option, the gem prints a warning to standard error when it creates the store.
 
 ## Options
 
-`Mankai::Cache::SQL.store(...)` takes:
+`Mankai::Cache::SQL.store` accepts the following options:
 
 | Option | Default | Description |
 |---|---|---|
-| `gateway` | `"db.gateway"` | A container key (`"db.gateways.cache"` for a [separate database](#a-separate-database)), a ROM gateway or a `Sequel::Database`. |
-| `table` | `:cache_entries` | The table's name. Use the same `table:` as `Migration.install`. |
-| `max_age` | `14 * 86_400` (two weeks) | Seconds since an entry was last written after which expiry deletes it, whatever its `expires_in`. `nil` keeps entries until `max_entries` or `max_size` needs the room. |
-| `max_entries` | `nil` | Most entries to keep (estimated). `nil` for no limit. |
-| `max_size` | `nil` | Most bytes of keys and values to keep (estimated). `nil` for no limit. |
-| `expiry_batch_size` | `100` | How many of the oldest entries each expiry pass looks at. A pass runs every `expiry_batch_size / 2` writes. |
-| `expiry` | `:thread` | `:thread` runs expiry passes in a background thread; `:inline` runs them in the writing thread. |
-| `clock` | `-> { Time.now }` | Returns the current Time, for `created_at` and `max_age`. |
-| `on_error` | warns | Called with errors raised by background expiry passes. |
+| `gateway` | `"db.gateway"` | A container key, a ROM gateway, or a `Sequel::Database`. For a separate database, use a key such as `"db.gateways.cache"`. |
+| `table` | `:cache_entries` | The table name. Use the same `table:` as `Migration.install`. |
+| `max_age` | `14 * 86_400` (two weeks) | The maximum age of an entry, in seconds since its last write. Expiry deletes older entries regardless of their `expires_in`. If `nil`, entries stay until `max_entries` or `max_size` requires room. |
+| `max_entries` | `nil` | The approximate maximum number of entries. If `nil`, there's no limit. |
+| `max_size` | `nil` | The approximate maximum number of bytes of keys and values. If `nil`, there's no limit. |
+| `expiry_batch_size` | `100` | The number of oldest entries that each expiry pass examines. A pass runs every `expiry_batch_size / 2` writes. |
+| `expiry` | `:thread` | Where expiry passes run: `:thread` runs them in a background thread, and `:inline` runs them in the writing thread. |
+| `clock` | `-> { Time.now }` | An object whose `call` returns the current `Time`. The store uses it for `created_at` and `max_age`. |
+| `on_error` | Prints a warning to standard error | An object whose `call` receives each error that a background expiry pass raises. |
 
-Unknown options raise `ArgumentError`, and a bad `gateway` or `expiry` raises
-`Mankai::Cache::ConfigurationError`, when the provider starts.
+When the provider starts, an unknown option raises `ArgumentError`, and an invalid `gateway` or
+`expiry` raises `Mankai::Cache::ConfigurationError`.
+
+For a separate cache database, see
+[Use a separate database](https://github.com/thisisibrahimd/mankai/blob/main/docs/guides/cache/sql-store.md#use-a-separate-database).
 
 ### Expiry caveats
 
-- `max_age` counts from the entry's last write (`created_at`), not from its `expires_in`. An
-  entry written with `expires_in: 30 * 86_400` is still deleted after `max_age`. Set `max_age`
-  at least as long as your longest `expires_in`, or `nil`.
-- `expires_in` is checked on read, so an expired entry stays in the table until an expiry pass
-  deletes it by age or size.
-- A pass only looks at the oldest `expiry_batch_size` entries, by id. An overwritten entry keeps
-  its id, so keys that are rewritten often (a counter, a popular fragment) stay at the front with
-  a fresh `created_at`. When the whole batch is such keys, passes delete nothing by age, and
-  entries behind them are only deleted once `max_entries` or `max_size` is reached. If you have
-  a few hot keys, set `max_entries` or `max_size`, or raise `expiry_batch_size` above the
-  number of hot keys.
+The following caveats apply to expiry:
 
-### A separate database
+- `max_age` counts from the entry's last write (`created_at`), not from its `expires_in`. An entry
+  written with `expires_in: 30 * 86_400` is still deleted after `max_age`. Set `max_age` at least
+  as long as your longest `expires_in`, or set it to `nil`.
+- The cache checks `expires_in` when it reads. An expired entry stays in the table until an expiry
+  pass deletes it by age or size.
+- A pass examines only the oldest `expiry_batch_size` entries, ordered by row ID. An overwritten
+  entry keeps its row ID, so keys that are rewritten often (*hot keys*), such as a counter or a
+  popular fragment, stay at the front with a recent `created_at`. If the whole batch is hot keys,
+  passes delete nothing by age. Entries behind them are deleted only after `max_entries` or
+  `max_size` is reached. If you have a few hot keys, set `max_entries` or `max_size`, or raise
+  `expiry_batch_size` above the number of hot keys.
+- With `max_entries` or `max_size`, a key that was first written long ago might be deleted before
+  newer keys, even if it was overwritten recently.
 
-A cache table grows and churns, so it can be worth keeping out of the app's database. Hanami
-connects one database per gateway, and finds a gateway's URL in `DATABASE_URL__<NAME>`:
+## Migration API
 
-```bash
-# .env
-DATABASE_URL=postgres://localhost/bookshelf
-DATABASE_URL__CACHE=postgres://localhost/bookshelf_cache
-```
+`Mankai::Cache::SQL::Migration` provides the following methods:
 
-`hanami db migrate` runs each gateway's migrations from its own directory, here
-`config/db/cache_migrate`. Install the migration there:
-
-```bash
-bundle exec ruby -e 'require "mankai/cache/sql"; Mankai::Cache::SQL::Migration.install(root: ".", gateway: :cache)'
-bundle exec hanami db create
-bundle exec hanami db migrate
-```
-
-Then point the store at the gateway:
-
-```ruby
-config.store = Mankai::Cache::SQL.store(gateway: "db.gateways.cache")
-```
-
-In the test environment, Hanami adds `_test` to the database names in these URLs.
+| Method | Description |
+|---|---|
+| `install(root:, table: :cache_entries, gateway: nil)` | Writes the migration into `config/db/migrate`, or into `config/db/<gateway>_migrate` for another gateway, unless the app already has it. Returns the migration's path. |
+| `render(table: :cache_entries)` | Returns the migration's source as a `String`. |
+| `apply(db, direction = :up, table: :cache_entries)` | Applies the migration to a `Sequel::Database` directly, for tests and apps outside Hanami. Pass `:down` to drop the table. |
 
 ## How it works
 
-- **Lookups.** Each row has `key_hash`, the first 8 bytes of the key's SHA-256 digest, with a
-  unique index. Lookups use it, so the index stays small however long keys are. The full key is
-  stored too and compared on read.
-- **Writes** are one upsert (`ON CONFLICT` on PostgreSQL and SQLite, `ON DUPLICATE KEY` on
-  MySQL and MariaDB), for one entry or many.
-- **Increments** lock the row (`FOR UPDATE`, or an immediate transaction on SQLite). When there
-  is no row yet and another process inserts one first, the increment retries on top of it.
-- **Expiry.** Entries are not deleted when they expire: the cache checks expiry when it reads.
-  Instead, after every `expiry_batch_size / 2` writes, an expiry pass looks at the oldest
-  `expiry_batch_size` entries (by id, so no index on times is needed):
-  - Over `max_entries` or `max_size`, it deletes all of them.
-  - Otherwise it deletes those older than `max_age`.
+The store works as follows:
 
-  Passes delete up to twice as fast as entries are written, so the table stays near its limits.
-  Counts and sizes are estimated (the span of ids, and the average size of the newest 1,000
-  entries), so checking them stays cheap on large tables.
-- An overwritten entry keeps its id, and so its place in that order: with `max_entries` or
-  `max_size`, a key first written long ago may be deleted before newer keys.
+- **Lookups.** Each row has a `key_hash` column, the first 8 bytes of the key's SHA-256 digest,
+  with a unique index. Lookups use it, so the index stays small however long keys are. The store
+  also keeps the full key and compares it on read.
+- **Writes.** Each write is one upsert, for one entry or many. The store uses `ON CONFLICT` on
+  PostgreSQL and SQLite, and `ON DUPLICATE KEY` on MySQL and MariaDB.
+- **Increments.** `increment` locks the row with `FOR UPDATE`, or with an immediate transaction on
+  SQLite. If there's no row yet and another process inserts one first, the increment retries on
+  top of that row.
+- **Expiry.** The store doesn't delete entries when they expire; the cache checks expiry when it
+  reads. Instead, after every `expiry_batch_size / 2` writes, an expiry pass examines the oldest
+  `expiry_batch_size` entries by row ID, so no index on times is needed. If the table is over
+  `max_entries` or `max_size`, the pass deletes all of them. Otherwise, it deletes the ones older
+  than `max_age`. Passes can delete up to twice as fast as entries are written, so the table stays
+  near its limits.
+- **Estimates.** To keep checks cheap on large tables, the store estimates the entry count from the
+  difference between the highest and lowest row ID. It estimates the size from that count and the
+  average size of the newest 1,000 entries.
 
-`cache.cleanup` runs an expiry pass now. With `expiry: :thread`, `cache.close` (called when the
-provider stops) waits for a running pass.
+`cache.cleanup` runs an expiry pass immediately. With `expiry: :thread`, `cache.close` waits for a
+running pass. The provider calls `close` when it stops.
+
+## Testing
+
+You can test with the memory store, as in the [installation](#installation) example. To test
+against the table instead, use the SQL store in the test environment and clear it before each
+example:
+
+```ruby
+# spec/support/cache.rb
+RSpec.configure do |config|
+  config.before { Hanami.app["cache"].clear }
+end
+```
+
+`clear` deletes every row in the table.
+
+Outside Hanami, create the table with `Migration.apply` and pass the database to the store:
+
+```ruby
+require "sequel"
+require "mankai/cache/sql"
+
+db = Sequel.sqlite
+Mankai::Cache::SQL::Migration.apply(db)
+cache = Mankai::Cache.new(store: Mankai::Cache::SQL::Store.new(db: db, expiry: :inline))
+```

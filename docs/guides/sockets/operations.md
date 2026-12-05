@@ -1,53 +1,59 @@
-# Operations and testing
+# Run and test WebSockets
 
-This page covers the limits that protect the server, how to run sockets in a separate process, and how
-to test channels and broadcasts.
+This page shows how to run WebSockets safely in production and how to test your channels. You tune
+the limits that protect each process, run WebSocket connections in their own process if you need
+to, monitor events, and write channel specs. For every setting, see
+[Provider settings](../../reference/sockets/index.md#provider-settings) in the reference.
 
-## Limits
+## Tune the limits
 
-The provider settings control resource use:
+The provider settings limit what one client can use. The following table lists the limits and
+what happens when a client exceeds them:
 
-| Setting | Default | Protects | When it's exceeded |
+| Setting | Default | Limits | When exceeded |
 |---|---|---|---|
-| `max_frame_size` | `65_536` | A single inbound frame, in bytes | Close code 1009 |
-| `max_payload_size` | `60_000` | A broadcast, or `subscribed` data, in bytes of JSON | `Failure(:too_large)`, or a `rejected("internal")` |
-| `max_subscriptions` | `100` | Subscriptions per connection | Close code 4429 |
-| `max_buffered_bytes` | `1_048_576` | Unsent bytes per connection | Close code 4008 |
-| `max_connections_per_identity` | `20` | Connections per identity, per process | Close code 4430 |
-| `hello_timeout` | `10` | Seconds before the client must send `hello` | Close code 4408 |
-| `heartbeat_interval` | `15` | Seconds between server pings | Close code 4000 after twice this |
-| `executor_threads` | `4` | Threads that run the authenticator and channel code | Work queues up |
+| `max_frame_size` | `65_536` | Size of one inbound frame, in bytes | Close code 1009 |
+| `max_payload_size` | `60_000` | Size of a broadcast or of `subscribed` data, in bytes of JSON | `Failure(:too_large)`, or `rejected("internal")` |
+| `max_subscriptions` | `100` | Subscriptions on one connection | Close code 4429 |
+| `max_buffered_bytes` | `1_048_576` | Unsent bytes for one connection | Close code 4008 |
+| `max_connections_per_identity` | `20` | Connections for one identity key in one process | Close code 4430 |
+| `hello_timeout` | `10` | Seconds to send `hello` after connecting | Close code 4408 |
+| `heartbeat_interval` | `15` | Seconds between server pings | Close code 4000 after twice this time without traffic |
+| `executor_threads` | `4` | Threads that run the authenticator and channel code | Work waits in a queue |
 
-The server pings every `heartbeat_interval`, sends a WebSocket ping for proxies, and closes
-connections it hasn't heard from in twice that interval. Every setting is in the
-[Sockets reference](../../sockets/index.md#provider-settings), and every close code is in
-[PROTOCOL.md](https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-sockets/PROTOCOL.md#close-codes).
+Each process enforces `max_connections_per_identity` separately, so behind a load balancer one
+identity can hold up to that many connections in every process.
 
-The connection limit is per process. Behind a load balancer, each process enforces its own limit.
+The server also sends a WebSocket ping at each heartbeat, which keeps proxies from closing quiet
+connections. If your proxy closes idle connections sooner than `heartbeat_interval`, lower the
+interval or raise the proxy's timeout.
 
-## HTTP responses
+If the endpoint refuses to upgrade a request, it returns HTTP 426, 403, 400, or 501. For the
+causes, see
+[Handshake responses](https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-sockets/PROTOCOL.md#handshake-responses).
 
-Requests that never become a websocket get a plain HTTP response from the endpoint:
+## Run WebSockets in a separate process
 
-| Status | Cause |
-|---|---|
-| 426 | A normal request to `/sockets`, without a websocket upgrade |
-| 403 | The `Origin` isn't in `allowed_origins` |
-| 400 | The client didn't offer the `mankai.sockets.v1` subprotocol |
-| 501 | The server doesn't support Rack full hijack; use Puma |
+By default, WebSocket connections run in your web process. To give them their own process, complete
+the following steps:
 
-## Run sockets in a separate process
+1. Set up the SQL backend, so that broadcasts from the web process and from job workers reach the
+   new process. See [Broadcast across processes](sql-backend.md).
 
-Sockets run in your web process by default. To give them their own process, start a second Puma
-with the same `config.ru` and send `/sockets` to it from your proxy. It runs the whole middleware
-stack, so session authentication keeps working:
+2. Start a second Puma process with the same `config.ru`:
 
-```bash
-bundle exec puma config.ru -p 2301
-```
+    ```bash
+    bundle exec puma config.ru -p 2301
+    ```
 
-If you authenticate with [tokens](authentication.md#tokens) only, the second process can serve the
-endpoint alone:
+    This process runs the full middleware stack, so session authentication keeps working.
+
+3. Configure your proxy to route the endpoint's path, such as `/sockets`, to that process. Forward
+   the `Upgrade` and `Connection` headers.
+
+If you authenticate with [tokens](authentication.md#authenticate-with-tokens) only, the second
+process can serve the endpoint without the rest of the app. To do so, create a separate Rackup
+file:
 
 ```ruby
 # sockets.ru
@@ -56,46 +62,47 @@ require "hanami/boot"
 run Hanami.app["sockets.endpoint"]
 ```
 
+Then start Puma with that file:
+
 ```bash
 bundle exec puma sockets.ru -p 2301
 ```
 
-This file skips the app's middleware, so there is no session there. Either way, the web process
-and job workers reach the sockets process only through the SQL backend.
+`sockets.ru` skips the app's middleware, so `request.session` is empty in the authenticator.
 
-## Share broadcasts across processes
+## Monitor events
 
-The memory backend only reaches connections in its own process. Add `mankai-sockets-sql` when you
-run several Puma workers or servers, a separate sockets process, or jobs that broadcast:
-
-```ruby
-# Gemfile
-gem "mankai-sockets", group: [:default, :cli]
-gem "mankai-sockets-sql", group: [:default, :cli]
-```
-
-```bash
-bundle exec hanami sockets install --backend=sql
-bundle exec hanami db migrate
-```
+Mankai publishes events for connections, subscriptions, actions, broadcasts, and errors on your
+app's notifications bus. The provider registers the events when it starts, so subscribe in an
+`after(:start)` hook. The following example logs the outcome of every action:
 
 ```ruby
 # config/providers/sockets.rb
-require "mankai/sockets"
-require "mankai/sockets/sql"
+Hanami.app.register_provider(:sockets, namespace: true, from: :mankai_sockets, source: :sockets) do
+  configure do |config|
+    # ...
+  end
 
-# inside configure:
-config.backend = Mankai::Sockets::SQL.backend(gateway: "db.gateway")
+  after(:start) do
+    target["notifications"].subscribe(:"mankai.sockets.action") do |event|
+      target["logger"].info("socket action #{event[:channel]}.#{event[:action]}: #{event[:outcome]}")
+    end
+  end
+end
 ```
 
-See [Sockets SQL](../sql/sockets.md) for the table, polling and retention model.
+In production, watch at least `mankai.sockets.error`, `mankai.sockets.reject`, and
+`mankai.sockets.disconnect`. For every event and its payload, see
+[Events](../../reference/sockets/index.md#events).
 
 ## Test a channel
 
-Channels are components, so build one with its dependencies and call `subscribe` and `receive`
-directly. `RecordingBroadcaster` records broadcasts instead of sending them. This spec tests the
-chat channel and its `PostMessage` operation from
-[Channels and broadcasting](channels.md#call-an-operation-from-receive):
+Because channels are components, a spec can build one with test dependencies and call `subscribe`
+and `receive` directly. Use `RecordingBroadcaster` in place of the real broadcaster: it records
+broadcasts instead of sending them.
+
+The following spec tests the chat channel and its `PostMessage` operation from
+[Build channels and broadcast](channels.md#return-an-operations-result):
 
 ```ruby
 # spec/channels/chat_spec.rb
@@ -137,43 +144,41 @@ RSpec.describe Bookshelf::Channels::Chat do
 end
 ```
 
-The helpers:
+`subscription_for` and `message` build a channel's inputs, and `have_broadcast` matches a recorded
+broadcast. For Minitest, use `assert_broadcast`. For every helper, see
+[Testing](../../reference/sockets/index.md#testing) in the reference.
 
-- `subscription_for(params:, identity:, id:, channel:)` builds a `Subscription`.
-- `message(name, data)` builds a `Message`; `message("speak", body: "hi")` works too.
-- `have_broadcast(stream, data = nil)` matches a recorded broadcast to that stream. Pass a Hash for
-  an exact match, a matcher such as `a_hash_including` for a partial one, or nothing to match any
-  data. A failure lists what was broadcast.
-- `assert_broadcast(broadcaster, stream, data = nil)` is the Minitest equivalent. It raises
-  `Minitest::Assertion` when Minitest is loaded, and `RuntimeError` otherwise.
+## Use the memory backend in tests
 
-Use the `:memory` backend in the test environment, so nothing needs a database table:
+In the test environment, use the memory backend so that specs don't need the messages table or a
+polling thread:
 
 ```ruby
+# config/providers/sockets.rb
 config.backend = Hanami.env?(:test) ? :memory : Mankai::Sockets::SQL.backend(gateway: "db.gateway")
 ```
 
-## Test a backend
-
-Backend authors can use the shared examples in `mankai/sockets/testing/backend_examples`. The
-backend contract (`publish`, `subscribe`, `unsubscribe`, `start`, `stop`, and the factory's
-`Context`) is in the [Sockets reference](../../sockets/index.md#backends).
+If you write your own backend, check it against the shared examples in
+`mankai/sockets/testing/backend_examples`. For the contract, see
+[Backend contract](../../reference/sockets/index.md#backend-contract).
 
 ## Production checklist
 
-- Authenticate every private connection; don't ship `allow_anonymous` for private data.
-- Enable sessions, or use tokens, for whatever your authenticator reads.
-- Set `allowed_origins` to the exact origins you serve.
-- Decide whether sockets run in the web process or a separate one.
-- Use the SQL backend when more than one process must broadcast, and size the database pool for
-  `executor_threads` plus one.
-- Review the limits for your payloads and connection counts.
-- Terminate TLS at the proxy and forward the `Upgrade` and `Connection` headers.
-- Monitor `mankai.sockets.error`, `reject` and `disconnect` events.
+Before you go to production, check the following:
 
-## Next
+- Every private connection is authenticated. `allow_anonymous` is off for private data.
+- Sessions are enabled, or tokens are set up, for whatever your authenticator reads.
+- `allowed_origins` lists the exact origins that you serve.
+- You've decided whether WebSocket connections run in the web process or a separate one.
+- The SQL backend is in use if more than one process serves connections or broadcasts.
+- The database pool has at least `executor_threads` plus one connections.
+- The limits fit your payload sizes and connection counts.
+- The proxy terminates TLS and forwards the `Upgrade` and `Connection` headers.
+- `mankai.sockets.error`, `mankai.sockets.reject`, and `mankai.sockets.disconnect` events are
+  monitored.
 
-- [Sockets SQL](../sql/sockets.md): the cross-process backend.
-- [Sockets reference](../../sockets/index.md): every limit and setting.
-- [PROTOCOL.md](https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-sockets/PROTOCOL.md):
-  frames and close codes.
+## What's next
+
+- [Broadcast across processes](sql-backend.md)
+- [Deploy to production](../production/deploy.md)
+- [mankai-sockets reference](../../reference/sockets/index.md)
