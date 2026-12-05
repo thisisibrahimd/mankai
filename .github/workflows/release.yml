@@ -60,6 +60,9 @@ jobs:
         with:
           owner: '257297'
 
+      - name: Check release readiness
+        run: make release/check GEM_NAME="$GEM_NAME" VERSION="$VERSION"
+
       - name: Publish gem
         run: make release/publish GEM_NAME="$GEM_NAME" VERSION="$VERSION"
 

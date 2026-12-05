@@ -154,16 +154,18 @@ Each gem is released on its own. Release core gems before the SQL gems that depe
     make release/prepare GEM_NAME=mankai-jobs VERSION=0.2.0
     ```
 
-2. Bump `lib/**/version.rb` to the same version if you have not already, and commit
-   `CHANGELOG.md`, `.changes/`, `version.rb`, `Gemfile.lock` and `examples/demo_app/Gemfile.lock`.
-3. Merge to `main`, then tag the merged commit and push the tag:
+2. Bump `lib/**/version.rb` to the same version if you have not already, then check the release:
+   `make release/check GEM_NAME=mankai-jobs VERSION=0.2.0`. It fails if unreleased fragments remain.
+3. Commit `CHANGELOG.md`, `.changes/`, `version.rb`, `Gemfile.lock` and
+   `examples/demo_app/Gemfile.lock`.
+4. Merge to `main`, then tag the merged commit and push the tag:
 
     ```bash
     git tag gems/mankai-jobs/v0.2.0
     git push origin gems/mankai-jobs/v0.2.0
     ```
 
-The tag runs `release.yml`. It checks the tag and the release notes, gets short-lived RubyGems
+The tag runs `release.yml`. It checks the tag, calls `make release/check`, and then gets short-lived RubyGems
 credentials through trusted publishing, runs `make release/publish`, and creates a GitHub release
 from `gems/<name>/.changes/<version>.md`. The job runs in the `release` environment, so a reviewer
 approves it first.

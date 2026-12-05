@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'The memory backend calls listeners outside its lock, so a broadcast can no longer deadlock with a subscription being added at the same time.'
-time: 2026-12-04T13:00:08.000000-05:00

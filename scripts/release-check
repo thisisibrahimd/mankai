@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+#
+# Check that a gem is ready to release:
+#   scripts/release-check GEM_NAME VERSION
+# Fails on a missing version file, changelog entry or version notes, or on
+# any unreleased changie fragment still waiting to be batched.
+set -euo pipefail
+
+err() {
+  echo "[release-check] $*" >&2
+}
+
+main() {
+  if (( $# != 2 )); then
+    err "usage: $0 GEM_NAME VERSION"
+    return 2
+  fi
+
+  local gem="$1" version="$2" status=0
+  local dir="gems/${gem}"
+  local changes="${dir}/.changes"
+  local version_file="${changes}/${version}.md"
+  local changelog="${dir}/CHANGELOG.md"
+
+  if [[ ! -d "${dir}" ]]; then
+    err "no such gem directory: ${dir}"
+    return 1
+  fi
+
+  if ! grep -RqF "VERSION = \"${version}\"" "${dir}/lib"; then
+    err "${gem} does not declare VERSION = \"${version}\""
+    status=1
+  fi
+
+  if [[ ! -f "${version_file}" ]]; then
+    err "missing release notes: ${version_file}"
+    status=1
+  fi
+
+  if [[ ! -f "${changelog}" ]] ||
+    ! grep -Fq "## [${version}]" "${changelog}"; then
+    err "${changelog} has no ## [${version}] section"
+    status=1
+  fi
+
+  local fragments=("${changes}/unreleased/"*.yaml)
+  if [[ -e "${fragments[0]}" ]]; then
+    err "unreleased changie fragments remain in ${changes}/unreleased"
+    status=1
+  fi
+
+  return "${status}"
+}
+
+main "$@"

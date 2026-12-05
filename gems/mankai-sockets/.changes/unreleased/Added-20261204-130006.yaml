@@ -1,3 +1,0 @@
-kind: Added
-body: '`Mankai::Sockets::Testing::Matchers` adds `have_broadcast` and `assert_broadcast` as instance methods; `have_broadcast` accepts composable matchers such as `a_hash_including`, and `assert_broadcast` raises `Minitest::Assertion` when Minitest is loaded.'
-time: 2026-12-04T13:00:06.000000-05:00

@@ -1,3 +1,0 @@
-kind: Fixed
-body: '`hanami sockets install` prints a provider that works as written (`allowed_origins = :same_origin`, a session authenticator, the SQL backend line for `--backend=sql`), and copies the client to `public/js` when hanami-assets is not bundled.'
-time: 2026-12-04T13:00:04.000000-05:00

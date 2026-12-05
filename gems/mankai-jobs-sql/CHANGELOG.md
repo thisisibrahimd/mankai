@@ -16,3 +16,9 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 - Idempotent, versioned migrations installed by `hanami jobs install`.
 - Explanations for missing tables on Hanami's error page (Hanami 3.1+).
 - A warning at boot when a SQLite connection would stall other threads while waiting for a lock, with the one-line fix.
+
+### Fixed
+
+- Queue latency is now correct on hosts outside UTC; zone-less SQLite timestamps are read as UTC.
+- Every `mankai.jobs.sql.*` event is registered when the backend is built, so you can subscribe to them before they first fire.
+- "`retry_failed` and `discard_failed` accept job ids (the UUIDs `job(id)` takes and `failed_jobs` returns as `:uuid`); record ids still work."

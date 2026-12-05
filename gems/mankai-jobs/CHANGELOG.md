@@ -20,3 +20,8 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 - Memory, inline and async backends, and a contract for adapter gems.
 - A dry-system provider source for Hanami apps and slices, `hanami jobs` CLI commands, and code reloading in workers on Hanami 3.1+.
 - RSpec matchers and Minitest assertions.
+
+### Fixed
+
+- Recurring schedules now default to UTC instead of the host time zone; schedules with an explicit zone keep it.
+- The `mankai.jobs.snooze` event is registered when the provider starts, like the other job events, so you can subscribe to it before it first fires.

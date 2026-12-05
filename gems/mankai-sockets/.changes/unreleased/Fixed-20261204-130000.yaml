@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'The `mankai.sockets.action` event is now emitted for every action, with `session_id`, `channel`, `subscription_id`, `action` and `outcome` (`:success`, `:failure` or `:error`).'
-time: 2026-12-04T13:00:00.000000-05:00

@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'A stream only receives messages published after it started being watched: the listener no longer delivers retained messages to a newly subscribed stream.'
-time: 2026-12-04T13:00:07.000000-05:00

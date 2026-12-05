@@ -9,12 +9,18 @@ GEM_NAME ?=
 VERSION ?=
 GEM_PUSH_ARGS ?=
 
-.PHONY: changie/new release/batch release/merge release/prepare release/build release/publish
+.PHONY: changie/new release/check release/batch release/merge release/prepare release/build release/publish
 
 ## Add a changelog fragment to one gem (interactive)
 changie/new:
 	@[ -n "$(GEM_NAME)" ] || { echo "GEM_NAME is required" >&2; exit 1; }
 	@cd gems/$(GEM_NAME) && changie new
+
+## Check GEM_NAME VERSION is ready to release
+release/check:
+	@[ -n "$(GEM_NAME)" ] || { echo "GEM_NAME is required" >&2; exit 1; }
+	@[ -n "$(VERSION)" ] || { echo "VERSION is required" >&2; exit 1; }
+	@scripts/release-check "$(GEM_NAME)" "$(VERSION)"
 
 ## Batch one gem's unreleased fragments into VERSION
 release/batch:

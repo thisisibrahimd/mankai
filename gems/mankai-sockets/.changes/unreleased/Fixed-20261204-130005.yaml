@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'The browser client calls `disconnected()` only for subscriptions the server accepted, resets its reconnect backoff after a successful connection, and no longer reconnects after close code 4429.'
-time: 2026-12-04T13:00:05.000000-05:00

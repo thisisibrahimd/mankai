@@ -1,3 +1,0 @@
-kind: Fixed
-body: Events for failed operations now include `time:` as well as `exception:`, so subscribers that read `event[:time]` no longer raise `KeyError` and hide the original error.
-time: 2026-12-04T12:00:04.000000-05:00

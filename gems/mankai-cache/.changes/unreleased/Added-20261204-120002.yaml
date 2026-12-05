@@ -1,3 +1,0 @@
-kind: Added
-body: Values the serializer cannot dump (such as ROM structs with `:marshal`) raise `Mankai::Cache::SerializationError`, which says to cache plain data such as `to_h` instead, rather than a bare `TypeError`.
-time: 2026-12-04T12:00:02.000000-05:00
