@@ -1,0 +1,48 @@
+# jobs/resumable-jobs Specification
+
+## Purpose
+
+Lets long jobs split their work into named steps with cursors, so interrupted or retried runs
+resume where they stopped instead of starting over.
+
+## Requirements
+
+### Requirement: Named steps
+A job that declares `steps:` SHALL receive a `Steps` object. Completed steps SHALL be skipped
+when the job runs again.
+
+#### Scenario: Retrying after the second step fails
+- **WHEN** a job with steps `download`, `process` and `finish` fails during `process` and is
+  retried
+- **THEN** `download` is skipped on the retry
+
+### Requirement: Cursors and checkpoints
+Inside a step, `advance!(value)` SHALL save the cursor. An unfinished step SHALL resume with
+`step.cursor` set to the last saved value.
+
+#### Scenario: Resuming a row import
+- **WHEN** a step advances through rows 1–500, and the run is interrupted
+- **THEN** the next run's `step.cursor` is 500
+
+### Requirement: Pausing when a worker stops
+If the worker is stopping when the job reaches a checkpoint, the job SHALL be enqueued again
+without using up an attempt.
+
+#### Scenario: A deploy during an import
+- **WHEN** a worker receives TERM while a resumable job is advancing
+- **THEN** the job pauses at its next checkpoint, and its attempts are unchanged
+
+### Requirement: Progress survives retries
+A retried job SHALL keep its recorded step progress.
+
+#### Scenario: A retry after an error
+- **WHEN** a resumable job raises after completing two steps
+- **THEN** the retry starts at the third step
+
+### Requirement: Not with transactional jobs
+A transactional job that declares `steps:` SHALL fail with a configuration error, because rolling
+back would undo recorded progress.
+
+#### Scenario: Combining the two
+- **WHEN** a job with `transactional: true` runs with `steps:`
+- **THEN** it fails with a configuration error explaining the conflict

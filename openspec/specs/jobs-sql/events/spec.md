@@ -1,0 +1,18 @@
+# jobs-sql/events Specification
+
+## Purpose
+
+Lists the events the SQL backend publishes in addition to the core job events.
+
+## Requirements
+
+### Requirement: Backend events
+The backend SHALL register these events when the provider starts and publish them:
+- `mankai.jobs.sql.claim`, `.release_claims` (`process_id:`, `size:`)
+- `.fail_claims` (`size:`, `error:`), `.dispatch_scheduled`, `.prune_processes`,
+  `.apply_retention` (`size:`)
+- `.enqueue_recurring` (`task:`, `run_at:`, `enqueued:`), `.output_dropped` (`job:`, `id:`, `bytes:`)
+
+#### Scenario: Watching claims
+- **WHEN** a worker claims 3 jobs
+- **THEN** `mankai.jobs.sql.claim` is published with its process id and `size: 3`
