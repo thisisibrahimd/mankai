@@ -2,6 +2,7 @@
 
 source "https://rubygems.org"
 
+gem "mankai-id", path: "gems/mankai-id"
 gem "mankai-jobs", path: "gems/mankai-jobs"
 gem "mankai-jobs-sql", path: "gems/mankai-jobs-sql"
 gem "mankai-cache", path: "gems/mankai-cache"

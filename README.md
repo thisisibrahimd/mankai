@@ -138,10 +138,11 @@ To add the cache or WebSockets, and to prepare MySQL, MariaDB, or SQLite, see
 
 ## What's in this repository
 
-The repository contains six gems and a demo app:
+The repository contains seven gems and a demo app:
 
 | Path | Contents |
 |---|---|
+| [`gems/mankai-id`](gems/mankai-id) | Lowercase ULIDs and prefixed ids: generation, parsing, and binary conversion, with no Hanami dependency. |
 | [`gems/mankai-jobs`](gems/mankai-jobs) | Background jobs: define, enqueue, retry, and schedule jobs, with memory, inline, and async backends, test helpers, and the `hanami jobs` commands. |
 | [`gems/mankai-jobs-sql`](gems/mankai-jobs-sql) | A SQL backend that stores jobs in your database and runs them in separate worker processes. |
 | [`gems/mankai-cache`](gems/mankai-cache) | A cache component and the `cache` view helper, with memory, file, and null stores. |

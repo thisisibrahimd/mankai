@@ -43,6 +43,7 @@ nav = [
     ] },
   ] },
   { "Reference" = [
+    { "mankai-id" = "reference/id/index.md" },
     { "mankai-jobs" = "reference/jobs/index.md" },
     { "mankai-jobs-sql" = "reference/jobs-sql/index.md" },
     { "mankai-cache" = "reference/cache/index.md" },
@@ -53,6 +54,7 @@ nav = [
   ] },
   { "Explanation" = [
     { "Core concepts" = "explanation/concepts.md" },
+    { "How ids work" = "explanation/ids.md" },
     { "How jobs work" = "explanation/jobs.md" },
     { "How the cache works" = "explanation/cache.md" },
     { "How WebSockets work" = "explanation/websockets.md" },

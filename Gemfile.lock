@@ -14,6 +14,13 @@ PATH
       zeitwerk (~> 2.6)
 
 PATH
+  remote: gems/mankai-id
+  specs:
+    mankai-id (0.1.0)
+      dry-monads (~> 1.6)
+      zeitwerk (~> 2.6)
+
+PATH
   remote: gems/mankai-jobs-sql
   specs:
     mankai-jobs-sql (0.1.0)
@@ -257,6 +264,7 @@ DEPENDENCIES
   dry-operation (>= 1.0)
   mankai-cache!
   mankai-cache-sql!
+  mankai-id!
   mankai-jobs!
   mankai-jobs-sql!
   mankai-sockets!
@@ -300,6 +308,7 @@ CHECKSUMS
   logger (1.7.0) sha256=196edec7cc44b66cfb40f9755ce11b392f21f7967696af15d274dde7edff0203
   mankai-cache (0.1.0)
   mankai-cache-sql (0.1.0)
+  mankai-id (0.1.0)
   mankai-jobs (0.1.0)
   mankai-jobs-sql (0.1.0)
   mankai-sockets (0.1.0)
