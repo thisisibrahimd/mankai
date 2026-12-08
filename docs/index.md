@@ -52,11 +52,13 @@ Each feature comes as a pair of gems. The *core gem* (`mankai-jobs`, `mankai-cac
 `mankai-sockets`) provides the feature's API, its Hanami provider, and lightweight backends that
 keep data in memory or in files. The *SQL gem* (the core gem's name plus `-sql`) adds a backend or
 store that keeps data in your app's database, so several processes and servers can share it.
+mankai-id stands alone: it generates and parses ids, and has no Hanami dependency.
 
-The following table lists the six gems:
+The following table lists the seven gems:
 
 | Gem | What it does |
 |---|---|
+| [`mankai-id`](reference/id/index.md) | Generates and parses lowercase ULIDs and prefixed ids, such as `run_01m97z4a80cvee2qxk7qncpq03`. |
 | [`mankai-jobs`](reference/jobs/index.md) | Runs work outside the request: define jobs, enqueue them, retry failures, and schedule recurring tasks. |
 | [`mankai-jobs-sql`](reference/jobs-sql/index.md) | Stores jobs in your database and runs them in separate worker processes. |
 | [`mankai-cache`](reference/cache/index.md) | Stores expensive results and view fragments under a key, in memory or in files. |

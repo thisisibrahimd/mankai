@@ -1,0 +1,3 @@
+kind: Added
+body: Add `mankai-id` with lowercase ULIDs, prefixed id types, deterministic generation, parsing and binary conversion.
+time: 2026-12-07T14:16:58.28434-05:00

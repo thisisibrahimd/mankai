@@ -6,7 +6,7 @@ version.
 
 ## Ruby
 
-All six gems require Ruby 3.3 or later. CI runs every test suite on Ruby 4.0 and 3.4.
+All seven gems require Ruby 3.3 or later. CI runs every test suite on Ruby 4.0 and 3.4.
 
 ## Hanami
 

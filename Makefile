@@ -7,7 +7,7 @@ SHELL := /bin/bash
 BUNDLE ?= bundle
 GEM ?= gem
 PKG_DIR ?= pkg
-GEMS ?= mankai-jobs mankai-jobs-sql mankai-cache mankai-cache-sql mankai-sockets mankai-sockets-sql
+GEMS ?= mankai-id mankai-jobs mankai-jobs-sql mankai-cache mankai-cache-sql mankai-sockets mankai-sockets-sql
 
 # The first rule is make's default goal, so it must come before the included task files.
 default: help

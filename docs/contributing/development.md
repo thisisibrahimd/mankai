@@ -4,8 +4,8 @@ This page is for contributors who change, test, or release the Mankai gems. It s
 up the repository, run the tests and linters, build these docs, add a changelog entry, and release a
 gem. For the contribution workflow and pull request rules, see [Contribute](index.md).
 
-The repository holds six gems in `gems/`, a separate Hanami demo app in `examples/demo_app`, and
-this documentation site in `docs/`. One root `Gemfile` loads all six gems from their directories;
+The repository holds seven gems in `gems/`, a separate Hanami demo app in `examples/demo_app`, and
+this documentation site in `docs/`. One root `Gemfile` loads all seven gems from their directories;
 the gems have no Gemfiles of their own.
 
 Every task is a `make` target. To list them, run `make`. Pass settings as `make` arguments, for
@@ -35,6 +35,7 @@ Each gem also has its own target. The following table lists the test targets:
 
 | Target | Runs |
 |---|---|
+| `make test/id` | The `mankai-id` specs |
 | `make test/jobs` | The `mankai-jobs` specs |
 | `make test/jobs-sql` | The `mankai-jobs-sql` specs, on `DATABASE_URL` (default: SQLite) |
 | `make test/cache` | The `mankai-cache` specs |

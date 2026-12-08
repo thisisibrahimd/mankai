@@ -46,7 +46,7 @@ gems.
 
 ## Add the gems
 
-1. Add the gems for your features to your `Gemfile`. The following sample adds all six:
+1. Add the gems for your features to your `Gemfile`. The following sample adds the gems for all three features:
 
     ```ruby
     # Jobs
