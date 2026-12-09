@@ -16,12 +16,15 @@ module Mankai
           # @param boot_timeout [Numeric] seconds a child has to register itself before it is killed
           #   and replaced (e.g. stuck loading the app)
           # @param on_error [#call] logs an exception
+          # @param databases [Array<Sequel::Database>] disconnected before every fork (default: the
+          #   store's database)
           #
           # @api private
           # @since 0.1.0
-          def initialize(build:, store:, logger:, on_error:, boot_timeout:)
+          def initialize(build:, store:, logger:, on_error:, boot_timeout:, databases: [store.db])
             @build = build
             @store = store
+            @databases = databases
             @logger = logger
             @on_error = on_error
             @boot_timeout = boot_timeout
@@ -38,8 +41,9 @@ module Mankai
           # @api private
           # @since 0.1.0
           def start(spec, supervisor_id:)
-            # Children must open their own connections; never share sockets across fork.
-            @store.db.disconnect
+            # Children must open their own connections; never share sockets across fork. That covers
+            # the app's database too, not only the polling pool: jobs in the child use the app's.
+            @databases.each(&:disconnect)
             pid = fork { run_child(spec, supervisor_id) }
             @children[pid] = spec
             @booting[pid] = monotonic

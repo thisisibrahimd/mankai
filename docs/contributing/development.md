@@ -154,7 +154,7 @@ The workflows live in `.github/workflows/`:
 - `test.yml` runs `make test/all` on Ruby 4.0.10 and 3.4.13, builds every gem, and runs the demo
   app's specs against a PostgreSQL service container.
 - `db-matrix.yml` runs the SQL gems on every database in the matrix every night, when you start it
-  by hand, or when a pull request has the `full-db-matrix` label.
+  by hand, or when a pull request has the `ci:databases` label.
 - `docs.yml` builds the docs site with `make docs/build` on pull requests. On pushes to `main`, it
   also deploys the site to GitHub Pages.
 - `release.yml` publishes a gem when you push its release tag.

@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'Forked jobs processes no longer inherit open connections to the app''s database. With `silence_polling` (the default), the supervisor disconnected only its polling pool before forking, so workers could share the app''s connection: on SQLite the sqlite3 gem closed it with a warning, and on PostgreSQL or MySQL several workers could use one socket.'
+time: 2026-12-08T11:04:32.870657-05:00
