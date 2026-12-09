@@ -17,7 +17,7 @@ permissions:
 jobs:
   prepare:
     name: Prepare matrix
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-db-matrix')
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:databases')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -34,7 +34,7 @@ jobs:
 
   sqlite:
     name: SQLite
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-db-matrix')
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:databases')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -55,7 +55,7 @@ jobs:
   sql:
     name: ${{ matrix.name }}
     needs: prepare
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-db-matrix')
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:databases')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
