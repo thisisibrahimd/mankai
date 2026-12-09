@@ -24,12 +24,15 @@ module Mankai
 
         # @param fork_boot_timeout [Numeric] seconds a forked child has to register itself before
         #   it is killed and replaced (e.g. stuck loading the app)
+        # @param databases [Array<Sequel::Database>, nil] every database to disconnect before a
+        #   fork, so no child inherits an open connection (default: the store's database)
         #
         # @api private
         # @since 0.1.0
         def initialize(specs:, build:, mode: :fork, shutdown_timeout: 5, alive_threshold: 300, fork_boot_timeout: 300,
-                       **)
+                       databases: nil, **)
           super(**)
+          @databases = (databases || [store.db]).uniq(&:object_id)
           raise ConfigurationError, "mode must be :fork or :async" unless %i[fork async].include?(mode)
           raise ConfigurationError, "no processes to supervise" if specs.empty?
 
@@ -117,7 +120,8 @@ module Mankai
         def children_for(mode, build, boot_timeout)
           if mode == :fork
             ForkedChildren.new(
-              build: build, store: store, logger: logger, on_error: method(:log_error), boot_timeout: boot_timeout
+              build: build, store: store, databases: @databases, logger: logger, on_error: method(:log_error),
+              boot_timeout: boot_timeout
             )
           else
             ThreadedChildren.new(build: build, logger: logger, on_error: method(:log_error))

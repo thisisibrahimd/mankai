@@ -268,10 +268,12 @@ RSpec.describe "SQL backend edge cases" do
 
     it "makes its own polling pool wait for locks without stalling other threads",
       if: DATABASE_URL.start_with?("sqlite") do
-      copy = Mankai::Jobs::SQL::Factory.quiet_copy(Sequel.connect(DATABASE_URL))
+      source = Sequel.connect(DATABASE_URL)
+      copy = Mankai::Jobs::SQL::Factory.quiet_copy(source)
       expect(copy.opts[:after_connect]).to be(Mankai::Jobs::SQL::Factory::SQLITE_BUSY_HANDLER)
     ensure
       copy&.disconnect
+      source&.disconnect
     end
   end
 

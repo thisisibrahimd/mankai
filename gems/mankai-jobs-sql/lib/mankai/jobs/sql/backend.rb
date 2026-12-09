@@ -80,7 +80,7 @@ module Mankai
             shutdown_timeout: options[:shutdown_timeout], alive_threshold: options[:alive_threshold],
             fork_boot_timeout: options[:fork_boot_timeout],
             store: process_store, logger: @logger, heartbeat_interval: options[:heartbeat_interval],
-            hooks: options[:hooks]
+            hooks: options[:hooks], databases: [store.db, process_store.db]
           )
         end
 
