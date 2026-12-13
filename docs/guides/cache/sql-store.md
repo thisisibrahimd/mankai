@@ -125,7 +125,8 @@ In the test environment, Hanami adds `_test` to the database names in these URLs
 ## Tune expiry
 
 The store deletes old entries in passes. After every `expiry_batch_size / 2` writes, a pass
-examines the oldest `expiry_batch_size` entries and deletes them by age or by the table's size.
+examines `expiry_batch_size` entries and deletes them by age or by the table's size. Passes walk the
+whole table, so an old entry is deleted within about as many writes as the table has entries.
 Adjust the options as follows:
 
 - Set `max_age` at least as long as your longest `expires_in`. `max_age` counts from an entry's last
@@ -134,9 +135,6 @@ Adjust the options as follows:
   space, set `max_age: nil` together with `max_entries` or `max_size`.
 - To cap the table, set `max_entries` or `max_size` (in bytes). The store estimates both, so the
   table stays near, not exactly at, the limit.
-- If a few keys are rewritten very often, such as counters, set `max_entries` or `max_size`, or
-  raise `expiry_batch_size` above the number of those keys. Otherwise, they can fill every pass and
-  stop expiry by age.
 - To run expiry in the writing thread instead of a background thread, set `expiry: :inline`.
 
 The following store keeps entries for at most 30 days and caps the table at about 500 MB:

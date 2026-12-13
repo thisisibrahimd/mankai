@@ -101,7 +101,7 @@ mankai-cache-sql doesn't change your connection settings. If a SQLite connection
 | `max_age` | `14 * 86_400` (two weeks) | The maximum age of an entry, in seconds since its last write. Expiry deletes older entries regardless of their `expires_in`. If `nil`, entries stay until `max_entries` or `max_size` requires room. |
 | `max_entries` | `nil` | The approximate maximum number of entries. If `nil`, there's no limit. |
 | `max_size` | `nil` | The approximate maximum number of bytes of keys and values. If `nil`, there's no limit. |
-| `expiry_batch_size` | `100` | The number of oldest entries that each expiry pass examines. A pass runs every `expiry_batch_size / 2` writes. |
+| `expiry_batch_size` | `100` | The number of entries that each expiry pass examines. A pass runs every `expiry_batch_size / 2` writes. |
 | `expiry` | `:thread` | Where expiry passes run: `:thread` runs them in a background thread, and `:inline` runs them in the writing thread. |
 | `clock` | `-> { Time.now }` | An object whose `call` returns the current `Time`. The store uses it for `created_at` and `max_age`. |
 | `on_error` | Prints a warning to standard error | An object whose `call` receives each error that a background expiry pass raises. |
@@ -121,12 +121,9 @@ The following caveats apply to expiry:
   as long as your longest `expires_in`, or set it to `nil`.
 - The cache checks `expires_in` when it reads. An expired entry stays in the table until an expiry
   pass deletes it by age or size.
-- A pass examines only the oldest `expiry_batch_size` entries, ordered by row ID. An overwritten
-  entry keeps its row ID, so keys that are rewritten often (*hot keys*), such as a counter or a
-  popular fragment, stay at the front with a recent `created_at`. If the whole batch is hot keys,
-  passes delete nothing by age. Entries behind them are deleted only after `max_entries` or
-  `max_size` is reached. If you have a few hot keys, set `max_entries` or `max_size`, or raise
-  `expiry_batch_size` above the number of hot keys.
+- An entry older than `max_age` is deleted when a pass reaches it. Passes walk the table by row
+  ID, `expiry_batch_size` entries at a time, so a full walk takes about as many writes as the
+  table has entries.
 - With `max_entries` or `max_size`, a key that was first written long ago might be deleted before
   newer keys, even if it was overwritten recently.
 
@@ -151,16 +148,22 @@ The store works as follows:
   PostgreSQL and SQLite, and `ON DUPLICATE KEY` on MySQL and MariaDB.
 - **Increments.** `increment` locks the row with `FOR UPDATE`, or with an immediate transaction on
   SQLite. If there's no row yet and another process inserts one first, the increment retries on
-  top of that row.
+  top of that row. If the database aborts the transaction as a deadlock, as MySQL and MariaDB do
+  when two first increments of a key race, the increment retries up to 10 times. Inside your own
+  transaction, it raises the deadlock instead, because the database rolled back your work too.
 - **Expiry.** The store doesn't delete entries when they expire; the cache checks expiry when it
-  reads. Instead, after every `expiry_batch_size / 2` writes, an expiry pass examines the oldest
-  `expiry_batch_size` entries by row ID, so no index on times is needed. If the table is over
-  `max_entries` or `max_size`, the pass deletes all of them. Otherwise, it deletes the ones older
-  than `max_age`. Passes can delete up to twice as fast as entries are written, so the table stays
-  near its limits.
-- **Estimates.** To keep checks cheap on large tables, the store estimates the entry count from the
-  difference between the highest and lowest row ID. It estimates the size from that count and the
-  average size of the newest 1,000 entries.
+  reads. Instead, after every `expiry_batch_size / 2` writes, an expiry pass runs. Passes walk
+  the table by row ID, so no index on times is needed. If the table is over `max_entries` or
+  `max_size`, the pass deletes the oldest `expiry_batch_size` entries. Otherwise, it examines the
+  next `expiry_batch_size` entries after where the previous pass stopped, and deletes the ones
+  older than `max_age`. At the end of the table, the walk starts over from the oldest entry. An
+  overwritten entry keeps its row ID, so walking the table, rather than always examining the
+  oldest entries, keeps keys that are rewritten often from blocking expiry. Passes can delete up
+  to twice as fast as entries are written, so the table stays near its limits.
+- **Estimates.** To keep checks cheap on large tables, the store estimates the entry count from
+  the newest 1,000 entries: it multiplies the difference between the highest and lowest row ID by
+  the share of row IDs in that sample that are still in use, because upserts and deletes leave
+  row IDs unused. It estimates the size from that count and the sample's average size.
 
 `cache.cleanup` runs an expiry pass immediately. With `expiry: :thread`, `cache.close` waits for a
 running pass. The provider calls `close` when it stops.

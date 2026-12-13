@@ -41,6 +41,43 @@ RSpec.describe Mankai::Cache::SQL::Store do
     expect(store.read("n")).to eq("100")
   end
 
+  it "increments new keys safely when the first increments race" do
+    stores = 4.times.map { described_class.new(db: DB, expiry: :inline) }
+    20.times do |i|
+      gate = Queue.new
+      threads = stores.map do |each_store|
+        Thread.new do
+          gate.pop
+          each_store.update("race#{i}") { |data| [(Integer(data || "0") + 1).to_s, nil] }
+        end
+      end
+      stores.size.times { gate << true }
+      threads.each(&:join)
+    end
+    expect(20.times.map { |i| store.read("race#{i}") }).to all(eq("4"))
+  end
+
+  it "retries an update that the database aborted as a deadlock" do
+    calls = 0
+    allow(store).to receive(:update_once).and_wrap_original do |original, *args, &block|
+      calls += 1
+      raise Sequel::SerializationFailure, "Deadlock found" if calls == 1
+
+      original.call(*args, &block)
+    end
+    store.update("n") { |data| [(Integer(data || "0") + 1).to_s, nil] }
+    expect(store.read("n")).to eq("1")
+    expect(calls).to eq(2)
+  end
+
+  it "raises a deadlock inside the caller's transaction instead of retrying" do
+    allow(store).to receive(:update_once).and_raise(Sequel::SerializationFailure, "Deadlock found")
+    expect do
+      DB.transaction { store.update("n") { |data| [data, nil] } }
+    end.to raise_error(Sequel::SerializationFailure)
+    expect(store).to have_received(:update_once).once
+  end
+
   it "works behind a cache" do
     cache = Mankai::Cache.new(store: store, clock: clock)
     expect(cache.fetch(["book", 1], expires_in: 60) { |_key| {title: "Dune"} }).to eq(title: "Dune")
@@ -87,6 +124,28 @@ RSpec.describe Mankai::Cache::SQL::Store do
       store = described_class.new(db: DB, expiry: :inline, clock: clock, max_size: 500, expiry_batch_size: 4)
       fill(store, 12, size: 96)
       expect(entries.sum(:byte_size)).to be <= 800
+    end
+
+    it "reaches old entries behind hot keys that keep the oldest ids" do
+      store = described_class.new(db: DB, expiry: :inline, clock: clock, max_age: 60, expiry_batch_size: 4)
+      fill(store, 4) # hot keys: the oldest ids
+      4.times { |i| store.write("cold#{i}", "x", expires_at: nil) }
+      clock.advance(40)
+      fill(store, 4) # rewritten while young, so they keep the oldest ids
+      clock.advance(30) # the cold keys are now past max_age; the hot keys aren't
+
+      3.times { store.cleanup }
+      expect(entries.select_map(:key)).to match_array(%w[key0 key1 key2 key3])
+    end
+
+    it "counts entries by the ids in use, when upserts and deletes leave ids unused" do
+      store = described_class.new(db: DB, expiry: :inline, clock: clock, max_age: nil, max_entries: 50,
+        expiry_batch_size: 1000)
+      5.times { fill(store, 20) }
+      store.delete("key0")
+      store.write("new", "x", expires_at: nil)
+      expect(store.expiry.estimated_entries).to eq(20)
+      expect(store.expiry).not_to be_over_limits
     end
 
     it "keeps everything without limits or max_age" do

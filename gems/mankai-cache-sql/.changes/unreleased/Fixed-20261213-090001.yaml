@@ -1,0 +1,3 @@
+kind: Fixed
+body: Estimate the entry count from the row IDs in use. Upserts and deletes leave row IDs unused, so the estimate grew with every overwrite and `max_entries` or `max_size` evicted entries far below the limit.
+time: 2026-12-13T09:00:01.000000-05:00
