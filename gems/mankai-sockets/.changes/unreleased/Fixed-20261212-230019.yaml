@@ -1,0 +1,3 @@
+kind: Fixed
+body: Tell the session when a slow consumer is disconnected, so its subscriptions and connection slot are released at once instead of at the idle timeout.
+time: 2026-12-12T23:00:19.518606-05:00

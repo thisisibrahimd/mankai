@@ -1,0 +1,3 @@
+kind: Security
+body: Close connections that never send `hello` after `hello_timeout`; they were never checked, so unauthenticated clients could hold sockets open.
+time: 2026-12-12T23:00:19.502098-05:00
