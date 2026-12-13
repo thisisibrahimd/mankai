@@ -59,6 +59,18 @@ module Mankai
         Execution.new(runner: self, envelope: envelope, interrupted: interrupted).call
       end
 
+      # The outcome for a job whose run was lost with its process (a WorkerLostError, recorded by
+      # another process). The job doesn't run: `error` goes through its retry rules as if the job
+      # had raised it, and the usual events, error reporter and after_discard callbacks follow.
+      #
+      # @param error [Exception] what to record, usually a WorkerLostError
+      # @return [Outcome]
+      # @api public
+      # @since 0.1.0
+      def recover(envelope, error)
+        Execution.new(runner: self, envelope: envelope, interrupted: NEVER).recover(error)
+      end
+
       # Whether the job for an envelope asked to finish inside its own transaction (backends that
       # support it check this before running the job).
       #

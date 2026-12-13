@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`Enqueuer#call` and `#call_many` return a Result as documented when callbacks raise. An error in a `before_enqueue` callback or enqueue middleware returns `Failure[:callback_error, exception]`. An error in an `after_enqueue` callback, which runs after the job is stored, is logged and passed to the `error_reporter` with `status: :enqueued` instead of raising, so callers no longer retry and enqueue the job twice. The `error_reporter` now always receives an exception: returned Failures and invalid arguments arrive as a `Mankai::Jobs::JobFailedError` instead of an `ErrorInfo`.'
+time: 2026-12-12T14:00:00.000000-05:00

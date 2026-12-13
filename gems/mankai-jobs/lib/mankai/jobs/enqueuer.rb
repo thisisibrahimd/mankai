@@ -12,7 +12,9 @@ module Mankai
     #
     # Before a job is pushed, its `before_enqueue` callbacks run, then the enqueue middleware.
     # Each may cancel the enqueue by returning a Failure, or return a changed Envelope (to add
-    # metadata, say). After a successful push, the job's `after_enqueue` callbacks run.
+    # metadata, say). One that raises cancels the enqueue too. After a successful push, the job's
+    # `after_enqueue` callbacks run; the job is stored by then, so one that raises is logged and
+    # reported, and the enqueue still succeeds.
     #
     # Returns a Result rather than raising, so callers decide what an enqueue failure means.
     #
@@ -21,22 +23,28 @@ module Mankai
     class Enqueuer
       include Dry::Monads[:result]
 
-      attr_reader :builder, :backend, :middleware, :instrumenter
+      attr_reader :builder, :backend, :middleware, :instrumenter, :error_reporter, :logger
 
       # @param middleware [Array<#call>] objects called with an Envelope, returning an Envelope,
       #   a Success(Envelope), or a Failure to cancel
+      # @param error_reporter [#call, nil] called with (error, context Hash) when an after_enqueue
+      #   callback raises
       #
       # @api public
       # @since 0.1.0
-      def initialize(builder:, backend:, middleware: [], instrumenter: Instrumenter::NULL)
+      def initialize(builder:, backend:, middleware: [], instrumenter: Instrumenter::NULL, error_reporter: nil,
+                     logger: nil)
         @builder = builder
         @backend = backend
         @middleware = middleware.to_a.freeze
         @instrumenter = instrumenter
+        @error_reporter = error_reporter
+        @logger = logger
       end
 
       # @return [Dry::Monads::Result] Success(Envelope), or Failure (see EnvelopeBuilder#call),
       #   Failure[:cancelled, value] when a callback or middleware cancelled it,
+      #   Failure[:callback_error, exception] when a before_enqueue callback or middleware raised,
       #   Failure[:duplicate, existing_job_id] when a unique job like it already exists, or
       #   Failure[:backend_error, exception] when the backend raised
       #
@@ -95,6 +103,9 @@ module Mankai
         steps.reduce(Success(envelope)) do |result, step|
           result.bind do |current|
             outcome = step.call(current)
+          rescue StandardError => exception
+            Failure[:callback_error, exception]
+          else
             case outcome
             when Dry::Monads::Result::Failure then Failure[:cancelled, outcome.failure]
             when Dry::Monads::Result::Success then outcome.value!.is_a?(Envelope) ? outcome : Success(current)
@@ -108,8 +119,23 @@ module Mankai
       # @api private
       # @since 0.1.0
       def after_enqueue(job, envelope)
-        job.class.callbacks(:after_enqueue).each { |callback| callback.call(job, envelope) }
+        job.class.callbacks(:after_enqueue).each do |callback|
+          callback.call(job, envelope)
+        rescue StandardError => exception
+          report_after_enqueue(envelope, exception)
+        end
         envelope
+      end
+
+      # The job is already stored: raising now would make callers retry and enqueue it twice.
+      #
+      # @api private
+      # @since 0.1.0
+      def report_after_enqueue(envelope, error)
+        logger&.error("[mankai-jobs] after_enqueue for #{envelope.job} failed: #{error.class}: #{error.message}")
+        error_reporter&.call(error, job: envelope.job, id: envelope.id, attempts: 0, status: :enqueued)
+      rescue StandardError => exception
+        logger&.error("[mankai-jobs] error reporter failed: #{exception.class}: #{exception.message}")
       end
 
       # @api private

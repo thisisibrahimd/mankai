@@ -149,7 +149,8 @@ module Mankai
         runner = build_runner(perform_middleware)
         backend = build_backend(build_context(builder, runner))
         enqueuer = Enqueuer.new(
-          builder: builder, backend: backend, middleware: enqueue_middleware, instrumenter: jobs_instrumenter
+          builder: builder, backend: backend, middleware: enqueue_middleware, instrumenter: jobs_instrumenter,
+          error_reporter: config.error_reporter, logger: jobs_logger
         )
 
         register "registry", jobs_registry

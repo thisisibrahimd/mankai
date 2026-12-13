@@ -63,26 +63,34 @@ module Mankai
       end
     end
 
-    # Recorded for a job whose worker process exited while running it. Like the two errors below,
-    # it is never raised inside a job: a different process records it after the fact.
+    # Base class for errors recorded for a job whose run was lost with its process. They are never
+    # raised inside a job: a different process records them after the fact, through the job's retry
+    # rules, so `retry_on WorkerLostError` (or one subclass) retries such jobs.
     #
     # @api public
     # @since 0.1.0
-    class ProcessExitError < Error
+    class WorkerLostError < Error
+    end
+
+    # Recorded for a job whose worker process exited while running it.
+    #
+    # @api public
+    # @since 0.1.0
+    class ProcessExitError < WorkerLostError
     end
 
     # Recorded for a job whose process stopped sending heartbeats.
     #
     # @api public
     # @since 0.1.0
-    class ProcessPrunedError < Error
+    class ProcessPrunedError < WorkerLostError
     end
 
     # Recorded for a job claimed by a process that no longer exists.
     #
     # @api public
     # @since 0.1.0
-    class ProcessMissingError < Error
+    class ProcessMissingError < WorkerLostError
     end
   end
 end

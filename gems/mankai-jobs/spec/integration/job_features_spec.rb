@@ -105,6 +105,18 @@ RSpec.describe "job features" do
       expect(reported).to be_empty
     end
 
+    it "reports a returned Failure as a JobFailedError" do
+      errors = []
+      failing = Class.new(Mankai::Jobs::Job) { define_method(:call) { |**| Failure(:nope) } }
+      s = stack({"jobs.f" => failing.new}, error_reporter: ->(error, _context) { errors << error })
+      s.enqueuer.call("jobs.f", {})
+      s.backend.drain
+
+      expect(errors.size).to eq(1)
+      expect(errors.first).to be_a(Mankai::Jobs::JobFailedError)
+      expect(errors.first.outcome.error.message).to eq(":nope")
+    end
+
     it "falls back to max_attempts for unmatched errors, and reports the final failure" do
       expect(run("other").map(&:status)).to eq([:failed])
       expect(reported).to eq([["RuntimeError", :failed]])

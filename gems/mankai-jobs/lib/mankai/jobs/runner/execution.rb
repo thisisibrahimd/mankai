@@ -35,6 +35,26 @@ module Mankai
           outcome
         end
 
+        # Decides the outcome of a run lost with its process, without running the job: `error` is
+        # handled as if the job had raised it, so retry rules, events, the error reporter and
+        # after_discard callbacks apply.
+        #
+        # @return [Outcome]
+        #
+        # @api private
+        # @since 0.1.0
+        def recover(error)
+          outcome =
+            begin
+              @job = @runner.registry.fetch(envelope.job)
+              outcome_for(error)
+            rescue UnknownJobError, ConfigurationError
+              final_failure(error)
+            end
+          finish(outcome)
+          outcome
+        end
+
         private
 
         # @api private
@@ -43,16 +63,30 @@ module Mankai
           prepare || run
         rescue UnknownJobError, ConfigurationError => exception
           # Nothing to retry: the code for this job is gone, was never allowed, or is set up wrong.
-          @raw_error = exception
-          Outcome.failed(envelope, ErrorInfo.from_exception(exception))
+          final_failure(exception)
         rescue Exception => exception # rubocop:disable Lint/RescueException
           # Anything else a job raises is the job's failure, including SystemStackError, ScriptErrors
           # (NotImplementedError) and SystemExit. Letting them escape would kill the worker thread
           # and leave the job claimed with nobody to finish it.
           raise if FATAL.any? { |fatal| exception.is_a?(fatal) }
 
+          outcome_for(exception)
+        end
+
+        # The outcome of a run that raised `exception`: per the retry policy once the job is known.
+        #
+        # @api private
+        # @since 0.1.0
+        def outcome_for(exception)
           @raw_error = exception
           job ? decide(exception: exception) : Outcome.failed(envelope, ErrorInfo.from_exception(exception))
+        end
+
+        # @api private
+        # @since 0.1.0
+        def final_failure(exception)
+          @raw_error = exception
+          Outcome.failed(envelope, ErrorInfo.from_exception(exception))
         end
 
         # Resolves the job, its arguments and its steps.
@@ -269,6 +303,8 @@ module Mankai
           reporter = @runner.error_reporter
           return unless reporter && error
 
+          # Always an exception: a returned Failure or invalid arguments come as a JobFailedError.
+          error = JobFailedError.new(outcome) unless error.is_a?(Exception)
           reporter.call(error, job: envelope.job, id: envelope.id, attempts: envelope.attempts + 1,
             status: outcome.status)
         rescue StandardError => exception
