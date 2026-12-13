@@ -1,0 +1,3 @@
+kind: Fixed
+body: Expire old entries behind keys that are rewritten often. Passes now walk the table instead of examining only the oldest entries, which such keys could fill, stopping expiry by age and letting the table grow without bound.
+time: 2026-12-13T09:00:00.000000-05:00

@@ -3,15 +3,19 @@
 module Mankai
   class Cache
     module SQL
-      # Deletes the oldest entries, a batch at a time.
+      # Deletes entries a batch at a time, walking the table by id so no index on times is needed.
       #
-      # Entries are deleted in insertion order (by id), so no index on expiry times is needed.
-      # From the oldest `batch_size` entries, those older than `max_age` are deleted; when the
-      # table is over `max_entries` or `max_size`, all of them are.
+      # When the table is over `max_entries` or `max_size`, a pass deletes the oldest `batch_size`
+      # entries, whatever their age. Otherwise it deletes those older than `max_age` from the next
+      # `batch_size` entries after where the previous pass stopped, starting over from the oldest
+      # at the end of the table. Overwritten entries keep their id, so a few hot keys among the
+      # oldest ids would stop an expiry that always looked at the oldest entries only; walking the
+      # table reaches every entry in turn.
       #
-      # Counts and sizes are estimates, so that checking them stays cheap on large tables: the
-      # entry count is the span of ids, and the size is that count times the average size of the
-      # newest 1,000 entries.
+      # Counts and sizes are estimates, so that checking them stays cheap on large tables. The
+      # newest 1,000 entries are sampled: the entry count is the span of ids times the share of
+      # ids in the sample that are in use (upserts and deletes leave unused ids behind), and the
+      # size is that count times the sample's average size.
       #
       # @api private
       # @since 0.1.0
@@ -32,6 +36,8 @@ module Mankai
           @max_entries = max_entries
           @max_size = max_size
           @batch_size = batch_size
+          @cursor = 0
+          @mutex = Mutex.new
         end
 
         # @param now [Time]
@@ -40,16 +46,16 @@ module Mankai
         # @api private
         # @since 0.1.0
         def call(now)
-          ids = @dataset.order(:id).limit(batch_size).select_map(:id)
+          if over_limits?
+            ids = @dataset.order(:id).limit(batch_size).select_map(:id)
+            return ids.empty? ? 0 : @dataset.where(id: ids).delete
+          end
+          return 0 unless max_age
+
+          ids = next_batch
           return 0 if ids.empty?
 
-          scope = @dataset.where(id: ids)
-          unless over_limits?
-            return 0 unless max_age
-
-            scope = scope.where(Sequel[:created_at] < now - max_age)
-          end
-          scope.delete
+          @dataset.where(id: ids).where(Sequel[:created_at] < now - max_age).delete
         end
 
         # @api private
@@ -65,15 +71,56 @@ module Mankai
         # @since 0.1.0
         def estimated_entries
           first, last = @dataset.get([Sequel.function(:min, :id).as(:first), Sequel.function(:max, :id).as(:last)])
-          last ? last - first + 1 : 0
+          return 0 unless last
+
+          ((last - first + 1) * density(last)).ceil
         end
 
         # @api private
         # @since 0.1.0
         def estimated_size(entries)
-          sample = @dataset.reverse(:id).limit(SIZE_SAMPLE).select(:byte_size)
-          average = @dataset.db.from(sample.as(:sample)).avg(:byte_size)
+          average = sample_table.avg(:byte_size)
           average ? (average.to_f * entries).to_i : 0
+        end
+
+        private
+
+        # The ids of the next batch_size entries after the cursor, wrapping to the oldest entries
+        # at the end of the table.
+        #
+        # @api private
+        # @since 0.1.0
+        def next_batch
+          @mutex.synchronize do
+            ids = ids_after(@cursor)
+            ids = ids_after(0) if ids.empty? && @cursor.positive?
+            @cursor = ids.size < batch_size ? 0 : ids.last
+            ids
+          end
+        end
+
+        # @api private
+        # @since 0.1.0
+        def ids_after(cursor)
+          @dataset.where(Sequel[:id] > cursor).order(:id).limit(batch_size).select_map(:id)
+        end
+
+        # The share of ids in use among the newest entries.
+        #
+        # @api private
+        # @since 0.1.0
+        def density(last)
+          count, first = sample_table.get([Sequel.function(:count).*.as(:count), Sequel.function(:min, :id).as(:first)])
+          return 1.0 unless first
+
+          count.to_f / (last - first + 1)
+        end
+
+        # @api private
+        # @since 0.1.0
+        def sample_table
+          sample = @dataset.reverse(:id).limit(SIZE_SAMPLE).select(:id, :byte_size)
+          @dataset.db.from(sample.as(:sample))
         end
       end
     end

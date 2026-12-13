@@ -12,8 +12,8 @@ module Mankai
       # read. Writes are upserts.
       #
       # Entries are not deleted when they expire (the cache checks expiry when it reads). Instead,
-      # after every `expiry_batch_size / 2` writes the oldest entries are deleted, a batch at a
-      # time, by age and by the table's size (see Expiry). That runs in a background thread by
+      # after every `expiry_batch_size / 2` writes an expiry pass deletes a batch of entries, by
+      # age and by the table's size (see Expiry). That runs in a background thread by
       # default; `expiry: :inline` runs it in the writing thread instead.
       #
       # An overwritten entry keeps its place in that order, so with `max_entries` or `max_size`
@@ -32,6 +32,13 @@ module Mankai
         # @since 0.1.0
         EXPIRY_MODES = %i[thread inline].freeze
 
+        # How many times #update runs its transaction when the database aborts it as a deadlock
+        # or serialization failure (MySQL and MariaDB do when two first increments of a key race).
+        #
+        # @api private
+        # @since 0.1.0
+        UPDATE_ATTEMPTS = 10
+
         # @api public
         # @since 0.1.0
         attr_reader :db, :table, :expiry
@@ -42,7 +49,7 @@ module Mankai
         #   them until max_entries or max_size needs the room
         # @param max_entries [Integer, nil]
         # @param max_size [Integer, nil] bytes of keys and values
-        # @param expiry_batch_size [Integer] how many of the oldest entries each expiry pass looks at
+        # @param expiry_batch_size [Integer] how many entries each expiry pass looks at
         # @param expiry [:thread, :inline] where expiry passes run
         # @param clock [#call] returns the current Time
         # @param on_error [#call] called with errors raised by a background expiry pass
@@ -126,19 +133,24 @@ module Mankai
         end
 
         # Locks the entry's row while the block runs. When there is no row yet and another process
-        # inserts one first, the block runs again with that process's data.
+        # inserts one first, or the database aborts the transaction as a deadlock, the block runs
+        # again with the current data. Inside a caller's transaction a deadlock is raised instead:
+        # the database has rolled back the caller's work too.
         #
         # @api public
         # @since 0.1.0
-        def update(key)
+        def update(key, &)
           hash = key_hash(key)
-          loop do
-            written = db.transaction(**lock_options) do
-              row = dataset.where(key_hash: hash).for_update.select(:key, :value).first
-              data, = yield(row && same_key?(row, key) ? String.new(row[:value]).b : nil)
-              row ? replace(hash, key, data) : insert(key, data)
-            end
-            break if written
+          attempts = 0
+          retryable = !db.in_transaction?
+          begin
+            attempts += 1
+            nil until update_once(hash, key, &)
+          rescue Sequel::SerializationFailure
+            raise unless retryable && attempts < UPDATE_ATTEMPTS
+
+            sleep(rand * 0.005 * attempts)
+            retry
           end
           wrote(1)
         end
@@ -197,9 +209,25 @@ module Mankai
           }
         end
 
+        # @return [Boolean] false when another process inserted the row first
+        #
+        # @api private
+        # @since 0.1.0
+        def update_once(hash, key)
+          db.transaction(**lock_options) do
+            row = dataset.where(key_hash: hash).for_update.select(:key, :value).first
+            data, = yield(row && same_key?(row, key) ? String.new(row[:value]).b : nil)
+            row ? replace(hash, key, data) : insert(key, data)
+          end
+        end
+
+        # Rows are written in key_hash order, so concurrent writes of the same keys take their
+        # locks in the same order.
+        #
         # @api private
         # @since 0.1.0
         def upsert(rows)
+          rows = rows.sort_by { |row| row[:key_hash] }
           if db.database_type == :mysql
             dataset.on_duplicate_key_update(:key, :value, :byte_size, :created_at).multi_insert(rows)
           else
