@@ -20,7 +20,7 @@ module Mankai
         # @param db [Sequel::Database] the quiet pool
         # @param table [Symbol]
         # @param hashes [#call] returns the stream hashes currently watched
-        # @param streams [#call] maps a hash back to its stream name
+        # @param streams [#call] maps a hash back to the watched stream names with that hash
         # @param on_message [#call] receives a Broadcast
         #
         # @api private
@@ -120,15 +120,15 @@ module Mankai
           end
         end
 
-        # A truncated digest can collide: only deliver when the stored stream name matches the
-        # name the listener subscribed to.
+        # A truncated digest can collide: only deliver when the stored stream name is one of the
+        # watched names with that hash.
         #
         # @api private
         # @since 0.1.0
         def verify_and_deliver(row, hashes)
           hash = row[:stream_hash]
           return unless hashes.include?(hash)
-          return unless @streams.call(hash) == row[:stream]
+          return unless Array(@streams.call(hash)).include?(row[:stream])
 
           @on_message.call(
             Mankai::Sockets::Broadcast.new(stream: row[:stream], id: row[:id], payload: row[:payload])

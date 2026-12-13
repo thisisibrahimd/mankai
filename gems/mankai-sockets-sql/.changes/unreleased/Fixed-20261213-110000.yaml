@@ -1,0 +1,3 @@
+kind: Fixed
+body: Restart the trim thread in a forked process or after it dies. Before, a child process inherited the dead thread and queued trims that never ran, so its messages were never trimmed and the queue grew. A trim is no longer queued while another is waiting.
+time: 2026-12-13T11:00:00.000000-05:00

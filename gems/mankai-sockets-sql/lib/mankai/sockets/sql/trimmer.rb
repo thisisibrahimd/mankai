@@ -21,14 +21,21 @@ module Mankai
           @mode = mode
           @queue = Queue.new
           @thread = nil
+          @pid = nil
         end
 
+        # Starts the trim thread, or restarts it when it died or belongs to a parent process: a
+        # forked child inherits the thread object but not the thread.
+        #
         # @api private
         # @since 0.1.0
         def start
           return unless @mode == :thread
-          return if @thread
+          return if @thread&.alive? && @pid == Process.pid
 
+          # Trims queued in a parent process are its own to run.
+          @queue = Queue.new unless @pid == Process.pid
+          @pid = Process.pid
           @thread = Thread.new do
             loop do
               job = @queue.pop
@@ -50,7 +57,8 @@ module Mankai
             delete_old
           else
             start
-            @queue << -> { delete_old }
+            # One waiting trim is enough: it deletes everything that is old when it runs.
+            @queue << -> { delete_old } if @queue.empty?
           end
         end
 

@@ -29,6 +29,28 @@ RSpec.describe Mankai::Sockets::SQL::Trimmer do
     expect(DB[table].count).to eq(2)
   end
 
+  describe "in thread mode" do
+    let(:mode) { :thread }
+
+    after { trimmer.stop }
+
+    it "restarts a trim thread that died" do
+      trimmer.start
+      trimmer.instance_variable_get(:@thread).kill.join
+      trimmer.call
+      sleep 0.1
+      expect(DB[table].count).to eq(3)
+    end
+
+    it "queues one trim at most while another waits" do
+      gate = Queue.new
+      allow(trimmer).to receive(:delete_old) { gate.pop }
+      5.times { trimmer.call }
+      expect(trimmer.instance_variable_get(:@queue).size).to be <= 1
+      3.times { gate << true }
+    end
+  end
+
   it "works in thread mode" do
     threaded = described_class.new(
       db: DB, table: table, retention: 60, batch_size: 5, clock: clock,

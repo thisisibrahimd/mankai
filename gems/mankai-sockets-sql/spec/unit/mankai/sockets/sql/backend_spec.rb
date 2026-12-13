@@ -47,6 +47,42 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
     backend.stop
   end
 
+  it "delivers to both streams when their hashes collide" do
+    allow(described_class).to receive(:stream_hash).and_return(7)
+    received = []
+    backend.subscribe("chat:1", ->(message) { received << [:one, message.stream] })
+    backend.subscribe("chat:2", ->(message) { received << [:two, message.stream] })
+    backend.start
+    backend.publish("chat:1", "{}")
+    backend.publish("chat:2", "{}")
+    sleep 0.3
+    expect(received).to contain_exactly([:one, "chat:1"], [:two, "chat:2"])
+  ensure
+    backend.stop
+  end
+
+  it "hashes stream names on subscribe, not on every poll" do
+    allow(described_class).to receive(:stream_hash).and_call_original
+    backend.subscribe("chat:1", ->(_message) {})
+    backend.subscribe("chat:2", ->(_message) {})
+    backend.start
+    calls = 0
+    allow(described_class).to receive(:stream_hash) do |name|
+      calls += 1
+      Digest::SHA256.digest(name.to_s).unpack1("q>")
+    end
+    5.times do
+      DB[table].insert(
+        stream_hash: Digest::SHA256.digest("chat:1").unpack1("q>"), stream: "chat:1", payload: "{}",
+        created_at: clock.call
+      )
+    end
+    sleep 0.3
+    expect(calls).to eq(0)
+  ensure
+    backend.stop
+  end
+
   it "never delivers a message published inside a rolled-back transaction" do
     received = []
     backend.subscribe("chat:1", ->(message) { received << message })
