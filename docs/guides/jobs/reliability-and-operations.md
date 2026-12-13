@@ -29,7 +29,8 @@ retry_on :rate_limited, attempts: :unlimited, wait: ->(attempt, _error) { 60 * a
 
 Each rule counts its own attempts, 5 by default. When a rule runs out of attempts, the job fails.
 
-To retry errors that no rule matches, raise `max_attempts`. It counts every run, including the first:
+To retry errors that no rule matches, raise `max_attempts`. It counts every run, including the first
+and including runs that a `retry_on` rule retried:
 
 ```ruby
 config.max_attempts = 5
@@ -41,7 +42,11 @@ config.max_attempts = 5
 don't all retry at the same moment.
 
 The runner checks rules in the following order: `discard_on` rules first, then `retry_on` rules, then
-`max_attempts`.
+`max_attempts`. Among rules of one kind, the first declared rule that matches wins.
+
+Because rule-matched retries count toward `max_attempts`, a job with `config.max_attempts = 3` that
+was retried twice by `retry_on` fails on its next unmatched error without a retry. Set
+`max_attempts` high enough to cover the retries that your rules allow.
 
 ## Discard jobs that can't succeed
 

@@ -145,6 +145,24 @@ send it.
 
 The built-in backends don't store jobs durably, so this guarantee doesn't apply to them.
 
+## Coming from Active Job
+
+mankai-jobs uses some of Active Job's names with different behaviour. Check these when you port a job:
+
+- **Rule order.** Active Job checks `retry_on` and `discard_on` handlers from the last declared to the
+  first, in one list. mankai-jobs checks every `discard_on` rule before any `retry_on` rule, and
+  within each kind the first declared rule wins. A job that relied on a later `retry_on` overriding an
+  earlier `discard_on` is discarded instead.
+- **Attempts.** A `retry_on` rule counts its own attempts, but each retried run also counts toward
+  `max_attempts`, which applies to errors that no rule matches. Its default is 1, not Active Job's 5
+  attempts per `retry_on`.
+- **Continuations.** In Rails 8.1, `step.set!` saves the cursor and checkpoints. In mankai-jobs,
+  `step.set!` only saves the cursor; call `step.advance!` to checkpoint.
+
+For the details, see
+[Retry and discard rules](../reference/jobs/index.md#retry-and-discard-rules) and
+[Resumable jobs](../reference/jobs/index.md#resumable-jobs) in the mankai-jobs reference.
+
 ## What's next
 
 - [Define and enqueue jobs](../guides/jobs/defining-and-enqueuing.md): job classes, arguments, and
