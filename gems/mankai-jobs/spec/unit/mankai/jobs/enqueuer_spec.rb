@@ -93,6 +93,31 @@ RSpec.describe Mankai::Jobs::Enqueuer do
     expect(result.failure.last).to be_a(IOError)
   end
 
+  it "turns an error raised by a before_enqueue callback or middleware into a failure, storing nothing" do
+    welcome_job.before_enqueue { |_envelope| raise KeyError, "no tenant" }
+    result = enqueuer.call("jobs.welcome", {user_id: 1})
+    expect(result.failure.first).to eq(:callback_error)
+    expect(result.failure.last).to be_a(KeyError)
+
+    failing = described_class.new(builder: builder, backend: backend, middleware: [->(_envelope) { raise IOError }])
+    expect(failing.call("jobs.limited", {account_id: 1}).failure.first).to eq(:callback_error)
+    expect(backend.enqueued).to be_empty
+  end
+
+  it "logs and reports an error raised by after_enqueue, and still succeeds" do
+    reports = []
+    logger = instance_double(Logger, error: nil)
+    welcome_job.after_enqueue { |_envelope| raise KeyError, "late" }
+    enqueuer = described_class.new(builder: builder, backend: backend, logger: logger,
+      error_reporter: ->(error, **context) { reports << [error.class, context] })
+
+    result = enqueuer.call("jobs.welcome", {user_id: 1})
+    expect(result).to be_success
+    expect(backend.enqueued).to eq([result.value!])
+    expect(reports).to eq([[KeyError, {job: "jobs.welcome", id: "uuid-1", attempts: 0, status: :enqueued}]])
+    expect(logger).to have_received(:error).with(/after_enqueue for jobs.welcome failed: KeyError: late/)
+  end
+
   describe "#call_many" do
     it "pushes all envelopes, or nothing if one is invalid" do
       expect(enqueuer.call_many([["jobs.welcome", {user_id: 1}],

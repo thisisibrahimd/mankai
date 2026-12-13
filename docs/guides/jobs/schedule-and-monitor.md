@@ -125,16 +125,18 @@ The `after(:start)` block runs wherever the provider starts: in the web process,
 you first use a `queue.` component, and in `hanami jobs start`, with or without `--prepare`. To
 subscribe from another provider, call `target.start(:queue)` in that provider's `start` step first.
 
-Jobs that fail because their worker crashed don't publish `mankai.jobs.fail`. To hear about them,
-subscribe to `mankai.jobs.sql.fail_claims` the same way. For every event and its payload, see
+Jobs whose worker crashed publish `mankai.jobs.retry` or `mankai.jobs.fail` like other jobs. To
+hear about every lost job, retried or not, subscribe to `mankai.jobs.sql.rescue_claims` the same way.
+For every event and its payload, see
 [Events](../../reference/jobs/index.md#events) in the mankai-jobs reference and
 [Events](../../reference/jobs-sql/index.md#events) in the mankai-jobs-sql reference.
 
 ## Report job errors
 
-To send job errors to an error tracker, set `config.error_reporter` to a callable. The runner calls it
-with the error and a context hash when a job fails permanently, or when a rule with `report: true`
-matches. The following setting sends errors to an error tracker. Replace `ErrorTracker` with your
+To send job errors to an error tracker, set `config.error_reporter` to a callable. It's called with
+the error and a context hash when a job fails permanently, when a rule with `report: true` matches,
+or when an `after_enqueue` callback raises. The error is always an exception: a job that returns a
+`Failure` arrives as a `Mankai::Jobs::JobFailedError`. The following setting sends errors to an error tracker. Replace `ErrorTracker` with your
 tracker's client:
 
 ```ruby

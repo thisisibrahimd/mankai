@@ -72,7 +72,7 @@ module Mankai
         # @since 0.1.0
         def boot
           super
-          store.fail_orphaned_claims
+          store.rescue_orphaned_claims
           store.processes.prune(alive_threshold: @alive_threshold, excluding: id)
           @maintenance = Runtime::Timer.new(@heartbeat_interval, on_error: method(:log_error)) {
             store.processes.prune(alive_threshold: @alive_threshold, excluding: id)

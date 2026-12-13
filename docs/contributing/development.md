@@ -120,7 +120,12 @@ except that they keep the `#!/usr/bin/env bash` shebang.
 ## Test against other databases
 
 The database matrix runs the SQL gems against several versions of PostgreSQL, MySQL, and MariaDB in
-Docker containers. Before you begin, install Docker.
+containers. Before you begin, install Docker or Podman. On macOS, start the Podman VM first with
+`podman machine start`.
+
+The scripts use `docker` when it is installed and `podman` otherwise. To choose one, set
+`CONTAINER_RUNTIME`, for example `make db/up CONTAINER_RUNTIME=podman`. A shell alias such as
+`alias docker=podman` doesn't work here, because scripts don't expand aliases.
 
 1. Start the databases:
 
