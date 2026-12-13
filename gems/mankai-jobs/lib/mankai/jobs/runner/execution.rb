@@ -43,16 +43,30 @@ module Mankai
           prepare || run
         rescue UnknownJobError, ConfigurationError => exception
           # Nothing to retry: the code for this job is gone, was never allowed, or is set up wrong.
-          @raw_error = exception
-          Outcome.failed(envelope, ErrorInfo.from_exception(exception))
+          final_failure(exception)
         rescue Exception => exception # rubocop:disable Lint/RescueException
           # Anything else a job raises is the job's failure, including SystemStackError, ScriptErrors
           # (NotImplementedError) and SystemExit. Letting them escape would kill the worker thread
           # and leave the job claimed with nobody to finish it.
           raise if FATAL.any? { |fatal| exception.is_a?(fatal) }
 
+          outcome_for(exception)
+        end
+
+        # The outcome of a run that raised `exception`: per the retry policy once the job is known.
+        #
+        # @api private
+        # @since 0.1.0
+        def outcome_for(exception)
           @raw_error = exception
           job ? decide(exception: exception) : Outcome.failed(envelope, ErrorInfo.from_exception(exception))
+        end
+
+        # @api private
+        # @since 0.1.0
+        def final_failure(exception)
+          @raw_error = exception
+          Outcome.failed(envelope, ErrorInfo.from_exception(exception))
         end
 
         # Resolves the job, its arguments and its steps.
