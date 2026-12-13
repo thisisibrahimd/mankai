@@ -340,12 +340,12 @@ module Mankai
           freed = 0
           last_id = 0
           loop do
-            rows = held.where(Sequel[:id] > last_id).order(:id).limit(batch_size)
-              .select(:id, :enqueued_at, :unique_period, :preserve_finished).all
-            break if rows.empty?
+            batch = records(held.where(Sequel[:id] > last_id).order(:id).limit(batch_size)
+              .select(:id, :enqueued_at, :unique_key, :unique_period, :preserve_finished))
+            break if batch.empty?
 
-            last_id = rows.last[:id]
-            freed += free_unique_keys(rows.select { |row| period_over?(row, current) }, current)
+            last_id = batch.last.id
+            freed += free_unique_keys(batch.select { |record| record.unique_period_over?(current) }, current)
           end
           freed
         end
@@ -356,7 +356,10 @@ module Mankai
         # @api private
         # @since 0.1.0
         def unique_keys?
-          @unique_keys ||= db.schema(tables[:records], reload: true).any? { |column, _| column == :unique_key } || nil
+          # Only a positive answer is kept, so a migration run after boot is noticed.
+          return true if @unique_keys
+
+          @unique_keys = db.schema(tables[:records], reload: true).any? { |column, _| column == :unique_key }
         end
 
         # Queues whose jobs are not claimed.
@@ -418,23 +421,15 @@ module Mankai
           event(:fail_claims, size: failed, error: error.class.name) if failed.positive?
         end
 
-        # @api private
-        # @since 0.1.0
-        def period_over?(row, now)
-          row[:unique_period].nil? || row[:enqueued_at] + row[:unique_period] <= now
-        end
-
-        # Clears the key of preserved rows and deletes the others.
+        # Clears the key of preserved records and deletes the others.
         #
         # @api private
         # @since 0.1.0
-        def free_unique_keys(rows, now)
-          kept, dropped = rows.partition { |row|
-            row[:preserve_finished].nil? ? @preserve_finished : row[:preserve_finished]
-          }
-          table(:records).where(id: kept.map { |row| row[:id] }).update(unique_key: nil, updated_at: now) if kept.any?
-          table(:records).where(id: dropped.map { |row| row[:id] }).delete if dropped.any?
-          rows.size
+        def free_unique_keys(records, now)
+          kept, dropped = records.partition { |record| record.preserve_finished?(@preserve_finished) }
+          table(:records).where(id: kept.map(&:id)).update(unique_key: nil, updated_at: now) if kept.any?
+          table(:records).where(id: dropped.map(&:id)).delete if dropped.any?
+          records.size
         end
 
         # @api private
@@ -562,10 +557,9 @@ module Mankai
         # @api private
         # @since 0.1.0
         def mark_finished(record, status, now, output: nil)
-          # A job that keeps its unique key (a succeeded job with a period) keeps its row until
-          # the period ends, even if not preserved: see #release_unique_keys.
-          keeps_key = record.unique_lock&.released_by?(status) == false
-          unless record.preserve_finished?(@preserve_finished) || keeps_key
+          # A job that keeps its unique key keeps its row until the period ends, even if not
+          # preserved: see #release_unique_keys.
+          unless record.preserve_finished?(@preserve_finished) || record.keeps_unique_key?(status)
             table(:records).where(id: record.id).delete
             return
           end
