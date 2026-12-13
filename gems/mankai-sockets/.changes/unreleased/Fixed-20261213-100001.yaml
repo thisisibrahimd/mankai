@@ -1,0 +1,3 @@
+kind: Fixed
+body: When a subscription the channel accepted can't be registered (invalid streams, data over `max_payload_size`, or an error), the channel's `unsubscribe` now runs and the subscription is fully removed. Before, the channel was never told, and after an error the rejected subscription could keep receiving broadcasts.
+time: 2026-12-13T10:00:01.000000-05:00

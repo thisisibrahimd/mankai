@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "rack"
 
 RSpec.describe Mankai::Sockets::Session do
   subject(:session) do
@@ -75,6 +76,87 @@ RSpec.describe Mankai::Sockets::Session do
     sessions.add(double(id: "other", identity_key: "user:1"))
     send_frame(type: "hello")
     expect(socket.closes.first.code).to eq(4430)
+  end
+
+  it "keeps listening on streams that other subscriptions still use" do
+    send_frame(type: "hello")
+    send_frame(type: "subscribe", id: "s1", channel: "chat", params: {room: 1})
+    send_frame(type: "subscribe", id: "s2", channel: "chat", params: {room: 1})
+
+    send_frame(type: "unsubscribe", id: "s1")
+    expect(hub.removed_streams).to be_empty
+
+    send_frame(type: "unsubscribe", id: "s2")
+    expect(hub.removed_streams).to eq([["chat:1"]])
+  end
+
+  describe "when the channel accepts but the subscription can't be registered" do
+    let(:unsubscribed) { [] }
+    let(:result) { {streams: [Mankai::Sockets::Stream.of("chat", 1)]} }
+    let(:channel) do
+      accepted = result
+      log = unsubscribed
+      Class.new(Mankai::Sockets::Channel) do
+        define_method(:subscribe) { |_subscription| Success(accepted) }
+        define_method(:unsubscribe) { |subscription| log << subscription.id }
+      end.new
+    end
+
+    before { send_frame(type: "hello") }
+
+    def subscribe
+      send_frame(type: "subscribe", id: "s1", channel: "chat")
+    end
+
+    context "with streams that aren't Streams" do
+      let(:result) { {streams: ["chat:1"]} }
+
+      it "rejects it and undoes the channel's subscribe" do
+        subscribe
+        expect(frames.last).to include("type" => "rejected", "id" => "s1", "reason" => "invalid")
+        expect(unsubscribed).to eq(["s1"])
+      end
+    end
+
+    context "with a result that isn't a Hash" do
+      let(:result) { nil }
+
+      it "rejects it and undoes the channel's subscribe" do
+        subscribe
+        expect(frames.last).to include("type" => "rejected", "reason" => "invalid")
+        expect(unsubscribed).to eq(["s1"])
+      end
+    end
+
+    context "with data over max_payload_size" do
+      let(:result) { {streams: [Mankai::Sockets::Stream.of("chat", 1)], data: {body: "x" * 70_000}} }
+
+      it "rejects it and undoes the channel's subscribe" do
+        subscribe
+        expect(frames.last).to include("type" => "rejected", "reason" => "internal")
+        expect(unsubscribed).to eq(["s1"])
+      end
+    end
+
+    context "when registering raises after the streams were added" do
+      before do
+        allow(socket).to receive(:send_text).and_wrap_original do |original, text|
+          raise IOError, "gone" if text.include?('"subscribed"')
+
+          original.call(text)
+        end
+      end
+
+      it "rejects it, stops its streams and undoes the channel's subscribe" do
+        subscribe
+        expect(frames.last).to include("type" => "rejected", "reason" => "internal")
+        expect(hub.removed_streams).to eq([["chat:1"]])
+        expect(unsubscribed).to eq(["s1"])
+
+        send_frame(type: "action", id: "s1", name: "speak", ref: "r1")
+        expect(frames.last).to include("type" => "error", "reason" => "invalid")
+      end
+    end
   end
 
   it "subscribes, sends data and rejects invalid subscriptions" do

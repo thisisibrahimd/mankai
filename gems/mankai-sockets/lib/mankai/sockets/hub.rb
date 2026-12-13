@@ -36,11 +36,13 @@ module Mankai
         end
       end
 
+      # Stops delivering the named streams to the session, or every stream when names is nil.
+      #
       # @api private
       # @since 0.1.0
-      def remove(session)
+      def remove(session, names = nil)
         @mutex.synchronize do
-          @streams.each do |name, sessions|
+          @streams.slice(*(names || @streams.keys)).each do |name, sessions|
             sessions.delete(session)
             next unless sessions.empty?
 

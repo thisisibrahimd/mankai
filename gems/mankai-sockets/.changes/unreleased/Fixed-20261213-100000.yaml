@@ -1,0 +1,3 @@
+kind: Fixed
+body: Unsubscribing no longer stops and restarts the session's other streams, so broadcasts to its remaining subscriptions are not dropped in between.
+time: 2026-12-13T10:00:00.000000-05:00
