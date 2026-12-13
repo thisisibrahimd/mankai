@@ -108,6 +108,9 @@ The most common options are the following:
 
 - `polling_interval`: the time between polls, in seconds. The default is `0.1`.
 - `retention`: how long to keep messages, in seconds. The default is `86_400`, one day.
+- `late_commit_window`: how long, in seconds, a transaction can stay open after it publishes and
+  still have its message delivered. The default is `5`. Raise it if your app publishes early in
+  long transactions.
 - `gateway`: the database to use. To keep the table in a separate database, point it at a second
   gateway.
 
@@ -151,6 +154,9 @@ The SQL backend delivers each message at most once and never replays stored rows
 - When a browser subscribes to a stream that no connection in that process was watching, the
   listener skips that stream's older rows, even though the table keeps them for `retention`.
 - The backend doesn't retry failed deliveries.
+- A message whose transaction commits more than `late_commit_window` seconds after it publishes
+  can be lost. Messages that commit late within the window arrive in commit order, so their
+  `stream_id`s can be out of order.
 
 Don't use the backend for durable event delivery. To observe broadcasts, subscribe to the
 `mankai.sockets.broadcast` event; see [Monitor events](operations.md#monitor-events).

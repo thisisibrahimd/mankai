@@ -21,7 +21,8 @@ module Mankai
           trim_every: 100,
           trim_batch_size: 200,
           trim: :thread,
-          silence_polling: true
+          silence_polling: true,
+          late_commit_window: 5.0
         }.freeze
 
         # @api private
@@ -37,6 +38,7 @@ module Mankai
           optional(:trim_batch_size).filled(:integer, gt?: 0)
           optional(:trim).filled(:symbol, included_in?: %i[thread inline])
           optional(:silence_polling).filled(:bool)
+          optional(:late_commit_window).filled(:float, gt?: 0)
         end
 
         module_function
@@ -48,7 +50,9 @@ module Mankai
         # @since 0.1.0
         def call(raw)
           options = raw.to_h
-          options[:polling_interval] = options[:polling_interval].to_f if options[:polling_interval].is_a?(Integer)
+          %i[polling_interval late_commit_window].each do |key|
+            options[key] = options[key].to_f if options[key].is_a?(Integer)
+          end
           if options.key?(:table) && !(options[:table].is_a?(String) || options[:table].is_a?(Symbol))
             raise ConfigurationError, "mankai-sockets-sql table must be a String or Symbol"
           end

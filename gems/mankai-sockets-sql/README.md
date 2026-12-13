@@ -107,6 +107,7 @@ accepts the following options:
 | `trim_batch_size` | `200` | The most rows that one trim deletes. |
 | `trim` | `:thread` | Where trims run: `:thread` runs them on a background thread, and `:inline` runs them inside `publish`. |
 | `silence_polling` | `true` | If `true`, the listener polls through a second connection pool without loggers, so polls stay out of the SQL log. If `false`, it polls through the app's pool. |
+| `late_commit_window` | `5` | How long, in seconds, a transaction can stay open after it publishes and still have its message delivered. See [Late commits](#late-commits). |
 
 Every number must be greater than zero. An unknown or invalid option raises
 `Mankai::Sockets::ConfigurationError` when the provider starts.
@@ -133,8 +134,9 @@ connection. In `:thread` trim mode, it also starts one trim thread. A process th
 such as a job worker, starts no listener. In `:thread` trim mode, it starts a trim thread the first
 time it trims.
 
-The listener polls the table for rows with higher IDs on the streams that its connections watch.
-Before it delivers a row, it checks the stored stream name, so a digest collision can't send a
+The listener polls the table for new rows on the streams that its connections watch. Each poll
+also reads the IDs of the last `late_commit_window` seconds again, to find rows that committed
+late; see [Late commits](#late-commits). Before it delivers a row, it checks the stored stream name, so a digest collision can't send a
 message to the wrong stream. If a poll fails, the listener publishes a `mankai.sockets.error`
 event and retries with a growing delay of up to 5 seconds.
 
@@ -144,6 +146,25 @@ Delivery is at most once. A process delivers only the messages published after i
 a stream. It never replays stored rows, either when its listener starts or when a client subscribes
 to a stream that no connection in that process was watching. The backend doesn't retry failed
 deliveries, so don't use it for durable event delivery.
+
+### Late commits
+
+Because `publish` joins the caller's transaction, a message can get a lower ID than a message that
+commits before it. The listener still delivers it if its transaction commits within
+`late_commit_window` seconds of the publish: each poll reads the IDs above the highest ID that it
+saw `late_commit_window` seconds earlier, and delivers the rows that it hasn't delivered yet. The
+re-read uses the `[stream_hash, id]` index and fetches payloads only for new rows.
+
+This has the following consequences:
+
+- Subscribers receive messages in the order that their transactions commit, so a message's
+  `stream_id` can be lower than the `stream_id` of a message that arrived before it.
+- If a transaction stays open longer than `late_commit_window` after it publishes, its message can
+  be lost. Publish near the end of long transactions, or raise `late_commit_window`. Each extra
+  second re-reads one more second of watched IDs on every poll.
+- The window relies on IDs that increase with each insert. On PostgreSQL, keep the ID sequence's
+  `CACHE` at its default of 1: with a larger cache, each connection takes IDs from its own block.
+- On SQLite, transactions commit in ID order, so no message commits late.
 
 ### Retention
 

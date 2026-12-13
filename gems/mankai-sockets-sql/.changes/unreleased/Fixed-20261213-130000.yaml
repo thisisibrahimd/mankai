@@ -1,0 +1,3 @@
+kind: Fixed
+body: Deliver broadcasts whose transaction commits after messages with higher IDs were delivered. The listener only read IDs above the highest one it had seen, so on PostgreSQL, MySQL and MariaDB a message that committed late was lost. Each poll now also reads the IDs of the last `late_commit_window` seconds (a new option, 5 by default) and delivers the rows it hasn't delivered yet; such messages can arrive out of `stream_id` order.
+time: 2026-12-13T13:00:00.000000-05:00

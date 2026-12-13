@@ -100,13 +100,15 @@ module Mankai
         # @api public
         # @since 0.1.0
         def stop
-          @mutex.synchronize do
-            @listener&.stop
-            @listener = nil
-            @trimmer.stop
-            @quiet_db&.disconnect
+          listener = @mutex.synchronize do
             @pid = nil
+            @listener.tap { @listener = nil }
           end
+          # Stopped outside the lock: a poll in progress takes it to read the watched streams, so
+          # joining the listener while holding it would wait forever.
+          listener&.stop
+          @trimmer.stop
+          @quiet_db&.disconnect
         end
 
         # Runs a trim now.
@@ -135,6 +137,7 @@ module Mankai
             streams: ->(hash) { @mutex.synchronize { @names_by_hash.fetch(hash, []).dup } },
             on_message: ->(broadcast) { deliver(broadcast) },
             polling_interval: @options[:polling_interval],
+            late_commit_window: @options[:late_commit_window],
             batch_size: @options[:batch_size],
             silence_polling: @options[:silence_polling],
             instrumenter: @instrumenter
