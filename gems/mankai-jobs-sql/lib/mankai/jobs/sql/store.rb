@@ -34,14 +34,27 @@ module Mankai
         #
         # @api private
         # @since 0.1.0
+        # Decides what happens to a job whose process died while running it: called with the
+        # envelope and the error to record, returns the Outcome to apply. This default fails the
+        # job; the backend factory passes Runner#recover, which applies the job's retry rules.
+        #
+        # @api private
+        # @since 0.1.0
+        FAIL_LOST = ->(envelope, error) { Outcome.failed(envelope, ErrorInfo.from_exception(error)) }
+
+        # @param rescuer [#call] see FAIL_LOST
+        #
+        # @api private
+        # @since 0.1.0
         def initialize(db:, tables: Tables.new, clock: -> { Time.now.utc }, preserve_finished: true,
-                       in_transaction: :join, instrumenter: Instrumenter::NULL)
+                       in_transaction: :join, instrumenter: Instrumenter::NULL, rescuer: FAIL_LOST)
           unless IN_TRANSACTION_MODES.include?(in_transaction)
             raise ConfigurationError, "in_transaction must be one of #{IN_TRANSACTION_MODES.inspect}"
           end
 
           @database = Database.new(db: db, tables: tables, clock: clock, instrumenter: instrumenter)
           @preserve_finished = preserve_finished
+          @rescuer = rescuer
           @in_transaction = in_transaction
           @semaphores = Semaphores.new(db: db, table: tables[:semaphores], clock: clock)
           @processes = ProcessRegistry.new(database: database, store: self)
@@ -212,38 +225,41 @@ module Mankai
           released
         end
 
-        # Marks claimed jobs as failed, for processes that died without releasing them. These
-        # errors are recorded by another process; the job's own code never sees them.
+        # Finishes claimed jobs of processes that died without releasing them, with the outcome
+        # the rescuer decides. These errors are recorded by another process; the job's own code
+        # never sees them.
         #
-        # @param scope [Sequel::Dataset] claimed rows to fail
-        # @return [Integer] how many jobs were failed
+        # @param scope [Sequel::Dataset] claimed rows to rescue
+        # @return [Integer] how many jobs were finished
         #
         # @api private
         # @since 0.1.0
-        def fail_claims(scope, error)
-          info = ErrorInfo.from_exception(error)
-          failed = scope.select_map(:job_id).count do |job_id|
+        def rescue_claims(scope, error)
+          outcomes = scope.select_map(:job_id).filter_map do |job_id|
             record = find_record(job_id)
-            record && finish(record, Outcome.failed(nil, info))
+            next unless record
+
+            outcome = @rescuer.call(record.to_envelope, error)
+            outcome if finish(record, outcome)
           end
-          event(:fail_claims, size: failed, error: error.class.name) if failed.positive?
-          failed
+          report_rescued(outcomes, error)
+          outcomes.size
         end
 
         # @api private
         # @since 0.1.0
-        def fail_claims_of(process_id, error)
-          fail_claims(table(:claimed).where(process_id: process_id), error)
+        def rescue_claims_of(process_id, error)
+          rescue_claims(table(:claimed).where(process_id: process_id), error)
         end
 
-        # Fails claims whose process row no longer exists.
+        # Rescues claims whose process row no longer exists.
         #
         # @api private
         # @since 0.1.0
-        def fail_orphaned_claims
+        def rescue_orphaned_claims
           live = table(:processes).select(:id)
           orphans = table(:claimed).where(Sequel.|({process_id: nil}, Sequel.~(process_id: live)))
-          fail_claims(orphans, ProcessMissingError.new("claimed by a process that no longer exists"))
+          rescue_claims(orphans, ProcessMissingError.new("claimed by a process that no longer exists"))
         end
 
         # -- Dispatching scheduled and blocked jobs -----------------------------------------------
@@ -353,6 +369,17 @@ module Mankai
 
         def_delegators :database, :now, :event, :skip_locked
         private :now, :event, :skip_locked
+
+        # @api private
+        # @since 0.1.0
+        def report_rescued(outcomes, error)
+          return if outcomes.empty?
+
+          failed = outcomes.count(&:failed?)
+          event(:rescue_claims, size: outcomes.size, retried: outcomes.count(&:retry?), failed: failed,
+            discarded: outcomes.count(&:discarded?), error: error.class.name)
+          event(:fail_claims, size: failed, error: error.class.name) if failed.positive?
+        end
 
         # @api private
         # @since 0.1.0

@@ -34,7 +34,8 @@ module SQLSpecHelpers
     builder = Mankai::Jobs::EnvelopeBuilder.new(registry: registry, clock: clock)
     runner = Mankai::Jobs::Runner.new(registry: registry, retry_policy: Mankai::Jobs::RetryPolicy.new(clock: clock),
       clock: clock)
-    store = Mankai::Jobs::SQL::Store.new(db: DB, clock: clock, **store_options)
+    rescuer = ->(envelope, error) { runner.recover(envelope, error) }
+    store = Mankai::Jobs::SQL::Store.new(db: DB, clock: clock, rescuer: rescuer, **store_options)
     backend = Mankai::Jobs::SQL::Backend.new(store: store, runner: runner, builder: builder, logger: null_logger,
       clock: clock)
     Struct.new(:clock, :builder, :runner, :store, :backend, :enqueuer, keyword_init: true).new(

@@ -813,6 +813,12 @@ follow these steps:
       `Backend.retried(envelope, outcome)` builds the next envelope.
     - `:failed`: The job failed with `error`.
 
+1. If a process can die while it runs jobs, decide their outcome from another process with
+   `context.runner.recover(envelope, error)`. Pass a `Mankai::Jobs::WorkerLostError` subclass, such as
+   `ProcessExitError`. The job doesn't run: the error goes through its retry rules, and the runner
+   publishes events and calls the `error_reporter` as if the job had raised it. Apply the returned
+   `Outcome` as above.
+
 1. Expose a factory: any object that responds to `call(context)`, where `context` is a
    `Mankai::Jobs::Context`, and returns your backend. The following module exposes a factory, and
    the provider setting uses it:

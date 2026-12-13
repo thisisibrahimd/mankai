@@ -74,8 +74,9 @@ The events aren't registered until the queue provider starts. Subscribe in the p
 
 ### Jobs show as failed with `ProcessPrunedError` or `ProcessExitError`
 
-The worker process stopped or disappeared while it ran these jobs. These jobs don't follow retry
-rules. To run them again, call `Hanami.app["queue.backend"].retry_failed(ids)`. For details, see
+The worker process stopped or disappeared while it ran these jobs, and they had no attempts left. To
+retry such jobs automatically, raise `max_attempts` or add `retry_on Mankai::Jobs::WorkerLostError`.
+To run them again now, call `Hanami.app["queue.backend"].retry_failed(ids)`. For details, see
 [Recover jobs from a lost worker](deploy.md#recover-jobs-from-a-lost-worker).
 
 ## Cache

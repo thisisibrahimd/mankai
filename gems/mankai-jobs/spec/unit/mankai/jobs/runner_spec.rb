@@ -84,4 +84,35 @@ RSpec.describe Mankai::Jobs::Runner do
     runner.call(envelope("ok"))
     expect(order).to eq(%w[a:before b:before b:after a:after])
   end
+
+  describe "#recover" do
+    let(:lost) { Mankai::Jobs::ProcessExitError.new("process 42 exited unexpectedly") }
+
+    it "retries a lost run while attempts remain, without running the job" do
+      outcome = runner.recover(envelope("ok"), lost)
+
+      expect(outcome).to have_attributes(status: :retry, retry_at: clock.now + 10)
+      expect(outcome.error).to have_attributes(class_name: "Mankai::Jobs::ProcessExitError")
+      expect(calls).to be_empty
+    end
+
+    it "fails a lost run once attempts are used up, and reports the error" do
+      reports = []
+      runner = described_class.new(registry: registry, retry_policy: retry_policy,
+        error_reporter: ->(error, **context) { reports << [error, context[:status]] })
+
+      expect(runner.recover(envelope("ok", attempts: 2), lost)).to be_failed
+      expect(reports).to eq([[lost, :failed]])
+    end
+
+    it "applies retry_on rules for WorkerLostError" do
+      job_class.retry_on Mankai::Jobs::WorkerLostError, attempts: 5, wait: 1
+
+      expect(runner.recover(envelope("ok", attempts: 2), lost)).to have_attributes(status: :retry, retry_at: clock.now + 1)
+    end
+
+    it "fails a lost run of an unknown job" do
+      expect(runner.recover(envelope("ok", job: "jobs.gone"), lost)).to be_failed
+    end
+  end
 end
