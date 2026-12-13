@@ -22,6 +22,12 @@ module Mankai
     # @since 0.1.0
     DEFAULT_MAX_KEY_SIZE = 250
 
+    # The shortest max_key_size: a shortened key keeps at least its ":sha256:<digest>" suffix.
+    #
+    # @api public
+    # @since 0.1.0
+    MIN_MAX_KEY_SIZE = 72
+
     # @api private
     # @since 0.1.0
     def self.gem_loader
@@ -70,6 +76,11 @@ module Mankai
       clock: -> { Time.now },
       instrumenter: Instrumenter::NULL
     )
+      unless max_key_size.is_a?(Integer) && max_key_size >= MIN_MAX_KEY_SIZE
+        raise ConfigurationError, "max_key_size must be an Integer of at least #{MIN_MAX_KEY_SIZE}, got " \
+          "#{max_key_size.inspect}"
+      end
+
       @store = store
       @namespace = namespace&.to_s
       @expires_in = expires_in
@@ -219,22 +230,26 @@ module Mankai
     end
 
     # Adds to an Integer value atomically, starting from 0. The entry keeps its expiry, or gets
-    # `expires_in` when it is new.
+    # `expires_in` when it is new. Like #read, it uses the key's version: an entry written with
+    # another version starts again from 0, and the new value is written with this version, so
+    # #read finds it.
     #
+    # @param version [#to_s, nil] see #read
     # @return [Integer] the new value
     #
     # @api public
     # @since 0.1.0
-    def increment(key, amount = 1, expires_in: self.expires_in)
+    def increment(key, amount = 1, expires_in: self.expires_in, version: nil)
       name = key_for(key)
+      version = version_for(key, version)
       instrument(:increment, key: name, amount: amount) do
         value = nil
         store.update(name) do |data|
           entry = data && coder.load(data)
-          entry = nil unless usable?(entry, nil)
+          entry = nil unless usable?(entry, version)
           value = Integer(entry&.value || 0) + amount
           expires_at = entry ? entry.expires_at : expiry(expires_in, nil)
-          [coder.dump(Entry.new(value: value, expires_at: expires_at, version: nil)), expires_at]
+          [coder.dump(Entry.new(value: value, expires_at: expires_at, version: version)), expires_at]
         end
         value
       end

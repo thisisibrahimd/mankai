@@ -1,0 +1,3 @@
+kind: Fixed
+body: Truncated entries load as a miss with the `:json` serializer, as they already did with `:marshal`, instead of raising `NoMethodError`.
+time: 2026-12-13T12:00:02.000000-05:00
