@@ -142,6 +142,13 @@ published before it watched a stream. For setup, see
 
 Mankai makes the following choices on purpose:
 
+- **Authentication happens in a `hello` frame, not in the handshake.** The WebSocket protocol
+  (RFC 6455) ends at the upgrade handshake; `hello` is part of Mankai's own protocol. A browser
+  can't add headers such as `Authorization` to a WebSocket connection, so a token would otherwise
+  have to go in the URL, where proxies and access logs record it. Sending it in the first frame
+  keeps it out of logs, lets the browser client fetch a fresh short-lived token for each
+  reconnect, and runs your authenticator on an executor thread instead of the web server's request
+  thread. The cost is a short unauthenticated stage, which `hello_timeout` bounds.
 - **Channels choose the audience when they accept a subscription.** Mankai has no per-delivery
   filter, because running app code for every recipient of every broadcast would hide work and make
   code reloading unsafe. To send different messages to different people, give them different
