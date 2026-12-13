@@ -7,6 +7,10 @@ require "sequel"
 Sequel.database_timezone = :utc
 Sequel.application_timezone = :utc
 
+# On macOS, libpq's GSSAPI setup crashes forked children (the fork specs), so skip GSS encryption
+# unless the environment chooses otherwise.
+ENV["PGGSSENCMODE"] ||= "disable" if RUBY_PLATFORM.include?("darwin")
+
 # Run against SQLite (default) or any database URL:
 #   DATABASE_URL=postgres:///mankai_jobs_test bundle exec rspec
 # An empty DATABASE_URL counts as unset, so `make test/sql` can always pass it through.

@@ -46,7 +46,7 @@ module Mankai
         # @since 0.1.0
         def deregister(process_id, pruned: false)
           if pruned
-            @store.fail_claims_of(process_id, pruned_error(process_id))
+            @store.rescue_claims_of(process_id, pruned_error(process_id))
           else
             @store.release_claims(process_id)
           end
@@ -59,7 +59,7 @@ module Mankai
         # @api private
         # @since 0.1.0
         def remove_exited(process_id, error)
-          @store.fail_claims_of(process_id, error)
+          @store.rescue_claims_of(process_id, error)
           table.where(id: process_id).delete
         end
 
@@ -105,7 +105,7 @@ module Mankai
           end
           return false unless deleted
 
-          @store.fail_claims_of(process_id, pruned_error(process_id))
+          @store.rescue_claims_of(process_id, pruned_error(process_id))
           true
         end
 
