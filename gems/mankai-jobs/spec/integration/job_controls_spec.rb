@@ -17,8 +17,8 @@ RSpec.describe "job controls: unique, snooze, timeout, output, preserve, transac
     backend =
       case backend
       when :memory then Mankai::Jobs::Backends::Memory.new(runner: runner, clock: clock)
-      when :inline then Mankai::Jobs::Backends::Inline.new(runner: runner, raise_on_failure: false)
-      when :async then Mankai::Jobs::Backends::Async.new(runner: runner, threads: 2)
+      when :inline then Mankai::Jobs::Backends::Inline.new(runner: runner, clock: clock, raise_on_failure: false)
+      when :async then Mankai::Jobs::Backends::Async.new(runner: runner, clock: clock, threads: 2)
       end
     enqueuer = Mankai::Jobs::Enqueuer.new(builder: builder, backend: backend, instrumenter: instrumenter)
     Struct.new(:runner, :builder, :backend, :enqueuer, keyword_init: true).new(runner: runner, builder: builder,

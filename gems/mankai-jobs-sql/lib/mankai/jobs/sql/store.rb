@@ -322,6 +322,46 @@ module Mankai
           keys.count { |key| unblock_next(key) }
         end
 
+        # Frees the unique keys of succeeded jobs whose unique period has ended. Rows of jobs that
+        # are not preserved are deleted then, since #mark_finished kept them only for their key.
+        # A key includes its period, so a later job never needs a freed key: this only lets
+        # cleanup remove the row. Keys are freed one period after enqueueing, which is never
+        # before the period ends.
+        #
+        # @return [Integer] how many keys were freed
+        #
+        # @api private
+        # @since 0.1.0
+        def release_unique_keys(batch_size: 500)
+          return 0 unless unique_keys?
+
+          current = now
+          held = table(:records).exclude(unique_key: nil).exclude(finished_at: nil)
+          freed = 0
+          last_id = 0
+          loop do
+            batch = records(held.where(Sequel[:id] > last_id).order(:id).limit(batch_size)
+              .select(:id, :enqueued_at, :unique_key, :unique_period, :preserve_finished))
+            break if batch.empty?
+
+            last_id = batch.last.id
+            freed += free_unique_keys(batch.select { |record| record.unique_period_over?(current) }, current)
+          end
+          freed
+        end
+
+        # Whether the records table has the unique_key column (from the add_mankai_jobs_controls
+        # migration).
+        #
+        # @api private
+        # @since 0.1.0
+        def unique_keys?
+          # Only a positive answer is kept, so a migration run after boot is noticed.
+          return true if @unique_keys
+
+          @unique_keys = db.schema(tables[:records], reload: true).any? { |column, _| column == :unique_key }
+        end
+
         # Queues whose jobs are not claimed.
         #
         # @api private
@@ -379,6 +419,17 @@ module Mankai
           event(:rescue_claims, size: outcomes.size, retried: outcomes.count(&:retry?), failed: failed,
             discarded: outcomes.count(&:discarded?), error: error.class.name)
           event(:fail_claims, size: failed, error: error.class.name) if failed.positive?
+        end
+
+        # Clears the key of preserved records and deletes the others.
+        #
+        # @api private
+        # @since 0.1.0
+        def free_unique_keys(records, now)
+          kept, dropped = records.partition { |record| record.preserve_finished?(@preserve_finished) }
+          table(:records).where(id: kept.map(&:id)).update(unique_key: nil, updated_at: now) if kept.any?
+          table(:records).where(id: dropped.map(&:id)).delete if dropped.any?
+          records.size
         end
 
         # @api private
@@ -506,7 +557,9 @@ module Mankai
         # @api private
         # @since 0.1.0
         def mark_finished(record, status, now, output: nil)
-          unless record.preserve_finished?(@preserve_finished)
+          # A job that keeps its unique key keeps its row until the period ends, even if not
+          # preserved: see #release_unique_keys.
+          unless record.preserve_finished?(@preserve_finished) || record.keeps_unique_key?(status)
             table(:records).where(id: record.id).delete
             return
           end

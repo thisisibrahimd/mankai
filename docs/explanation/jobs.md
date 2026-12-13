@@ -136,8 +136,9 @@ Everything that a run needs arrives as an argument, including the envelope if `#
 ## Delivery is at least once
 
 With the SQL backend, a job can run more than once. A worker that stops on purpose puts its job back
-on the queue, where it runs again. A job whose worker crashed, or whose host disappeared, is recorded
-as failed, and you can retry it by hand. Either way, part of the job might already have run.
+on the queue, where it runs again. A job whose worker crashed, or whose host disappeared, goes
+through its retry rules: it runs again if it has attempts left, and fails otherwise. Either way, part
+of the job might already have run.
 
 Design each job to be *idempotent*: running it twice must have the same effect as running it once.
 For example, use a unique database constraint, or check whether the email was already sent before you

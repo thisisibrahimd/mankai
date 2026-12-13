@@ -115,6 +115,20 @@ module Mankai
         def released_by?(status)
           !(status == :succeeded && period)
         end
+
+        # When a key held after success stops blocking duplicates: the end of the period it was
+        # taken in. Keys include their period, so a held key is useless after this.
+        #
+        # @param enqueued_at [Time] when the job holding the key was enqueued
+        # @return [Time, nil] nil without a period
+        #
+        # @api public
+        # @since 0.1.0
+        def expires_at(enqueued_at)
+          return unless period
+
+          Time.at(((enqueued_at.to_r / period).floor + 1) * period).utc
+        end
       end
 
       # Returned by a backend's push in place of an Envelope when an equal job already exists.
@@ -130,8 +144,11 @@ module Mankai
       class Locks
         # @api public
         # @since 0.1.0
-        def initialize
+        def initialize(clock: -> { Time.now.utc })
           @held = {}
+          @expiring = {} # key => Time, for keys kept after success until their period ends
+          @next_expiry = nil
+          @clock = clock
           @mutex = Mutex.new
         end
 
@@ -144,6 +161,7 @@ module Mankai
           return unless lock
 
           @mutex.synchronize do
+            drop_expired
             existing = @held[lock.key]
             return if existing == envelope.id # a retry of the job holding the key
             return Duplicate.new(envelope: envelope, existing_id: existing) if existing
@@ -157,9 +175,19 @@ module Mankai
         # @since 0.1.0
         def release(envelope, status)
           lock = envelope.unique
-          return unless lock&.released_by?(status)
+          return unless lock
 
-          @mutex.synchronize { @held.delete(lock.key) if @held[lock.key] == envelope.id }
+          @mutex.synchronize do
+            next unless @held[lock.key] == envelope.id
+
+            if lock.released_by?(status)
+              @held.delete(lock.key)
+            else
+              expires_at = lock.expires_at(envelope.enqueued_at)
+              @expiring[lock.key] = expires_at
+              @next_expiry = [@next_expiry, expires_at].compact.min
+            end
+          end
         end
 
         # Releases the key of a job that ran, per its outcome. A retry keeps the key, unless the
@@ -176,7 +204,41 @@ module Mankai
         # @api public
         # @since 0.1.0
         def clear
-          @mutex.synchronize { @held.clear }
+          @mutex.synchronize do
+            @held.clear
+            @expiring.clear
+            @next_expiry = nil
+          end
+        end
+
+        # How many keys are held, including keys kept after success until their period ends.
+        #
+        # @api public
+        # @since 0.1.0
+        def size
+          @mutex.synchronize do
+            drop_expired
+            @held.size
+          end
+        end
+
+        private
+
+        # Call with the mutex held.
+        #
+        # @api private
+        # @since 0.1.0
+        def drop_expired
+          now = @clock.call
+          return if @next_expiry.nil? || @next_expiry > now
+
+          @expiring.delete_if do |key, expires_at|
+            next false if expires_at > now
+
+            @held.delete(key)
+            true
+          end
+          @next_expiry = @expiring.values.min
         end
       end
     end

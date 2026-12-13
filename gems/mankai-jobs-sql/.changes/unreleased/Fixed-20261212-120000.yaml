@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'A unique job with a `period` now blocks duplicates for the whole period even when its finished row would be deleted early. With `preserve_finished = false`, `hanami jobs clear`, `clear_finished` or retention, the row (and with it the key) used to go before the period ended, so a duplicate was accepted. The row is now kept until one period after enqueueing, then the dispatcher frees the key and deletes the row if the job isn''t preserved.'
+time: 2026-12-12T12:00:00.000000-05:00

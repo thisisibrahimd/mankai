@@ -288,6 +288,10 @@ in the mankai-jobs reference. This backend handles them as follows:
   - A duplicate fails its insert inside a savepoint, so it never aborts the caller's transaction.
   - The backend clears the key when the job succeeds (unless it has a `period`), fails, or is
     discarded.
+  - A job with a `period` that succeeded keeps its row, and so its key, until one period after
+    it was enqueued, even with `preserve_finished = false`. `hanami jobs clear` and retention skip
+    that row until then. The dispatcher frees expired keys at each concurrency maintenance run
+    and deletes the rows of jobs that aren't preserved.
   - Retrying a failed job by hand doesn't restore its key.
 - **Recorded output:** The backend stores output as JSON in `jobs_records.output`. Read it with
   `backend.job(id)[:output]`.

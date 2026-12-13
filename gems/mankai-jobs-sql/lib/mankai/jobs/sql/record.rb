@@ -84,8 +84,26 @@ module Mankai
         # @api private
         # @since 0.1.0
         def unique_release(status)
+          unique_key && !keeps_unique_key?(status) ? {unique_key: nil} : {}
+        end
+
+        # Whether a job ending with `status` keeps its unique key: a succeeded job with a period
+        # does, until the period ends.
+        #
+        # @api private
+        # @since 0.1.0
+        def keeps_unique_key?(status)
           lock = unique_lock
-          lock&.released_by?(status) ? {unique_key: nil} : {}
+          !lock.nil? && !lock.released_by?(status)
+        end
+
+        # Whether a key kept after success can be freed: one period after enqueueing, which is
+        # never before the period ends.
+        #
+        # @api private
+        # @since 0.1.0
+        def unique_period_over?(now)
+          unique_period.nil? || enqueued_at + unique_period <= now
         end
 
         # @param default [Boolean] the backend's preserve_finished option

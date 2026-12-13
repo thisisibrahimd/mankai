@@ -28,9 +28,9 @@ module Mankai
           db = resolve_database(options[:gateway], context.container)
           warn_about_database(db, options, context.logger)
 
-          store_options = store_options(options, context)
-          store = Store.new(db: db, **store_options)
-          process_store = options[:silence_polling] ? Store.new(db: quiet_copy(db), **store_options) : store
+          settings = store_settings(options, context)
+          store = Store.new(db: db, **settings)
+          process_store = options[:silence_polling] ? Store.new(db: quiet_copy(db), **settings) : store
 
           Backend.new(
             store: store, process_store: process_store, runner: context.runner, builder: context.builder,
@@ -40,7 +40,7 @@ module Mankai
 
         # @api private
         # @since 0.1.0
-        def store_options(options, context)
+        def store_settings(options, context)
           {
             tables: Tables.new(options[:table_prefix]),
             clock: context.clock,
