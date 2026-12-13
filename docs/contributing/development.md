@@ -156,8 +156,8 @@ The workflows live in `.github/workflows/`:
 
 - `lint.yml` runs `make lint/all` on Ruby 4.0.10. On pull requests, it also runs
   `scripts/changelog-check`, which fails when a gem's `lib/` changed without a changelog entry.
-- `test.yml` runs `make test/all` on Ruby 4.0.10 and 3.4.13, builds every gem, and runs the demo
-  app's specs against a PostgreSQL service container. Its `Test result` job passes when every
+- `test.yml` runs `make test/all` on Ruby 4.0.10, 3.4.13 and 3.3.14, builds every gem, and runs the
+  demo app's specs against a PostgreSQL service container. Its `Test result` job passes when every
   other job passed or was skipped.
 - `db-matrix.yml` runs the SQL gems on every database in the matrix every night, when you start it
   by hand, or when a pull request has the `ci:databases` label.

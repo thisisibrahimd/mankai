@@ -43,7 +43,7 @@ RSpec.describe Mankai::Sockets::Testing do
 
     it "fails the example when nothing matches" do
       expect { expect(broadcaster).to have_broadcast(stream, body: "hi") }
-        .to raise_error(RSpec::Expectations::ExpectationNotMetError, /"chat:1" with \{body: "hi"\}/)
+        .to raise_error(RSpec::Expectations::ExpectationNotMetError, /"chat:1" with \{(?:body: |:body=>)"hi"\}/)
     end
 
     it "asserts with keyword data" do
