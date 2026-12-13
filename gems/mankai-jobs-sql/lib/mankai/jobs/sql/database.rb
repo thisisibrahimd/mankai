@@ -26,8 +26,8 @@ module Mankai
         # @api private
         # @since 0.1.0
         EVENTS = %i[
-          claim release_claims fail_claims dispatch_scheduled prune_processes enqueue_recurring apply_retention
-          output_dropped
+          claim release_claims rescue_claims fail_claims dispatch_scheduled prune_processes enqueue_recurring
+          apply_retention output_dropped
         ].map { |name| :"sql.#{name}" }.freeze
 
         attr_reader :db, :tables, :clock, :instrumenter
