@@ -1,0 +1,3 @@
+kind: Fixed
+body: Enforce `max_connections_per_identity` when several connections for one identity say `hello` at the same time.
+time: 2026-12-13T10:00:02.000000-05:00

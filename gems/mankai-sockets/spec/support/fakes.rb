@@ -49,19 +49,21 @@ module SocketsSpecHelpers
     # @api private
     # @since 0.1.0
     class Hub
-      attr_reader :added, :removed
+      attr_reader :added, :removed, :removed_streams
 
       def initialize
         @added = []
         @removed = []
+        @removed_streams = []
       end
 
       def add(session, streams)
         @added << [session, streams]
       end
 
-      def remove(session)
+      def remove(session, names = nil)
         @removed << session
+        @removed_streams << names
       end
     end
 
@@ -80,8 +82,11 @@ module SocketsSpecHelpers
         @items.delete(session.id)
       end
 
-      def count_for_identity(key)
-        @items.values.count { |session| session.identity_key == key }
+      def claim(session, key, max)
+        return false if @items.values.count { |other| other.identity_key == key } >= max
+
+        add(session)
+        true
       end
     end
 

@@ -72,8 +72,7 @@ RSpec.describe Mankai::Sockets::Hub do
 
   it "closes identities named in the control stream" do
     target = session.new(:a)
-    allow(target).to receive(:identity_key).and_return("user:1")
-    sessions.add(target)
+    sessions.claim(target, "user:1", 5)
     hub.start
     listener = backend.subscriptions.last[1]
     listener.call(Mankai::Sockets::Broadcast.new(

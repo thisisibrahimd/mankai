@@ -116,12 +116,12 @@ module Mankai
         return finish(result.failure) if result.failure?
 
         identity = result.value!
-        count = @sessions.count_for_identity(identity.key)
-        return finish(CloseCode::TOO_MANY_CONNECTIONS) if count >= @limits.max_connections_per_identity
+        unless @sessions.claim(self, identity.key, @limits.max_connections_per_identity)
+          return finish(CloseCode::TOO_MANY_CONNECTIONS)
+        end
 
         @identity = identity
         @state = :open
-        @sessions.add(self)
         send_frame("welcome", session_id: @id)
         @instrumenter.instrument(:connect, session_id: @id, identity_key: identity.key)
       end
@@ -144,10 +144,26 @@ module Mankai
         accepted = channel.subscribe(subscription)
         return reject(frame.id, "unauthorized") if accepted.failure?
 
-        register_subscription(subscription, accepted.value!)
+        accept_subscription(channel, subscription, accepted.value!)
       rescue StandardError => exception
         report(exception)
         reject(frame.id, "unauthorized")
+      end
+
+      # The channel has accepted the subscription: register it, or undo the channel's subscribe
+      # when that fails.
+      #
+      # @api private
+      # @since 0.1.0
+      def accept_subscription(channel, subscription, result)
+        return if register_subscription(subscription, result)
+
+        unsubscribe_channel(subscription, channel)
+      rescue StandardError => exception
+        report(exception)
+        drop_subscription(subscription.id)
+        unsubscribe_channel(subscription, channel)
+        reject(subscription.id, "internal")
       end
 
       # @api private
@@ -170,19 +186,15 @@ module Mankai
         nil
       end
 
+      # @return [Boolean] false when the channel's result was rejected
+      #
       # @api private
       # @since 0.1.0
       def register_subscription(subscription, result)
-        streams = result[:streams]
-        unless streams.is_a?(Array) && streams.all? { |stream| stream.is_a?(Stream) }
-          return reject(subscription.id, "invalid")
-        end
+        return false unless valid_result?(subscription, result)
 
+        streams = result[:streams]
         data = result[:data]
-        if data && JSON.generate(data).bytesize > @limits.max_payload_size
-          report(ArgumentError.new("subscribed data is too large"))
-          return reject(subscription.id, "internal")
-        end
 
         @subscriptions.add(subscription.with(streams: streams))
         @hub.add(self, streams)
@@ -191,15 +203,50 @@ module Mankai
         send_frame("subscribed", **fields)
         @instrumenter.instrument(:subscribe, session_id: @id, channel: subscription.channel,
           subscription_id: subscription.id)
+        true
+      end
+
+      # Checks the channel's subscribe result, rejecting the subscription when it is invalid.
+      #
+      # @api private
+      # @since 0.1.0
+      def valid_result?(subscription, result)
+        streams = result.is_a?(Hash) ? result[:streams] : nil
+        unless streams.is_a?(Array) && streams.all? { |stream| stream.is_a?(Stream) }
+          reject(subscription.id, "invalid")
+          return false
+        end
+
+        data = result[:data]
+        return true unless data && JSON.generate(data).bytesize > @limits.max_payload_size
+
+        report(ArgumentError.new("subscribed data is too large"))
+        reject(subscription.id, "internal")
+        false
+      end
+
+      # Removes a subscription and stops listening on the streams no other subscription uses.
+      #
+      # @return [Subscription, nil]
+      #
+      # @api private
+      # @since 0.1.0
+      def drop_subscription(id)
+        subscription = @subscriptions.remove(id)
+        return unless subscription
+
+        in_use = []
+        @subscriptions.each { |remaining| in_use.concat(remaining.streams.map(&:name)) }
+        unused = subscription.streams.map(&:name) - in_use
+        @hub.remove(self, unused) if unused.any?
+        subscription
       end
 
       # @api private
       # @since 0.1.0
       def unsubscribe(frame)
         subscription = @subscriptions.fetch(frame.id)
-        @subscriptions.remove(frame.id)
-        @hub.remove(self)
-        @subscriptions.each { |remaining| @hub.add(self, remaining.streams) }
+        drop_subscription(frame.id)
         @channels.fetch(subscription.channel).value!.unsubscribe(subscription)
         @instrumenter.instrument(:unsubscribe, session_id: @id, subscription_id: frame.id)
       rescue KeyError
@@ -284,8 +331,8 @@ module Mankai
 
       # @api private
       # @since 0.1.0
-      def unsubscribe_channel(subscription)
-        @channels.fetch(subscription.channel).value!.unsubscribe(subscription)
+      def unsubscribe_channel(subscription, channel = @channels.fetch(subscription.channel).value!)
+        channel.unsubscribe(subscription)
       rescue StandardError => exception
         report(exception)
       end
