@@ -7,6 +7,9 @@
 # DB_MARIADB_VERSIONS (see tasks/Makefile.db). Each server listens on a port
 # derived from its major version: PostgreSQL 55<major>, MySQL 33<major>,
 # MariaDB 34<major> (e.g. PostgreSQL 18 on 5518).
+#
+# Containers run with CONTAINER_RUNTIME (docker or podman); when it is unset,
+# docker is used if installed, otherwise podman.
 set -euo pipefail
 
 readonly DATABASE='mankai_jobs_test'
@@ -21,6 +24,37 @@ readonly MARIADB_VERSIONS="${DB_MARIADB_VERSIONS:-12.3.4 13.1.2}"
 #######################################
 err() {
   echo "[$(date +'%Y-%m-%dT%H:%M:%S%z')]: $*" >&2
+}
+
+#######################################
+# Print the container runtime to use.
+# Globals:
+#   CONTAINER_RUNTIME
+# Outputs:
+#   Runtime command to stdout.
+# Returns:
+#   1 if no runtime is installed.
+#######################################
+container_runtime() {
+  if [[ -n "${CONTAINER_RUNTIME:-}" ]]; then
+    echo "${CONTAINER_RUNTIME}"
+  elif command -v docker > /dev/null 2>&1; then
+    echo docker
+  elif command -v podman > /dev/null 2>&1; then
+    echo podman
+  else
+    err "install docker or podman, or set CONTAINER_RUNTIME"
+    return 1
+  fi
+}
+
+#######################################
+# Run the container runtime.
+# Arguments:
+#   Arguments for the runtime.
+#######################################
+runtime() {
+  "${RUNTIME}" "$@"
 }
 
 #######################################
@@ -73,24 +107,24 @@ start() {
   local engine="$1" version="$2" port="$3" name
   name="$(container "${engine}" "${version}")"
 
-  docker rm -f "${name}" > /dev/null 2>&1 || true
+  runtime rm -f "${name}" > /dev/null 2>&1 || true
   case "${engine}" in
     postgres)
-      docker run -d --name "${name}" -p "${port}:5432" \
+      runtime run -d --name "${name}" -p "${port}:5432" \
         -e POSTGRES_HOST_AUTH_METHOD=trust \
-        -e "POSTGRES_DB=${DATABASE}" "postgres:${version}" \
+        -e "POSTGRES_DB=${DATABASE}" "docker.io/library/postgres:${version}" \
         -c max_connections=300 > /dev/null
       ;;
     mysql)
-      docker run -d --name "${name}" -p "${port}:3306" \
+      runtime run -d --name "${name}" -p "${port}:3306" \
         -e MYSQL_ALLOW_EMPTY_PASSWORD=yes \
-        -e "MYSQL_DATABASE=${DATABASE}" "mysql:${version}" \
+        -e "MYSQL_DATABASE=${DATABASE}" "docker.io/library/mysql:${version}" \
         --max-connections=300 > /dev/null
       ;;
     mariadb)
-      docker run -d --name "${name}" -p "${port}:3306" \
+      runtime run -d --name "${name}" -p "${port}:3306" \
         -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 \
-        -e "MARIADB_DATABASE=${DATABASE}" "mariadb:${version}" \
+        -e "MARIADB_DATABASE=${DATABASE}" "docker.io/library/mariadb:${version}" \
         --max-connections=300 > /dev/null
       ;;
   esac
@@ -110,15 +144,15 @@ ready() {
 
   case "${engine}" in
     postgres)
-      docker exec "${name}" pg_isready -U postgres -d "${DATABASE}" \
+      runtime exec "${name}" pg_isready -U postgres -d "${DATABASE}" \
         > /dev/null 2>&1
       ;;
     mysql)
-      docker exec "${name}" mysql -uroot -e "select 1" "${DATABASE}" \
+      runtime exec "${name}" mysql -uroot -e "select 1" "${DATABASE}" \
         > /dev/null 2>&1
       ;;
     mariadb)
-      docker exec "${name}" mariadb -uroot -e "select 1" "${DATABASE}" \
+      runtime exec "${name}" mariadb -uroot -e "select 1" "${DATABASE}" \
         > /dev/null 2>&1
       ;;
   esac
@@ -131,6 +165,13 @@ ready() {
 #######################################
 main() {
   local engine version port name
+
+  case "${1:-}" in
+    up | down)
+      RUNTIME="$(container_runtime)"
+      readonly RUNTIME
+      ;;
+  esac
 
   case "${1:-}" in
     up)
@@ -155,7 +196,7 @@ main() {
       ;;
     down)
       while read -r engine version _ _; do
-        docker rm -f "$(container "${engine}" "${version}")" \
+        runtime rm -f "$(container "${engine}" "${version}")" \
           > /dev/null 2>&1 || true
       done < <(servers)
       echo "Removed the database containers."
