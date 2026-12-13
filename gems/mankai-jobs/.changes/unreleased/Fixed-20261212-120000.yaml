@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'The inline, memory and async backends now forget the unique key of a succeeded job with a `period` once that period ends. Long-running processes used to keep one key per period forever. The inline backend accepts a `clock:` like the others.'
+time: 2026-12-12T12:00:00.000000-05:00

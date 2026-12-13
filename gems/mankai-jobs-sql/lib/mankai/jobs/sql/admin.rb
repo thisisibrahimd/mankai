@@ -92,7 +92,7 @@ module Mankai
         # @api private
         # @since 0.1.0
         def clear_finished(older_than:, queue: nil, excluding_queues: [], batch_size: 500)
-          scope = table(:records).where(Sequel[:finished_at] < older_than)
+          scope = finished_scope(older_than, batch_size)
           scope = scope.where(queue: queue.to_s) if queue
           scope = scope.exclude(queue: excluding_queues.map(&:to_s)) if excluding_queues.any?
 
@@ -203,6 +203,17 @@ module Mankai
         end
 
         private
+
+        # Finished records older than `older_than`, except those still holding a unique key: a
+        # succeeded job with a unique period keeps its row until the period ends.
+        #
+        # @api private
+        # @since 0.1.0
+        def finished_scope(older_than, batch_size)
+          @store.release_unique_keys(batch_size: batch_size)
+          scope = table(:records).where(Sequel[:finished_at] < older_than)
+          @store.unique_keys? ? scope.where(unique_key: nil) : scope
+        end
 
         # Record ids of the failed jobs among `job_ids`: UUIDs (Strings) or record ids (Integers).
         #

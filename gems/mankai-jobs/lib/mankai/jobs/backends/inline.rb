@@ -17,16 +17,19 @@ module Mankai
         # @api public
         # @since 0.1.0
         def self.factory(raise_on_failure: true)
-          ->(context) { new(runner: context.runner, logger: context.logger, raise_on_failure: raise_on_failure) }
+          lambda do |context|
+            new(runner: context.runner, clock: context.clock, logger: context.logger,
+              raise_on_failure: raise_on_failure)
+          end
         end
 
         # @api public
         # @since 0.1.0
-        def initialize(runner:, logger: nil, raise_on_failure: true)
+        def initialize(runner:, clock: -> { Time.now.utc }, logger: nil, raise_on_failure: true)
           @runner = runner
           @logger = logger
           @raise_on_failure = raise_on_failure
-          @unique = Unique::Locks.new
+          @unique = Unique::Locks.new(clock: clock)
         end
 
         # @api public

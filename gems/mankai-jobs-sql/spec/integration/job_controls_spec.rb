@@ -61,6 +61,34 @@ RSpec.describe "SQL job controls: unique, snooze, output, preserve, retention, t
       expect(stack.enqueuer.call("jobs.x", {})).to be_success
     end
 
+    it "with a period, keeps an unpreserved job's row until the period ends, then deletes it" do
+      stack = build_stack({"jobs.x" => ok_job(unique: {period: 3600}).new}, preserve_finished: false)
+
+      first = stack.enqueuer.call("jobs.x", {}).value!
+      work_off(stack)
+      expect(record_for(first.id)).to include(outcome: "succeeded")
+      expect(stack.enqueuer.call("jobs.x", {}).failure.first).to eq(:duplicate)
+
+      expect(stack.store.release_unique_keys).to eq(0)
+      stack.clock.advance(3600)
+      expect(stack.store.release_unique_keys).to eq(1)
+      expect(record_for(first.id)).to be_nil
+    end
+
+    it "with a period, keeps blocking duplicates after clear_finished until the period ends" do
+      stack = build_stack({"jobs.x" => ok_job(unique: {period: 3600}).new})
+
+      first = stack.enqueuer.call("jobs.x", {}).value!
+      work_off(stack)
+      stack.clock.advance(60)
+      expect(stack.store.admin.clear_finished(older_than: stack.clock.call)).to eq(0)
+      expect(stack.enqueuer.call("jobs.x", {}).failure.first).to eq(:duplicate)
+
+      stack.clock.advance(3600)
+      expect(stack.store.admin.clear_finished(older_than: stack.clock.call)).to eq(1)
+      expect(record_for(first.id)).to be_nil
+    end
+
     it "frees the key of a job dropped by its concurrency limit" do
       klass = ok_job(unique: {by: :n}, concurrency: {limit: 1, on_conflict: :discard})
       stack = build_stack({"jobs.x" => klass.new})

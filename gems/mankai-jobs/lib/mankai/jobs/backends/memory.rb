@@ -33,7 +33,7 @@ module Mankai
           @jobs = []
           @outcomes = []
           @mutex = Mutex.new
-          @unique = Unique::Locks.new
+          @unique = Unique::Locks.new(clock: clock)
         end
 
         # @api public

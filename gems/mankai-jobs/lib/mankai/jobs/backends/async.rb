@@ -40,7 +40,7 @@ module Mankai
           @running = 0
           @pending = 0 # pushed and not yet finished, so idleness has no gaps
           @stopping = false
-          @unique = Unique::Locks.new
+          @unique = Unique::Locks.new(clock: clock)
           @workers = Array.new(threads) { |index| spawn_worker(index) }
           @scheduler = spawn_scheduler
         end

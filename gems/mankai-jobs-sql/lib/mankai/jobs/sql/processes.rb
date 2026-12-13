@@ -292,6 +292,7 @@ module Mankai
             super
             @maintenance = Runtime::Timer.new(@maintenance_interval, on_error: method(:log_error)) {
               store.concurrency_maintenance
+              store.release_unique_keys(batch_size: @batch_size)
             }.start
             if @retention.any?
               @cleanup = Runtime::Timer.new(@retention_interval, on_error: method(:log_error)) {
