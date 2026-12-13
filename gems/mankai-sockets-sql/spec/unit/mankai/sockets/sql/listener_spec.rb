@@ -99,4 +99,72 @@ RSpec.describe Mankai::Sockets::SQL::Listener do
   ensure
     failing.stop
   end
+
+  describe "late commits" do
+    # Ticks are driven by hand with a fake monotonic clock. A row inserted with a lower id after
+    # a higher one has been delivered stands for a transaction that committed late.
+    subject(:late) do
+      described_class.new(
+        db: DB, table: table, hashes: -> { hashes }, streams: ->(hash) { names[hash] },
+        on_message: ->(broadcast) { received << broadcast }, polling_interval: 0.01,
+        batch_size: batch_size, silence_polling: true, instrumenter: Mankai::Sockets::Instrumenter::NULL,
+        late_commit_window: 5, monotonic: -> { clock[0] }
+      )
+    end
+
+    let(:clock) { [0.0] }
+    let(:batch_size) { 10 }
+
+    def row(id)
+      DB[table].insert(
+        id: id, stream_hash: hashes.first, stream: "chat:1", payload: "{}", created_at: Time.now.utc
+      )
+    end
+
+    def tick(advance = 0)
+      clock[0] += advance
+      late.send(:tick)
+    end
+
+    before { late.send(:reset, 0) }
+
+    it "delivers a row that commits after a higher id was delivered, once" do
+      row(10)
+      tick
+      row(5)
+      tick(1)
+      tick(1)
+      expect(received.map(&:id)).to eq([10, 5])
+    end
+
+    it "doesn't deliver a row that commits after the window has passed" do
+      row(10)
+      tick
+      tick(6)
+      row(5)
+      tick(1)
+      expect(received.map(&:id)).to eq([10])
+    end
+
+    it "forgets delivered ids once the window has passed" do
+      row(10)
+      tick
+      expect(late.instance_variable_get(:@delivered)).to include(10)
+      tick(6)
+      tick(1)
+      expect(late.instance_variable_get(:@delivered)).to be_empty
+    end
+
+    context "with more new rows than batch_size" do
+      let(:batch_size) { 2 }
+
+      it "fetches the rest on later polls, even after the window has passed" do
+        [1, 2, 3, 4, 5].each { |id| row(id) }
+        tick
+        tick(6)
+        tick(6)
+        expect(received.map(&:id)).to eq([1, 2, 3, 4, 5])
+      end
+    end
+  end
 end

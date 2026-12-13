@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`stop` no longer hangs when it runs during a poll. It joined the listener while holding the lock that the poll needs to read the watched streams, so both waited forever.'
+time: 2026-12-13T13:00:01.000000-05:00

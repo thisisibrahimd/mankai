@@ -97,6 +97,94 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
     backend.stop
   end
 
+  describe "transactions that commit out of id order" do
+    # SQLite serializes writers, so a transaction holding a lower id blocks the other publish
+    # until it commits, and rows always commit in id order there.
+    before { skip "SQLite commits in id order" if DB.database_type == :sqlite }
+
+    subject(:backend) do
+      described_class.new(
+        db: DB, table: table, clock: clock, instrumenter: instrumenter,
+        options: Mankai::Sockets::SQL::Options.call(trim: :inline, trim_every: 10_000, late_commit_window: window),
+        quiet_db: DB
+      )
+    end
+
+    let(:other_db) { Sequel.connect(DATABASE_URL, **CONNECTION_OPTIONS) }
+    let(:publisher) do
+      described_class.new(
+        db: other_db, table: table, clock: clock, instrumenter: instrumenter,
+        options: Mankai::Sockets::SQL::Options.call(trim: :inline, trim_every: 10_000), quiet_db: other_db
+      )
+    end
+
+    after { other_db.disconnect }
+
+    # Publishes "a" in a transaction on another connection, publishes "b" and lets the listener
+    # deliver it, then commits "a" after `delay` seconds.
+    def publish_out_of_order(delay)
+      received = []
+      backend.subscribe("chat:1", ->(message) { received << JSON.parse(message.payload)["body"] })
+      backend.start
+      commit = publish_in_open_transaction("a")
+      backend.publish("chat:1", JSON.generate(body: "b"))
+      sleep delay
+      commit.call
+      sleep 0.5
+      received
+    ensure
+      backend.stop
+    end
+
+    # Publishes on the other connection inside a transaction that stays open until the returned
+    # callable commits it.
+    def publish_in_open_transaction(body)
+      inserted = Queue.new
+      commit = Queue.new
+      thread = Thread.new do
+        other_db.transaction do
+          publisher.publish("chat:1", JSON.generate(body: body))
+          inserted << true
+          commit.pop
+        end
+      end
+      inserted.pop
+      -> { commit << true and thread.join }
+    end
+
+    context "within late_commit_window" do
+      let(:window) { 5 }
+
+      it "delivers both messages once, in commit order" do
+        expect(publish_out_of_order(0.5)).to eq(%w[b a])
+      end
+    end
+
+    context "after late_commit_window" do
+      let(:window) { 0.2 }
+
+      it "doesn't deliver the late message" do
+        expect(publish_out_of_order(1)).to eq(%w[b])
+      end
+    end
+  end
+
+  it "stops while a poll is reading the watched streams" do
+    backend.subscribe("chat:1", ->(_message) {})
+    backend.start
+    listener = backend.instance_variable_get(:@listener)
+    hashes = listener.instance_variable_get(:@hashes)
+    polling = Queue.new
+    listener.instance_variable_set(:@hashes, lambda do
+      polling << true
+      sleep 0.2
+      hashes.call
+    end)
+    polling.pop
+    backend.stop
+    expect(listener.instance_variable_get(:@thread)).to be_nil
+  end
+
   it "joins its threads on stop" do
     backend.start
     thread = backend.instance_variable_get(:@listener).instance_variable_get(:@thread)
