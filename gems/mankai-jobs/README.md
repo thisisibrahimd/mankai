@@ -276,14 +276,20 @@ be loaded), or a failure symbol. A symbol matches `Failure(:rate_limited)` and
 
 | Method | Description |
 |---|---|
-| `retry_on *errors, attempts: 5, wait: :polynomial, jitter: nil, report: false` | Retries a matching error until the rule's own `attempts` are used up, then fails the job. `attempts` can be `:unlimited`. Each rule counts its own attempts, separately from `max_attempts`. |
+| `retry_on *errors, attempts: 5, wait: :polynomial, jitter: nil, report: false` | Retries a matching error until the rule's own `attempts` are used up, then fails the job. `attempts` can be `:unlimited`. Each rule counts its own attempts, but every run, retried by a rule or not, also counts toward `max_attempts` (see below). |
 | `discard_on *errors, report: false` | Finishes the job as discarded, without recording a failure. |
 
 If a rule has `report: true`, the runner also calls the provider's `error_reporter` when the rule
 matches.
 
 The runner checks `discard_on` rules first, then `retry_on` rules, then `retry_later` and
-`max_attempts`.
+`max_attempts`. Among rules of one kind, the first declared rule that matches wins, and rules
+inherited from a parent class come before the subclass's own. Where both a `discard_on` and a
+`retry_on` rule match an error, the job is discarded, wherever the rules are declared.
+
+`max_attempts` counts every run, including runs that a `retry_on` rule retried. For example, with
+`max_attempts = 3` and `retry_on Timeout::Error, attempts: 5`, a job that times out twice has used 2
+of its 3 runs. If its third run raises an error that no rule matches, it fails without a retry.
 
 ### Unique jobs
 
@@ -420,6 +426,8 @@ Resumable jobs behave as follows:
 - If the worker is stopping when the job reaches a checkpoint, the job is enqueued again without
   using up an attempt.
 - If the job is retried after an error, it keeps its progress.
+- `step.set!(value)` saves the cursor without a checkpoint, so the job never pauses there. Call
+  `advance!` where the job may pause.
 - Code between checkpoints might run again after an interruption or a crash, so make each unit of
   work *idempotent*: running it twice must have the same effect as running it once.
 
