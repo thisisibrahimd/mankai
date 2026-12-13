@@ -30,4 +30,39 @@ RSpec.describe "forking a SQL backend" do
     expect(status.success?).to be(true)
     expect(result).to eq("started")
   end
+
+  it "trims in the child when the parent started trimming before the fork" do
+    table = Mankai::Sockets::SQL::Backend::DEFAULT_TABLE
+    DB[table].delete
+    trimmer = Mankai::Sockets::SQL::Trimmer.new(
+      db: DB, table: table, retention: 60, batch_size: 10, clock: -> { Time.now.utc },
+      instrumenter: Mankai::Sockets::Instrumenter::NULL, mode: :thread
+    )
+    trimmer.start
+    DB.disconnect
+    reader, writer = IO.pipe
+    pid = fork do
+      reader.close
+      begin
+        3.times { DB[table].insert(stream_hash: 1, stream: "chat", payload: "{}", created_at: Time.now.utc - 120) }
+        trimmer.call
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2
+        sleep 0.01 until DB[table].empty? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+        writer.write("left #{DB[table].count}")
+        trimmer.stop
+      rescue StandardError => exception
+        writer.write("error: #{exception.class}: #{exception.message}")
+      ensure
+        writer.close
+      end
+      exit!(0)
+    end
+    writer.close
+    result = reader.read
+    _, status = Process.waitpid2(pid)
+    expect(status.success?).to be(true)
+    expect(result).to eq("left 0")
+  ensure
+    trimmer&.stop
+  end
 end

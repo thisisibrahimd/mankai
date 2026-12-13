@@ -28,6 +28,8 @@ module Mankai
           @instrumenter = instrumenter
           @options = options
           @listeners = {}
+          # Watched stream names by their hash, kept up to date so polling never rehashes names.
+          @names_by_hash = {}
           @mutex = Mutex.new
           @writes = 0
           @pid = nil
@@ -57,7 +59,13 @@ module Mankai
         # @api public
         # @since 0.1.0
         def subscribe(stream_name, listener)
-          @mutex.synchronize { (@listeners[stream_name] ||= {})[listener] = true }
+          @mutex.synchronize do
+            unless @listeners.key?(stream_name)
+              names = @names_by_hash[self.class.stream_hash(stream_name)] ||= []
+              names << stream_name
+            end
+            (@listeners[stream_name] ||= {})[listener] = true
+          end
         end
 
         # @api public
@@ -68,7 +76,7 @@ module Mankai
             next unless listeners
 
             listeners.delete(listener)
-            @listeners.delete(stream_name) if listeners.empty?
+            forget(stream_name) if listeners.empty?
           end
         end
 
@@ -123,20 +131,26 @@ module Mankai
           Listener.new(
             db: @quiet_db,
             table: @table,
-            hashes: -> { @mutex.synchronize { @listeners.keys.map { |name| self.class.stream_hash(name) } } },
-            streams: ->(hash) {
-              @mutex.synchronize {
-                @listeners.keys.find { |name|
-                  self.class.stream_hash(name) == hash
-                }
-              }
-            },
+            hashes: -> { @mutex.synchronize { @names_by_hash.keys } },
+            streams: ->(hash) { @mutex.synchronize { @names_by_hash.fetch(hash, []).dup } },
             on_message: ->(broadcast) { deliver(broadcast) },
             polling_interval: @options[:polling_interval],
             batch_size: @options[:batch_size],
             silence_polling: @options[:silence_polling],
             instrumenter: @instrumenter
           )
+        end
+
+        # Stops watching a stream nobody listens to. Called with the mutex held.
+        #
+        # @api private
+        # @since 0.1.0
+        def forget(stream_name)
+          @listeners.delete(stream_name)
+          hash = self.class.stream_hash(stream_name)
+          names = @names_by_hash[hash]
+          names.delete(stream_name)
+          @names_by_hash.delete(hash) if names.empty?
         end
 
         # @api private
