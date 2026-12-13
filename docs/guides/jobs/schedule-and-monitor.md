@@ -133,9 +133,10 @@ For every event and its payload, see
 
 ## Report job errors
 
-To send job errors to an error tracker, set `config.error_reporter` to a callable. The runner calls it
-with the error and a context hash when a job fails permanently, or when a rule with `report: true`
-matches. The following setting sends errors to an error tracker. Replace `ErrorTracker` with your
+To send job errors to an error tracker, set `config.error_reporter` to a callable. It's called with
+the error and a context hash when a job fails permanently, when a rule with `report: true` matches,
+or when an `after_enqueue` callback raises. The error is always an exception: a job that returns a
+`Failure` arrives as a `Mankai::Jobs::JobFailedError`. The following setting sends errors to an error tracker. Replace `ErrorTracker` with your
 tracker's client:
 
 ```ruby

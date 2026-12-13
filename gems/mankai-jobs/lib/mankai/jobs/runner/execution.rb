@@ -303,6 +303,8 @@ module Mankai
           reporter = @runner.error_reporter
           return unless reporter && error
 
+          # Always an exception: a returned Failure or invalid arguments come as a JobFailedError.
+          error = JobFailedError.new(outcome) unless error.is_a?(Exception)
           reporter.call(error, job: envelope.job, id: envelope.id, attempts: envelope.attempts + 1,
             status: outcome.status)
         rescue StandardError => exception
