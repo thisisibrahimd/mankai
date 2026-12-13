@@ -42,6 +42,9 @@ module Mankai
           instrumenter: @instrumenter,
           clock: @clock
         )
+        # Registered before the handshake, so the reactor's ticks reach it: a connection that
+        # never says hello is closed by the hello timeout.
+        @sessions.add(session)
         socket.start(session)
         session
       end

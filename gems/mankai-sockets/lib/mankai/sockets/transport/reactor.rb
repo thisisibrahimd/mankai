@@ -100,11 +100,8 @@ module Mankai
           monitor = @monitors[socket]
           return unless monitor
 
-          if socket.closed?
-            deregister(socket, monitor)
-          elsif socket.buffered?
-            monitor.interests = :rw
-          end
+          socket.settle(monotonic)
+          update(socket, monitor)
         end
 
         # @api private
@@ -112,12 +109,22 @@ module Mankai
         def ready(monitor)
           socket = monitor.value
           socket.read_ready if monitor.readable?
-          socket.flush if monitor.writable?
-          monitor.interests = socket.buffered? ? :rw : :r
-          deregister(socket, monitor) if socket.closed?
+          socket.flush if monitor.writable? && !socket.closed?
+          socket.settle(monotonic)
+          update(socket, monitor)
         rescue StandardError => exception
           @on_error.call(exception)
           deregister(socket, monitor)
+        end
+
+        # Deregisters a closed socket, or watches it for writes while it has bytes to flush.
+        #
+        # @api private
+        # @since 0.1.0
+        def update(socket, monitor)
+          return deregister(socket, monitor) if socket.closed?
+
+          monitor.interests = socket.buffered? ? :rw : :r
         end
 
         # @api private
@@ -136,9 +143,24 @@ module Mankai
           return if now - @last_tick < TICK_SECONDS
 
           @last_tick = now
+          settle_all(now)
           @on_tick.call(@clock.call)
         rescue StandardError => exception
           @on_error.call(exception)
+        end
+
+        # Lets closing sockets time out even when no I/O wakes them.
+        #
+        # @api private
+        # @since 0.1.0
+        def settle_all(now)
+          @monitors.to_a.each do |socket, monitor|
+            socket.settle(now)
+            deregister(socket, monitor) if socket.closed?
+          rescue StandardError => exception
+            @on_error.call(exception)
+            deregister(socket, monitor)
+          end
         end
 
         # @api private

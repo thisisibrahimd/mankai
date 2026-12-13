@@ -57,6 +57,59 @@ RSpec.describe Mankai::Sockets::Transport::Socket do
     end.new
   end
 
+  # The peer end of the pair, driven by a real client driver. Its first write is the
+  # handshake request, which the server socket gets through the Rack env instead.
+  let(:client_io) do
+    Class.new do
+      attr_reader :key
+
+      def initialize(io)
+        @io = io
+      end
+
+      def url
+        "ws://example.test/sockets"
+      end
+
+      def write(bytes)
+        return @io.write(bytes) if @key
+
+        @key = bytes[/^Sec-WebSocket-Key: (\S+)/i, 1]
+      end
+    end.new(peer)
+  end
+  let(:client_events) { [] }
+  let(:client) do
+    WebSocket::Driver.client(client_io, protocols: ["mankai.sockets.v1"]).tap do |driver|
+      driver.on(:open) { client_events << :open }
+      driver.on(:close) { |event| client_events << [:close, event.code] }
+    end
+  end
+
+  # Completes the handshake and returns the server socket.
+  def open_socket(socket_limits = limits)
+    client.start
+    env["HTTP_SEC_WEBSOCKET_KEY"] = client_io.key
+    server = described_class.new(io: io, env: env, reactor: reactor, limits: socket_limits)
+    server.start(handler)
+    server.flush
+    pump
+    raise "handshake failed: #{client_events.inspect}" unless client_events == [:open]
+
+    server
+  end
+
+  # Feeds what the server wrote to the client; returns false once the server shut its side.
+  def pump
+    loop do
+      data = peer.read_nonblock(65_536, exception: false)
+      return false if data.nil?
+      return true if data == :wait_readable
+
+      client.parse(data)
+    end
+  end
+
   it "writes the handshake and registers with the reactor" do
     socket.start(handler)
     expect(reactor.registrations).to eq([socket])
@@ -66,11 +119,52 @@ RSpec.describe Mankai::Sockets::Transport::Socket do
     io.close
   end
 
-  it "reports EOF as code 1006" do
-    socket.start(handler)
-    io.close
-    socket.read_ready
-    expect(handler.closed).to include(1006)
+  it "reports EOF as code 1006 and closes the IO" do
+    server = open_socket
+    peer.close
+    server.read_ready
+    expect(handler.closed).to eq([1006])
+    expect(server).to be_closed
+    expect(io).to be_closed
+  end
+
+  it "shuts its write side after a server close, then closes when the peer closes" do
+    server = open_socket
+    server.close(Mankai::Sockets::CloseCode::IDLE)
+    server.flush
+    server.settle(0.0)
+    expect(pump).to be(false)
+    expect(client_events).to eq([:open, [:close, 4000]])
+    expect(server).not_to be_closed
+
+    server.read_ready # the client's close reply
+    expect(handler.closed).to eq([4000])
+    peer.close
+    server.read_ready
+    expect(server).to be_closed
+    expect(handler.closed).to eq([4000])
+  end
+
+  it "closes a closing socket after CLOSE_TIMEOUT when the peer never closes" do
+    server = open_socket
+    server.close(Mankai::Sockets::CloseCode::IDLE)
+    server.flush
+    server.settle(10.0)
+    server.settle(10.0 + described_class::CLOSE_TIMEOUT - 0.1)
+    expect(server).not_to be_closed
+    server.settle(10.0 + described_class::CLOSE_TIMEOUT)
+    expect(server).to be_closed
+  ensure
+    peer.close
+  end
+
+  it "closes the IO when a write fails" do
+    server = open_socket
+    peer.close
+    server.send_text("{}")
+    server.flush
+    expect(server).to be_closed
+    expect(handler.closed).to eq([1006])
   end
 
   it "closes oversized frames with 1009" do
@@ -91,12 +185,31 @@ RSpec.describe Mankai::Sockets::Transport::Socket do
     client.text("x" * 100)
 
     server.instance_variable_get(:@driver).parse(written.join)
-    expect(handler.closed).to include(1009)
+    expect(handler.closed).to eq([1009])
   ensure
     io.close
   end
 
-  it "refuses a slow consumer with 4008" do
+  it "tells the handler and the client about a slow consumer on an open connection" do
+    small = Mankai::Sockets::Limits.new(
+      max_frame_size: 65_536, max_payload_size: 60_000, max_subscriptions: 10,
+      max_buffered_bytes: 300, max_connections_per_identity: 5,
+      hello_timeout: 5, heartbeat_interval: 60
+    )
+    server = open_socket(small)
+    server.send_text("x" * 400)
+    server.send_text("y" * 4000)
+    expect(handler.closed).to eq([4008])
+    expect(server).to be_buffered
+    server.flush
+    server.settle(0.0)
+    expect(pump).to be(false)
+    expect(client_events).to eq([:open, [:close, 4008]])
+  ensure
+    peer.close
+  end
+
+  it "refuses a slow consumer with 4008 before the handshake completes" do
     small = Mankai::Sockets::Limits.new(
       max_frame_size: 65_536, max_payload_size: 60_000, max_subscriptions: 10,
       max_buffered_bytes: 10, max_connections_per_identity: 5,

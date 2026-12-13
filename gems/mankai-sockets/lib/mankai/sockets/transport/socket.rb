@@ -6,7 +6,13 @@ module Mankai
   module Sockets
     module Transport
       # One connection's I/O and frame driver. Any thread may queue bytes with #write; only the
-      # reactor reads and flushes them.
+      # reactor reads, flushes and closes the IO.
+      #
+      # Closing goes through three steps. Once the socket is closing (either side closed, or the
+      # client is too slow), the app writes nothing more. When the buffer has been flushed, the
+      # write side is shut down so the peer sees the end of the stream. The IO is closed when the
+      # peer closes its side, or after CLOSE_TIMEOUT seconds. A lost connection (EOF or an I/O
+      # error) is closed at once.
       #
       # @api private
       # @since 0.1.0
@@ -14,6 +20,19 @@ module Mankai
         # @api private
         # @since 0.1.0
         READ_SIZE = 16_384
+
+        # Seconds to wait for the peer to close after the write side is shut down.
+        #
+        # @api private
+        # @since 0.1.0
+        CLOSE_TIMEOUT = 5
+
+        # Room past max_buffered_bytes for the close frame (at most 127 bytes) and control
+        # frames written while closing.
+        #
+        # @api private
+        # @since 0.1.0
+        CLOSING_HEADROOM = 1024
 
         # @api private
         # @since 0.1.0
@@ -30,12 +49,16 @@ module Mankai
           @mutex = Mutex.new
           @closed = false
           @closing = false
+          @notified = false
+          @draining_since = nil
           @driver = WebSocket::Driver.rack(
             self, protocols: [Protocol::SUBPROTOCOL], max_length: limits.max_frame_size
           )
           @driver.on(:message) { |event| @handler&.text_received(event.data) }
           @driver.on(:close) { |event| mark_closed(event.code) }
-          @driver.on(:error) { mark_closed(1006) }
+          # A protocol error is followed by a close event that carries its code, except when the
+          # handshake fails: the driver is then left closing.
+          @driver.on(:error) { mark_closed(1006) unless @driver.state == :closed }
         end
 
         # @api private
@@ -54,7 +77,8 @@ module Mankai
           slow = false
           @mutex.synchronize do
             if @closing
-              @buffer << bytes
+              # Only the close frame and control frames follow.
+              @buffer << bytes if @buffer.bytesize + bytes.bytesize <= @limits.max_buffered_bytes + CLOSING_HEADROOM
             elsif @buffer.bytesize + bytes.bytesize > @limits.max_buffered_bytes
               @closing = true
               slow = true
@@ -62,35 +86,59 @@ module Mankai
               @buffer << bytes
             end
           end
-          @driver.close(CloseCode::SLOW_CONSUMER.reason, CloseCode::SLOW_CONSUMER.code) if slow
+          if slow
+            @driver.close(CloseCode::SLOW_CONSUMER.reason, CloseCode::SLOW_CONSUMER.code)
+            notify(CloseCode::SLOW_CONSUMER.code)
+          end
           @reactor.want_write(self)
         end
 
+        # Called by the reactor.
+        #
         # @api private
         # @since 0.1.0
         def read_ready
           chunk = @io.read_nonblock(READ_SIZE, exception: false)
           return if chunk == :wait_readable
-          return mark_closed(1006) if chunk.nil?
+          return lost if chunk.nil?
 
           @driver.parse(chunk)
         rescue IOError, SystemCallError
-          mark_closed(1006)
+          lost
         end
 
+        # Called by the reactor.
+        #
         # @api private
         # @since 0.1.0
         def flush
-          written = @mutex.synchronize do
-            next 0 if @buffer.empty?
+          @mutex.synchronize do
+            next if @buffer.empty?
 
             count = @io.write_nonblock(@buffer, exception: false)
-            count.is_a?(Integer) ? @buffer.slice!(0, count).bytesize : 0
+            @buffer.slice!(0, count) if count.is_a?(Integer)
           end
-          @reactor.want_write(self) if written.positive? && buffered?
-          close_io if @closing && !buffered?
         rescue IOError, SystemCallError
-          mark_closed(1006)
+          lost
+        end
+
+        # Advances a closing socket: shuts down the write side once the buffer is flushed, then
+        # closes the IO when CLOSE_TIMEOUT has passed. Called by the reactor after I/O, on write
+        # requests and on every tick.
+        #
+        # @param now [Float] monotonic seconds
+        #
+        # @api private
+        # @since 0.1.0
+        def settle(now)
+          return if @closed || !closing? || buffered?
+
+          if @draining_since.nil?
+            @draining_since = now
+            shutdown_write
+          elsif now - @draining_since >= CLOSE_TIMEOUT
+            close_io
+          end
         end
 
         # @api private
@@ -108,7 +156,9 @@ module Mankai
         # @api private
         # @since 0.1.0
         def close(close_code)
+          @mutex.synchronize { @closing = true }
           @driver.close(close_code.reason, close_code.code)
+          @reactor.want_write(self)
         end
 
         # @api private
@@ -127,12 +177,48 @@ module Mankai
 
         # @api private
         # @since 0.1.0
-        def mark_closed(code)
-          return if @closed
+        def closing?
+          @mutex.synchronize { @closing }
+        end
 
+        # @api private
+        # @since 0.1.0
+        def mark_closed(code)
           @mutex.synchronize { @closing = true }
-          @handler&.socket_closed(code)
+          notify(code)
           @reactor.want_write(self)
+        end
+
+        # Tells the handler once that the connection is closing.
+        #
+        # @api private
+        # @since 0.1.0
+        def notify(code)
+          first = @mutex.synchronize do
+            next false if @notified
+
+            @notified = true
+          end
+          @handler&.socket_closed(code) if first
+        end
+
+        # The peer is gone: nothing more can be read or written.
+        #
+        # @api private
+        # @since 0.1.0
+        def lost
+          mark_closed(1006)
+          close_io
+        end
+
+        # @api private
+        # @since 0.1.0
+        def shutdown_write
+          return close_io unless @io.respond_to?(:close_write)
+
+          @io.close_write
+        rescue IOError, SystemCallError
+          close_io
         end
 
         # @api private
@@ -142,7 +228,8 @@ module Mankai
 
           @closed = true
           @io.close unless @io.closed?
-          @reactor.want_write(self)
+        rescue IOError, SystemCallError
+          nil
         end
       end
     end
