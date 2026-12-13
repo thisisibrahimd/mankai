@@ -222,7 +222,7 @@ GEM
       guard-puma (~> 0.8)
       hanami-cli (~> 3.0.0)
       zeitwerk (~> 2.6)
-    hanami-router (3.0.1)
+    hanami-router (3.0.2)
       csv (~> 3.3)
       mustermann (~> 3.1)
       rack (>= 2.2.16)
@@ -445,7 +445,7 @@ DEPENDENCIES
   hanami-db (~> 3.0.0)
   hanami-mailer (~> 3.0.0)
   hanami-reloader (~> 3.0.0)
-  hanami-router (~> 3.0.0)
+  hanami-router (~> 3.0.2)
   hanami-rspec (~> 3.0.0)
   hanami-view (~> 3.0.0)
   hanami-webconsole (~> 3.0.0)
@@ -522,7 +522,7 @@ CHECKSUMS
   hanami-db (3.0.0) sha256=01d25fd514896b355c9677730e2a45bc3a0b847e2d569a67cb50954c17b1d499
   hanami-mailer (3.0.0) sha256=ebda1b0d2ca52910ef1de915227753d5ab8405dc97b6b32efbd79658d31943c6
   hanami-reloader (3.0.0) sha256=83ec74452e29dbae1670f515fb697795461d643dbcc4404ad0e319214e4fd37b
-  hanami-router (3.0.1) sha256=529d1bac93cbd842a2e0b7f916e0a19c9dcf269425ff281f53d060ec14a7ef0d
+  hanami-router (3.0.2) sha256=f12c4eda18ba32cc4c711ea1238c23f8739a5d7d1da060ddd07ddb4b1acc3f65
   hanami-rspec (3.0.0) sha256=14d3ffb2dd4b5a028007ddf5442028c3d05ea8126c95def1cd83c23fd3c82ee7
   hanami-utils (3.0.1) sha256=0d46181bd86115127a04a6d0481df819eb558714ce58c6b4da7e0bb65c5dcd9b
   hanami-view (3.0.3) sha256=aba79f0ee943526eb7589776901682693800029bab6f30bf430de2eeb845a85f
