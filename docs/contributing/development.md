@@ -156,13 +156,32 @@ The workflows live in `.github/workflows/`:
 
 - `lint.yml` runs `make lint/all` on Ruby 4.0.10. On pull requests, it also runs
   `scripts/changelog-check`, which fails when a gem's `lib/` changed without a changelog entry.
-- `test.yml` runs `make test/all` on Ruby 4.0.10, 3.4.13 and 3.3.14, builds every gem, and runs the demo
-  app's specs against a PostgreSQL service container.
+- `test.yml` runs `make test/all` on Ruby 4.0.10, 3.4.13 and 3.3.14, builds every gem, and runs the
+  demo app's specs against a PostgreSQL service container. Its `Test result` job passes when every
+  other job passed or was skipped.
 - `db-matrix.yml` runs the SQL gems on every database in the matrix every night, when you start it
   by hand, or when a pull request has the `ci:databases` label.
 - `docs.yml` builds the docs site with `make docs/build` on pull requests. On pushes to `main`, it
   also deploys the site to GitHub Pages.
 - `release.yml` publishes a gem when you push its release tag.
+
+Pull requests and pushes run a workflow only when files it depends on change:
+
+- `lint.yml` and `test.yml` always start, but a `changes` job runs `scripts/ci-changes` and skips
+  the other jobs when nothing under `gems/`, `examples/demo_app/`, `scripts/`, `tasks/`, the
+  `Makefile`, the root `Gemfile` or the workflow itself changed. Markdown files and changelog
+  fragments don't count. A skipped job counts as passed, so branch protection can still require
+  these checks.
+- `docs.yml` runs only when `docs/`, `zensical.toml`, `requirements-docs.txt`, an included
+  Markdown file (a gem README, `CONTRIBUTING.md`, `PRINCIPLES.md` or `SECURITY.md`), the docs make
+  targets or the workflow changes. To redeploy the site by hand, start the workflow from the
+  Actions tab.
+- `db-matrix.yml` runs on labeled pull requests only when a SQL gem, the core gem it depends on, or
+  the matrix tooling changes.
+
+Require these checks on `main`: `RuboCop, ShellCheck and changelog` from `lint.yml` and
+`Test result` from `test.yml`. Don't require `docs.yml` or `db-matrix.yml` checks, or the
+individual `Ruby` jobs: a pull request that skips them would wait for those checks forever.
 
 ## Build the docs
 
