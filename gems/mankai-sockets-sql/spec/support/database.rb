@@ -7,6 +7,10 @@ require "sequel"
 Sequel.database_timezone = :utc
 Sequel.application_timezone = :utc
 
+# On macOS, libpq's GSSAPI setup crashes forked children (the fork specs), so skip GSS encryption
+# unless the environment chooses otherwise.
+ENV["PGGSSENCMODE"] ||= "disable" if RUBY_PLATFORM.include?("darwin")
+
 USING_DEFAULT_DATABASE = ENV.fetch("DATABASE_URL", "").empty?
 DEFAULT_DATABASE_URL = "sqlite://#{Dir.tmpdir}/mankai_sockets_test_#{Process.pid}.sqlite3".freeze
 DATABASE_URL = (USING_DEFAULT_DATABASE ? DEFAULT_DATABASE_URL : ENV.fetch("DATABASE_URL")).then do |url|
