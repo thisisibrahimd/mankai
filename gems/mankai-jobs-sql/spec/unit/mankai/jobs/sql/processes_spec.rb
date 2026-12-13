@@ -75,6 +75,12 @@ RSpec.describe "SQL processes" do
     end
   end
 
+  it "runs a forking supervisor's database timers under the lock it forks with" do
+    supervisor = backend.supervisor(mode: :fork)
+    fork_lock = supervisor.instance_variable_get(:@children).instance_variable_get(:@fork_lock)
+    expect(supervisor.send(:timer_work) { fork_lock.owned? }).to be(true)
+  end
+
   it "runs forked processes and stops them gracefully", if: Process.respond_to?(:fork) do
     stack.enqueuer.call("jobs.echo", {n: 1})
     DB.disconnect # never share connections across fork

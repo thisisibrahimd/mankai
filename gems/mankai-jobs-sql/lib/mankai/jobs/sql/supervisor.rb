@@ -41,6 +41,10 @@ module Mankai
           @shutdown_timeout = shutdown_timeout
           @alive_threshold = alive_threshold
           @signals = []
+          # Held by the timers while they use the database, and around each fork: a connection in
+          # use by another thread at fork time leaves the child a copy of its lock, held forever,
+          # so closing the inherited connection (as SQLite does after a fork) never returns.
+          @fork_lock = Mutex.new
           @children = children_for(mode, build, fork_boot_timeout)
         end
 
@@ -75,7 +79,7 @@ module Mankai
           store.rescue_orphaned_claims
           store.processes.prune(alive_threshold: @alive_threshold, excluding: id)
           @maintenance = Runtime::Timer.new(@heartbeat_interval, on_error: method(:log_error)) {
-            store.processes.prune(alive_threshold: @alive_threshold, excluding: id)
+            timer_work { store.processes.prune(alive_threshold: @alive_threshold, excluding: id) }
           }.start
         end
 
@@ -121,11 +125,17 @@ module Mankai
           if mode == :fork
             ForkedChildren.new(
               build: build, store: store, databases: @databases, logger: logger, on_error: method(:log_error),
-              boot_timeout: boot_timeout
+              boot_timeout: boot_timeout, fork_lock: @fork_lock
             )
           else
             ThreadedChildren.new(build: build, logger: logger, on_error: method(:log_error))
           end
+        end
+
+        # @api private
+        # @since 0.1.0
+        def timer_work(&)
+          @fork_lock.synchronize(&)
         end
 
         # Children wait shutdown_timeout for running jobs, then deregister; allow time for that.
