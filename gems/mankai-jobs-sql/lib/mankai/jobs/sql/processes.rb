@@ -89,6 +89,15 @@ module Mankai
 
           private
 
+          # Wraps the database work of this process's timer threads. A supervisor that forks
+          # overrides it, so it never forks while a timer is using a connection.
+          #
+          # @api private
+          # @since 0.1.0
+          def timer_work
+            yield
+          end
+
           # @api private
           # @since 0.1.0
           def boot
@@ -97,9 +106,11 @@ module Mankai
               supervisor_id: supervisor_id, metadata: metadata
             )
             @heartbeat = Runtime::Timer.new(@heartbeat_interval, on_error: method(:log_error)) {
-              # Our row is gone: another process pruned us, and failed our jobs. Stop.
-              stop unless store.processes.heartbeat(@id)
-              stop if supervisor_gone?
+              timer_work do
+                # Our row is gone: another process pruned us, and failed our jobs. Stop.
+                stop unless store.processes.heartbeat(@id)
+                stop if supervisor_gone?
+              end
             }.start
             logger.info("[mankai-jobs] #{name} started (pid #{::Process.pid})")
             run_hooks(:start)

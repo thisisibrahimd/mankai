@@ -18,13 +18,17 @@ module Mankai
           # @param on_error [#call] logs an exception
           # @param databases [Array<Sequel::Database>] disconnected before every fork (default: the
           #   store's database)
+          # @param fork_lock [Mutex] held around each fork, and by the supervisor's threads while
+          #   they use the database
           #
           # @api private
           # @since 0.1.0
-          def initialize(build:, store:, logger:, on_error:, boot_timeout:, databases: [store.db])
+          def initialize(build:, store:, logger:, on_error:, boot_timeout:, databases: [store.db],
+                         fork_lock: Mutex.new)
             @build = build
             @store = store
             @databases = databases
+            @fork_lock = fork_lock
             @logger = logger
             @on_error = on_error
             @boot_timeout = boot_timeout
@@ -43,8 +47,12 @@ module Mankai
           def start(spec, supervisor_id:)
             # Children must open their own connections; never share sockets across fork. That covers
             # the app's database too, not only the polling pool: jobs in the child use the app's.
-            @databases.each(&:disconnect)
-            pid = fork { run_child(spec, supervisor_id) }
+            # Disconnect only closes idle connections, so the lock keeps the supervisor's timers
+            # from holding one while it forks.
+            pid = @fork_lock.synchronize do
+              @databases.each(&:disconnect)
+              fork { run_child(spec, supervisor_id) }
+            end
             @children[pid] = spec
             @booting[pid] = monotonic
           end
