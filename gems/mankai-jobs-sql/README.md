@@ -313,14 +313,22 @@ running job depends on how its process stopped:
 | How the process stopped | What happens to the job |
 |---|---|
 | On purpose: TERM or INT past `shutdown_timeout`, or QUIT | The job goes back to ready and runs again. A resumable job pauses at its next checkpoint instead, without using up an attempt. |
-| A worker crashes or gets `kill -9` | The backend records the job as failed with `ProcessExitError`. |
+| A worker crashes or gets `kill -9` | The backend handles the job as if it raised `ProcessExitError`. |
 | The supervisor is killed | Its children finish their running jobs, deregister, and exit. |
-| The host is lost | After heartbeats stop, the backend records the job as failed with `ProcessPrunedError`. |
+| The host is lost | After heartbeats stop, the backend handles the job as if it raised `ProcessPrunedError`. |
 
-The job's own code never sees these errors, and the job's `retry_on` rules and `max_attempts` don't
-apply to them: the job goes straight to failed. The backend doesn't publish `mankai.jobs.fail` or call
-the `error_reporter`. To hear about these failures, subscribe to `mankai.jobs.sql.fail_claims`. To
-recover the jobs, call `backend.retry_failed(id)`. See [Administration API](#administration-api).
+The job's own code never sees these errors: another process records them. They go through the job's
+retry rules like any raised error, and use up an attempt:
+- With attempts left under `max_attempts`, or a matching `retry_on` rule, the job is scheduled again
+  with its backoff.
+- Otherwise, the job fails. The backend publishes `mankai.jobs.fail`, calls the `error_reporter` and
+  runs `after_discard` callbacks.
+
+Both errors, and `ProcessMissingError` for a claim whose process row is gone, inherit from
+`Mankai::Jobs::WorkerLostError`, so `retry_on Mankai::Jobs::WorkerLostError, attempts: 3` retries lost
+runs of a job whose other errors shouldn't be retried. The default `max_attempts` is 1, so without
+either setting a lost job still fails. Retry failed jobs with `backend.retry_failed(id)`. See
+[Administration API](#administration-api).
 
 If a job hangs while its process stays alive, the backend can't detect it, because heartbeats track
 processes, not jobs. Add timeouts inside jobs that might hang.
@@ -432,7 +440,8 @@ block, as the core events section shows:
 |---|---|---|
 | `mankai.jobs.sql.claim` | A worker claims jobs. | `process_id:, size:` |
 | `mankai.jobs.sql.release_claims` | Jobs go back to ready. | `process_id:, size:` |
-| `mankai.jobs.sql.fail_claims` | A dead process's jobs are failed. | `size:, error:` (the error class name) |
+| `mankai.jobs.sql.rescue_claims` | A dead process's jobs are retried, failed or discarded. | `size:, retried:, failed:, discarded:, error:` (the error class name) |
+| `mankai.jobs.sql.fail_claims` | Some of a dead process's jobs failed. | `size:, error:` (the error class name) |
 | `mankai.jobs.sql.dispatch_scheduled` | Due jobs move to ready. | `size:` |
 | `mankai.jobs.sql.prune_processes` | Processes without heartbeats are pruned. | `size:` |
 | `mankai.jobs.sql.enqueue_recurring` | A scheduler enqueues a recurring run. | `task:, run_at:, enqueued:` (`false` if another scheduler already enqueued it) |
