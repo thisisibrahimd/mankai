@@ -44,10 +44,12 @@ manager kills the worker before it can return its jobs to the queue.
 
 If a worker's host disappears without stopping the worker, the worker can't return its jobs to the
 queue. The *supervisor*, the process that `hanami jobs start` runs to watch over the workers, notices
-that the worker stopped and marks its jobs as failed with `Mankai::Jobs::ProcessPrunedError` or
-`Mankai::Jobs::ProcessExitError`. These jobs don't follow the job's retry rules.
+that the worker stopped and handles its jobs as if they raised `Mankai::Jobs::ProcessPrunedError` or
+`Mankai::Jobs::ProcessExitError`. Each job follows its retry rules: it runs again if it has attempts
+left, and fails otherwise. Both errors inherit from `Mankai::Jobs::WorkerLostError`, so a job can
+retry only lost runs with `retry_on Mankai::Jobs::WorkerLostError`.
 
-To run the jobs again, pass their IDs to `retry_failed`:
+To run failed jobs again, pass their IDs to `retry_failed`:
 
 ```ruby
 Hanami.app["queue.backend"].retry_failed(ids)

@@ -278,7 +278,7 @@ RSpec.describe "SQL backend features" do
       )
       Mankai::Jobs::SQL.backend(gateway: DB).call(context)
 
-      %w[claim release_claims fail_claims dispatch_scheduled prune_processes enqueue_recurring apply_retention
+      %w[claim release_claims rescue_claims fail_claims dispatch_scheduled prune_processes enqueue_recurring apply_retention
          output_dropped].each do |name|
         expect { notifications.subscribe(:"mankai.jobs.sql.#{name}") { nil } }.not_to raise_error
       end

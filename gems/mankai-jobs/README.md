@@ -170,7 +170,7 @@ Set the following settings inside the provider's `configure` block:
 | `enqueue_middleware` | `[]` | Enqueue middleware, outermost first. See [Middleware](#middleware). |
 | `log_jobs` | `true` | If `true`, logs the start and end of each job. |
 | `retry_policy` | `nil` | The object that decides what happens after a failure. `nil` uses `RetryPolicy.new`. A replacement needs the same `#call`. |
-| `error_reporter` | `nil` | A callable that receives `(error, context)` when a job fails permanently, or when a rule with `report: true` matches. `context` is `{job:, id:, attempts:, status:}`. |
+| `error_reporter` | `nil` | A callable that receives `(error, context)` when a job fails permanently, when a rule with `report: true` matches, or when an `after_enqueue` callback raises. `error` is always an exception: a returned `Failure` or invalid arguments arrive as a `Mankai::Jobs::JobFailedError`, whose `outcome` holds the details. `context` is `{job:, id:, attempts:, status:}`. |
 | `serializers` | `[]` | Argument types that you opt in to. See [Arguments](#arguments). |
 | `queue_prefix` | `nil` | A prefix for every queue name. For example, `"staging"` turns `"default"` into `"staging_default"`. |
 | `capture_locale` | `false` | If `true`, runs each job in the locale it was enqueued in. Needs an `i18n` component. |
@@ -490,11 +490,15 @@ options:
 | `[:unserializable_args, message]` | An argument isn't JSON-safe. |
 | `[:invalid_options, message]` | An enqueue option is invalid, for example both `at:` and `wait:`. |
 | `[:cancelled, value]` | A `before_enqueue` callback or enqueue middleware cancelled the job. |
+| `[:callback_error, exception]` | A `before_enqueue` callback or enqueue middleware raised. Nothing is stored. |
 | `[:duplicate, existing_job_id]` | A unique job like it is still pending. |
 | `[:backend_error, exception]` | The backend raised an exception, or an inline job failed. See [Backends](#backends). |
 
 `call_many` enqueues nothing if any request fails. Otherwise, it returns `Success` with one entry per
 request.
+
+An `after_enqueue` callback runs after the job is stored, so an error it raises doesn't fail the
+enqueue: the enqueuer logs it and passes it to the `error_reporter` with `status: :enqueued`.
 
 ## Arguments
 
@@ -812,6 +816,12 @@ follow these steps:
       `counts_attempt?` is true. It's false when `retry_reason` is `:interrupted` or `:snoozed`.
       `Backend.retried(envelope, outcome)` builds the next envelope.
     - `:failed`: The job failed with `error`.
+
+1. If a process can die while it runs jobs, decide their outcome from another process with
+   `context.runner.recover(envelope, error)`. Pass a `Mankai::Jobs::WorkerLostError` subclass, such as
+   `ProcessExitError`. The job doesn't run: the error goes through its retry rules, and the runner
+   publishes events and calls the `error_reporter` as if the job had raised it. Apply the returned
+   `Outcome` as above.
 
 1. Expose a factory: any object that responds to `call(context)`, where `context` is a
    `Mankai::Jobs::Context`, and returns your backend. The following module exposes a factory, and

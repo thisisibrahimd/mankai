@@ -28,13 +28,7 @@ module Mankai
           db = resolve_database(options[:gateway], context.container)
           warn_about_database(db, options, context.logger)
 
-          store_options = {
-            tables: Tables.new(options[:table_prefix]),
-            clock: context.clock,
-            preserve_finished: options[:preserve_finished],
-            in_transaction: options[:in_transaction],
-            instrumenter: context.instrumenter
-          }
+          store_options = store_options(options, context)
           store = Store.new(db: db, **store_options)
           process_store = options[:silence_polling] ? Store.new(db: quiet_copy(db), **store_options) : store
 
@@ -42,6 +36,20 @@ module Mankai
             store: store, process_store: process_store, runner: context.runner, builder: context.builder,
             recurring: context.recurring, logger: context.logger, clock: context.clock, options: options
           )
+        end
+
+        # @api private
+        # @since 0.1.0
+        def store_options(options, context)
+          {
+            tables: Tables.new(options[:table_prefix]),
+            clock: context.clock,
+            preserve_finished: options[:preserve_finished],
+            in_transaction: options[:in_transaction],
+            instrumenter: context.instrumenter,
+            # Jobs of a dead process go through their retry rules.
+            rescuer: ->(envelope, error) { context.runner.recover(envelope, error) }
+          }
         end
 
         # Backs `hanami jobs install`.

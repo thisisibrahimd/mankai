@@ -181,8 +181,9 @@ bundle exec hanami jobs clear --older-than=SECONDS
 ## Retry jobs that failed
 
 Delivery is at least once, so a job can run more than once. If a worker crashes or its host is lost,
-the backend records its running jobs as failed with `ProcessExitError` or `ProcessPrunedError`. These
-failures skip the job's retry rules. To find and retry them, follow these steps:
+the backend handles its running jobs as if they raised `ProcessExitError` or `ProcessPrunedError`.
+Jobs with attempts left run again; the others fail. To find and retry failed jobs, follow these
+steps:
 
 1. In `bundle exec hanami console`, list the failed jobs:
 
@@ -202,7 +203,7 @@ failures skip the job's retry rules. To find and retry them, follow these steps:
     Replace `JOB_ID` with a `:uuid` value from the previous step. The method returns the number of
     jobs that it retried.
 
-To hear about these failures as they happen, subscribe to the `mankai.jobs.sql.fail_claims` event. See
+To hear about lost jobs as they happen, subscribe to the `mankai.jobs.sql.rescue_claims` event. See
 [Subscribe to job events](schedule-and-monitor.md#subscribe-to-job-events). For the other
 administration methods, such as pausing a queue, see
 [Administration API](../../reference/jobs-sql/index.md#administration-api).
