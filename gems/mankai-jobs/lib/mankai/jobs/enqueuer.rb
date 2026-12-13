@@ -101,18 +101,24 @@ module Mankai
         steps = job.class.callbacks(:before_enqueue).map { |callback| ->(env) { callback.call(job, env) } } + middleware
 
         steps.reduce(Success(envelope)) do |result, step|
-          result.bind do |current|
-            outcome = step.call(current)
-          rescue StandardError => exception
-            Failure[:callback_error, exception]
-          else
-            case outcome
-            when Dry::Monads::Result::Failure then Failure[:cancelled, outcome.failure]
-            when Dry::Monads::Result::Success then outcome.value!.is_a?(Envelope) ? outcome : Success(current)
-            when Envelope then Success(outcome)
-            else Success(current)
-            end
-          end
+          result.bind { |current| run_step(step, current) }
+        end
+      end
+
+      # Runs one before_enqueue callback or middleware, and reads what it returned.
+      #
+      # @api private
+      # @since 0.1.0
+      def run_step(step, envelope)
+        outcome = step.call(envelope)
+      rescue StandardError => exception
+        Failure[:callback_error, exception]
+      else
+        case outcome
+        when Dry::Monads::Result::Failure then Failure[:cancelled, outcome.failure]
+        when Dry::Monads::Result::Success then outcome.value!.is_a?(Envelope) ? outcome : Success(envelope)
+        when Envelope then Success(outcome)
+        else Success(envelope)
         end
       end
 
