@@ -13,8 +13,36 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect test changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Pull requests check out a merge commit whose first parent is the base branch; pushes
+      # compare with the previous tip. Markdown and changelog fragments don't affect the suites.
+      - name: Compare with the base
+        id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: >-
+          scripts/ci-changes "$BASE" --
+          gems examples/demo_app scripts tasks Makefile Gemfile Gemfile.lock
+          .github/workflows/test.yml
+          ':(exclude,glob)**/*.md' ':(exclude,glob)**/.changes/**'
+          >> "$GITHUB_OUTPUT"
+
   test:
     name: Ruby ${{ matrix.ruby }}
+    needs: changes
+    if: needs.changes.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -77,6 +105,8 @@ jobs:
 
   demo:
     name: Demo app
+    needs: changes
+    if: needs.changes.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -119,3 +149,24 @@ jobs:
 
       - name: Run the demo app's specs
         run: make test/demo
+
+  # One stable check for branch protection: a skipped matrix job reports under its unexpanded
+  # name, so requiring "Ruby 4.0.10" would leave pull requests without code changes pending.
+  result:
+    name: Test result
+    needs: [changes, test, build, demo]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if a job failed or was cancelled
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          set -euo pipefail
+          echo "results: ${RESULTS}"
+          for result in ${RESULTS}; do
+            if [[ "${result}" != "success" && "${result}" != "skipped" ]]; then
+              exit 1
+            fi
+          done

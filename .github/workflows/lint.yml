@@ -13,8 +13,36 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect lint changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Pull requests check out a merge commit whose first parent is the base branch; pushes
+      # compare with the previous tip. Markdown and changelog fragments are not linted.
+      - name: Compare with the base
+        id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: >-
+          scripts/ci-changes "$BASE" --
+          gems examples/demo_app scripts tasks Makefile Gemfile Gemfile.lock
+          .github/workflows/lint.yml
+          ':(exclude,glob)**/*.md' ':(exclude,glob)**/.changes/**'
+          >> "$GITHUB_OUTPUT"
+
   lint:
     name: RuboCop, ShellCheck and changelog
+    needs: changes
+    if: needs.changes.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
