@@ -1,0 +1,3 @@
+kind: Fixed
+body: A `max_key_size` under 72 now raises `Mankai::Cache::ConfigurationError` when the cache is built. Before, the first key long enough to be shortened raised `NoMethodError`.
+time: 2026-12-13T12:00:01.000000-05:00

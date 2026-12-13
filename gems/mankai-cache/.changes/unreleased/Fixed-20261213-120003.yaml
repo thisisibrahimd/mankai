@@ -1,0 +1,3 @@
+kind: Fixed
+body: The file store's `increment` no longer loses a count when `cleanup` deletes an old lock file between another process opening it and locking it. After locking, the store checks that the lock file is still in place, and locks the current one if not.
+time: 2026-12-13T12:00:03.000000-05:00

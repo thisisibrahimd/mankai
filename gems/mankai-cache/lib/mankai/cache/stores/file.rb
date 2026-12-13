@@ -87,8 +87,7 @@ module Mankai
         def update(key)
           file = entry_path(key)
           FileUtils.mkdir_p(::File.dirname(file))
-          ::File.open("#{file}.lock", ::File::RDWR | ::File::CREAT, 0o644) do |lock|
-            lock.flock(::File::LOCK_EX)
+          locked("#{file}.lock") do
             data, expires_at = yield(read(key))
             write(key, data, expires_at: expires_at)
           end
@@ -131,6 +130,29 @@ module Mankai
         def entry_path(key)
           digest = Digest::SHA256.hexdigest(key)
           ::File.join(path, digest[0, 2], digest[2, 2], digest)
+        end
+
+        # Runs the block holding an exclusive lock on the lock file. #cleanup may delete a lock file
+        # between another process opening it and locking it; that lock then guards nothing, so
+        # lock the file now at the path instead.
+        #
+        # @api private
+        # @since 0.1.0
+        def locked(path)
+          loop do
+            ::File.open(path, ::File::RDWR | ::File::CREAT, 0o644) do |lock|
+              lock.flock(::File::LOCK_EX)
+              return yield if current?(lock, path)
+            end
+          end
+        end
+
+        # @api private
+        # @since 0.1.0
+        def current?(lock, path)
+          ::File.identical?(lock, path)
+        rescue SystemCallError
+          false
         end
 
         # @api private

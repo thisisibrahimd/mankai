@@ -194,6 +194,24 @@ RSpec.describe Mankai::Cache do
       expect(cache.read("n")).to be_nil
       expect(cache.increment("n")).to eq(1)
     end
+
+    it "uses the key's version, so read finds the count" do
+      post = Struct.new(:cache_key, :cache_version).new("posts/1", 3)
+      expect(cache.increment(["views", post])).to eq(1)
+      expect(cache.increment(["views", post])).to eq(2)
+      expect(cache.read(["views", post])).to eq(2)
+
+      post.cache_version = 4
+      expect(cache.read(["views", post])).to be_nil
+      expect(cache.increment(["views", post])).to eq(1)
+    end
+
+    it "keeps counting an entry written with the same version" do
+      cache.write("n", 5, version: "v1")
+      expect(cache.increment("n", version: "v1")).to eq(6)
+      expect(cache.read("n", version: "v1")).to eq(6)
+      expect(cache.increment("n")).to eq(1)
+    end
   end
 
   describe "#clear and #cleanup" do
@@ -213,6 +231,12 @@ RSpec.describe Mankai::Cache do
   end
 
   describe "#key_for" do
+    it "rejects a max_key_size too small for the digest suffix" do
+      expect { described_class.new(max_key_size: 71) }.to raise_error(Mankai::Cache::ConfigurationError)
+      cache = described_class.new(max_key_size: 72)
+      expect(cache.key_for("x" * 100).bytesize).to eq(72)
+    end
+
     it "prefixes the namespace" do
       expect(described_class.new(namespace: "app").key_for(["a", 1])).to eq("app:a/1")
     end

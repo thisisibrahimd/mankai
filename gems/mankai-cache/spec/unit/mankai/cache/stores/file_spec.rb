@@ -49,6 +49,23 @@ RSpec.describe Mankai::Cache::Stores::File do
     expect(store.read("a")).to eq("1")
   end
 
+  it "locks the lock file again when cleanup deleted it between open and lock" do
+    digest = Digest::SHA256.hexdigest("n")
+    lock_path = File.join(dir, digest[0, 2], digest[2, 2], "#{digest}.lock")
+    locks = 0
+    allow_any_instance_of(File).to receive(:flock).and_wrap_original do |original, *args|
+      locks += 1
+      # Cleanup deletes the file after this process opened it, before it locks it.
+      File.delete(lock_path) if locks == 1
+      original.call(*args)
+    end
+
+    store.update("n") { |data| [(Integer(data || "0") + 1).to_s, nil] }
+    expect(locks).to eq(2)
+    expect(File).to exist(lock_path)
+    expect(store.read("n")).to eq("1")
+  end
+
   it "increments safely from several processes" do
     path = dir
     pids = 4.times.map do

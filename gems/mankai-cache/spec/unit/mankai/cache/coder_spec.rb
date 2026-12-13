@@ -62,6 +62,16 @@ RSpec.describe Mankai::Cache::Coder do
     expect(described_class.new(serializer: :json).load(coder.dump(entry))).to be_nil
   end
 
+  it "loads truncated data as nil with every serializer" do
+    %i[marshal json].each do |serializer|
+      coder = described_class.new(serializer: serializer)
+      data = coder.dump(entry)
+      [13, described_class::HEADER_SIZE + 1, data.bytesize - 1].each do |size|
+        expect(coder.load(data.byteslice(0, size))).to be_nil
+      end
+    end
+  end
+
   it "loads values of removed classes as nil" do
     stub_const("Gone", Struct.new(:a))
     data = described_class.new.dump(entry.with(value: Gone.new(1)))

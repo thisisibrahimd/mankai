@@ -73,7 +73,7 @@ module Mankai
       def load(data)
         data = data.b
         format, flags, expires_at, size = data.unpack(HEADER)
-        return unless format == FORMAT && size
+        return unless format == FORMAT && size && data.bytesize >= HEADER_SIZE + size
 
         version = data.byteslice(HEADER_SIZE, size).force_encoding(Encoding::UTF_8)
         payload = data.byteslice((HEADER_SIZE + size)..)

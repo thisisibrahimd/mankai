@@ -88,7 +88,7 @@ The provider accepts the following settings:
 | `serializer` | `:marshal` | How values become bytes: `:marshal`, `:json`, or an object with `dump` and `load`. See [Serializers](#serializers). |
 | `compress` | `true` | If `true`, compresses values with Deflate when that makes them smaller. |
 | `compress_threshold` | `1024` | The smallest value, in bytes, that the cache tries to compress. |
-| `max_key_size` | `250` | The longest stored key, in bytes. The cache shortens longer keys and adds a SHA-256 digest suffix. |
+| `max_key_size` | `250` | The longest stored key, in bytes. The cache shortens longer keys and adds a SHA-256 digest suffix. It must be at least 72, the length of that suffix; a smaller value raises `Mankai::Cache::ConfigurationError`. |
 | `notifications_key` | `"notifications"` | The container key of the notifications bus that receives [events](#events). If the container has no such key, the cache publishes no events. |
 | `clock` | `-> { Time.now }` | An object whose `call` returns the current `Time`. The cache uses it to compute expiry. |
 
@@ -118,7 +118,7 @@ The following table lists the methods of `Mankai::Cache`:
 | `exist?(key, version:)` | `true` or `false` | Checks for a usable entry without reading its value. |
 | `delete(key)` | `true` if there was an entry | Deletes one entry. |
 | `delete_multi(keys)` | The number of entries deleted | Deletes several entries. |
-| `increment(key, amount = 1, expires_in:)` | The new `Integer` value | Adds to an integer entry, starting from 0. An existing entry keeps its expiry; a new entry gets `expires_in`. |
+| `increment(key, amount = 1, expires_in:, version:)` | The new `Integer` value | Adds to an integer entry, starting from 0. An existing entry keeps its expiry; a new entry gets `expires_in`. An entry with another version starts again from 0. |
 | `decrement(key, amount = 1, expires_in:)` | The new `Integer` value | Subtracts from an integer entry. |
 | `clear` | `true` | Deletes every entry in the store, including entries that other namespaces wrote. |
 | `cleanup` | The number of entries deleted | Deletes expired entries from stores that keep them until asked. On the SQL store, runs an expiry pass. |
@@ -154,7 +154,7 @@ The following table lists the keyword options that the methods accept:
 |---|---|---|
 | `expires_in:` | `write`, `write_multi`, `fetch`, `fetch_multi`, `increment` | Seconds until the entry expires. Defaults to the cache's `expires_in`. |
 | `expires_at:` | `write`, `write_multi`, `fetch`, `fetch_multi` | A `Time` when the entry expires. Takes precedence over `expires_in:`. |
-| `version:` | `read`, `read_multi`, `write`, `write_multi`, `fetch`, `fetch_multi`, `exist?` | The entry's version. See [Versions](#versions). |
+| `version:` | `read`, `read_multi`, `write`, `write_multi`, `fetch`, `fetch_multi`, `exist?`, `increment`, `decrement` | The entry's version. See [Versions](#versions). |
 | `force:` | `fetch` | If `true`, runs the block even on a hit and stores the result. |
 | `skip_nil:` | `fetch`, `fetch_multi` | If `true`, doesn't store a `nil` result. |
 | `race_condition_ttl:` | `fetch` | Seconds to keep serving an expired value while one caller recomputes it. See [Stampede protection](#stampede-protection). |

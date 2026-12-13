@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`increment` and `decrement` now take `version:` and, like `read`, use the key''s `cache_version`. Before, they always wrote unversioned entries, so `read` of a counter whose key has a `cache_version` always missed, and a versioned entry was reset to 0.'
+time: 2026-12-13T12:00:00.000000-05:00
