@@ -119,7 +119,7 @@ RSpec.describe "SQL backend edge cases" do
       store.claim(["*"], 1, process_id)
       DB[tables[:processes]].where(id: process_id).delete
 
-      expect(store.fail_orphaned_claims).to eq(1)
+      expect(store.rescue_orphaned_claims).to eq(1)
       expect(store.admin.counts).to include(failed: 1, ready: 1, blocked: 0)
     end
 

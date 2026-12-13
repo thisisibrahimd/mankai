@@ -206,7 +206,7 @@ RSpec.describe Mankai::Jobs::SQL::Store do
       stack.clock.advance(301)
 
       expect(store.processes.prune(alive_threshold: 300)).to eq(1)
-      expect(store.fail_orphaned_claims).to eq(1)
+      expect(store.rescue_orphaned_claims).to eq(1)
 
       errors = store.admin.failed_jobs.map { _1[:error]["class"] }
       expect(errors).to contain_exactly("Mankai::Jobs::ProcessPrunedError", "Mankai::Jobs::ProcessPrunedError", "Mankai::Jobs::ProcessMissingError")
