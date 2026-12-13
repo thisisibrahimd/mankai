@@ -113,14 +113,15 @@ RSpec.describe "SQL backend edge cases" do
       expect(store.admin.counts).to include(ready: 1)
     end
 
-    it "releases the slot of a job failed because its process went away" do
+    it "releases the slot of a job rescued because its process went away" do
       2.times { stack.enqueuer.call("jobs.limited", {account_id: 1}) }
       process_id = worker_id
       store.claim(["*"], 1, process_id)
       DB[tables[:processes]].where(id: process_id).delete
 
       expect(store.rescue_orphaned_claims).to eq(1)
-      expect(store.admin.counts).to include(failed: 1, ready: 1, blocked: 0)
+      # The lost job has an attempt left, so it waits for a retry; its slot passed on.
+      expect(store.admin.counts).to include(failed: 0, scheduled: 1, ready: 1, blocked: 0)
     end
 
     it "releases the slot of a job whose code no longer exists" do

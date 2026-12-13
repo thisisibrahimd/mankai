@@ -35,6 +35,26 @@ module Mankai
           outcome
         end
 
+        # Decides the outcome of a run lost with its process, without running the job: `error` is
+        # handled as if the job had raised it, so retry rules, events, the error reporter and
+        # after_discard callbacks apply.
+        #
+        # @return [Outcome]
+        #
+        # @api private
+        # @since 0.1.0
+        def recover(error)
+          outcome =
+            begin
+              @job = @runner.registry.fetch(envelope.job)
+              outcome_for(error)
+            rescue UnknownJobError, ConfigurationError
+              final_failure(error)
+            end
+          finish(outcome)
+          outcome
+        end
+
         private
 
         # @api private

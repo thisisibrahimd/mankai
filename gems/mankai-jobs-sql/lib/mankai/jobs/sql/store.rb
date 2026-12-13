@@ -35,7 +35,8 @@ module Mankai
         # @api private
         # @since 0.1.0
         # Decides what happens to a job whose process died while running it: called with the
-        # envelope and the error to record, returns the Outcome to apply. By default the job fails.
+        # envelope and the error to record, returns the Outcome to apply. This default fails the
+        # job; the backend factory passes Runner#recover, which applies the job's retry rules.
         #
         # @api private
         # @since 0.1.0
@@ -234,12 +235,15 @@ module Mankai
         # @api private
         # @since 0.1.0
         def rescue_claims(scope, error)
-          rescued = scope.select_map(:job_id).count do |job_id|
+          outcomes = scope.select_map(:job_id).filter_map do |job_id|
             record = find_record(job_id)
-            record && finish(record, @rescuer.call(record.to_envelope, error))
+            next unless record
+
+            outcome = @rescuer.call(record.to_envelope, error)
+            outcome if finish(record, outcome)
           end
-          event(:fail_claims, size: rescued, error: error.class.name) if rescued.positive?
-          rescued
+          report_rescued(outcomes, error)
+          outcomes.size
         end
 
         # @api private
@@ -365,6 +369,17 @@ module Mankai
 
         def_delegators :database, :now, :event, :skip_locked
         private :now, :event, :skip_locked
+
+        # @api private
+        # @since 0.1.0
+        def report_rescued(outcomes, error)
+          return if outcomes.empty?
+
+          failed = outcomes.count(&:failed?)
+          event(:rescue_claims, size: outcomes.size, retried: outcomes.count(&:retry?), failed: failed,
+            discarded: outcomes.count(&:discarded?), error: error.class.name)
+          event(:fail_claims, size: failed, error: error.class.name) if failed.positive?
+        end
 
         # @api private
         # @since 0.1.0

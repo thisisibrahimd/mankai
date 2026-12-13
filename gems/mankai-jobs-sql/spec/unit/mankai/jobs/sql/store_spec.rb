@@ -197,7 +197,7 @@ RSpec.describe Mankai::Jobs::SQL::Store do
   end
 
   describe "processes" do
-    it "fails the claimed jobs of pruned and orphaned processes" do
+    it "rescues the claimed jobs of pruned and orphaned processes through their retry rules" do
       3.times { |n| enqueuer.call("jobs.echo", {n: n}) }
       stale = store.processes.register(kind: :worker, name: "stale", pid: 1, hostname: "h")
       store.claim(["*"], 2, stale)
@@ -208,9 +208,33 @@ RSpec.describe Mankai::Jobs::SQL::Store do
       expect(store.processes.prune(alive_threshold: 300)).to eq(1)
       expect(store.rescue_orphaned_claims).to eq(1)
 
-      errors = store.admin.failed_jobs.map { _1[:error]["class"] }
-      expect(errors).to contain_exactly("Mankai::Jobs::ProcessPrunedError", "Mankai::Jobs::ProcessPrunedError", "Mankai::Jobs::ProcessMissingError")
+      # echo_job allows 3 attempts, so each lost run is retried, using up one attempt.
+      expect(store.admin.failed_jobs).to be_empty
+      expect(count(:scheduled)).to eq(3)
+      expect(DB[tables[:records]].select_map(:attempts)).to all(eq(1))
       expect(count(:processes)).to eq(0)
+    end
+
+    it "puts the claimed jobs of a pruned process back through their retry rules" do
+      retrying = Class.new(Mankai::Jobs::Job) do
+        config.max_attempts = 2
+        config.backoff = 30
+        config.jitter = 0
+        define_method(:call) { |**| Success() }
+      end
+      stack = build_stack({"jobs.r" => retrying.new})
+      stack.enqueuer.call("jobs.r", {})
+      stale = stack.store.processes.register(kind: :worker, name: "stale", pid: 1, hostname: "h")
+      stack.store.claim(["*"], 1, stale)
+      stack.clock.advance(301)
+
+      expect(stack.store.processes.prune(alive_threshold: 300)).to eq(1)
+      expect(count(:scheduled)).to eq(1)
+      expect(DB[tables[:records]].get(:attempts)).to eq(1)
+
+      stack.clock.advance(30)
+      stack.store.dispatch_scheduled
+      expect(work_off(stack).map(&:status)).to eq([:succeeded])
     end
 
     it "releases claims when a process deregisters gracefully" do

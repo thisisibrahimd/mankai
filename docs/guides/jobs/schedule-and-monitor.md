@@ -125,8 +125,9 @@ The `after(:start)` block runs wherever the provider starts: in the web process,
 you first use a `queue.` component, and in `hanami jobs start`, with or without `--prepare`. To
 subscribe from another provider, call `target.start(:queue)` in that provider's `start` step first.
 
-Jobs that fail because their worker crashed don't publish `mankai.jobs.fail`. To hear about them,
-subscribe to `mankai.jobs.sql.fail_claims` the same way. For every event and its payload, see
+Jobs whose worker crashed publish `mankai.jobs.retry` or `mankai.jobs.fail` like other jobs. To
+hear about every lost job, retried or not, subscribe to `mankai.jobs.sql.rescue_claims` the same way.
+For every event and its payload, see
 [Events](../../reference/jobs/index.md#events) in the mankai-jobs reference and
 [Events](../../reference/jobs-sql/index.md#events) in the mankai-jobs-sql reference.
 
