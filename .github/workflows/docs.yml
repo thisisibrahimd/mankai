@@ -4,10 +4,24 @@ name: Docs
 # GitHub Pages on pushes to main. Pages must use "GitHub Actions" as its source
 # (Settings > Pages > Build and deployment).
 
+# Runs only when a file the site is built from changes; workflow_dispatch rebuilds and redeploys
+# on demand.
 on:
   pull_request:
+    paths: &docs-paths
+      - docs/**
+      - zensical.toml
+      - requirements-docs.txt
+      - CONTRIBUTING.md
+      - PRINCIPLES.md
+      - SECURITY.md
+      - gems/*/README.md
+      - Makefile
+      - tasks/Makefile.docs
+      - .github/workflows/docs.yml
   push:
     branches: [main]
+    paths: *docs-paths
   workflow_dispatch:
 
 permissions:

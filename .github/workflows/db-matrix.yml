@@ -4,8 +4,27 @@ on:
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
+  # Labelled pull requests run it only when the SQL gems, the core gems they depend on, or the
+  # matrix tooling change.
   pull_request:
     types: [opened, synchronize, reopened, labeled]
+    paths:
+      - gems/mankai-jobs/**
+      - gems/mankai-jobs-sql/**
+      - gems/mankai-cache/**
+      - gems/mankai-cache-sql/**
+      - gems/mankai-sockets/**
+      - gems/mankai-sockets-sql/**
+      - '!gems/**/*.md'
+      - '!gems/*/.changes/**'
+      - scripts/db-matrix
+      - scripts/generate-db-matrix.rb
+      - tasks/Makefile.db
+      - tasks/Makefile.test
+      - Makefile
+      - Gemfile
+      - Gemfile.lock
+      - .github/workflows/db-matrix.yml
 
 concurrency:
   group: db-matrix-${{ github.ref }}

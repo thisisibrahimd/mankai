@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+#
+# Print changed=true when HEAD differs from BASE in any of the given git
+# pathspecs, and changed=false otherwise:
+#   scripts/ci-changes BASE -- PATHSPEC...
+# CI appends the output to $GITHUB_OUTPUT and skips jobs when it is false.
+# An empty BASE, an all-zero BASE (a new branch) or a BASE that cannot be
+# resolved (a force push, a shallow clone) prints changed=true, so a job is
+# never skipped by mistake.
+set -euo pipefail
+
+err() {
+  echo "ci-changes: $*" >&2
+}
+
+main() {
+  local base="${1:-}"
+  if (( $# > 0 )); then
+    shift
+  fi
+  if [[ "${1:-}" != "--" ]] || (( $# < 2 )); then
+    err "usage: scripts/ci-changes BASE -- PATHSPEC..."
+    return 2
+  fi
+  shift
+
+  if [[ -z "${base}" || "${base}" =~ ^0+$ ]]; then
+    echo "changed=true"
+    return 0
+  fi
+  if ! git rev-parse --verify --quiet "${base}^{commit}" > /dev/null; then
+    err "cannot resolve '${base}'; treating every path as changed"
+    echo "changed=true"
+    return 0
+  fi
+
+  local files
+  files="$(git diff --name-only "${base}" HEAD -- "$@")"
+  if [[ -n "${files}" ]]; then
+    err "matching changes:"
+    printf '%s\n' "${files}" >&2
+    echo "changed=true"
+  else
+    echo "changed=false"
+  fi
+}
+
+main "$@"
