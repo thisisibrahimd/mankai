@@ -80,9 +80,10 @@ needs its own thread and connection handling, and tests can swap one in isolatio
 ### Making jobs ready in one place
 
 A private `Store#make_ready(records, now)` inserts the ready rows and signals once with the distinct
-queue names. The four paths call it, so `dispatch` and `release_claims` signal once per call, not
-once per job. *Alternative:* signal from each path. Rejected: a fifth path added later would forget
-to signal, and the requirement "every path to ready wakes workers" would silently break.
+queue names. The four paths call it, so `dispatch` signals once per batch, not once per job.
+`release_claims` and `unblock_next` move one job per transaction, so they signal once per job.
+*Alternative:* signal from each path. Rejected: a fifth path added later would forget to signal, and
+the requirement "every path to ready wakes workers" would silently break.
 
 ### Transactions
 
