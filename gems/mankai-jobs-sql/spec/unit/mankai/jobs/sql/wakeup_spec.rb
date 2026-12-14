@@ -190,5 +190,23 @@ RSpec.describe Mankai::Jobs::SQL::Wakeup do
       expect(times.each_cons(2).map { |a, b| b - a }.max).to be < 0.15
       expect(events.map(&:first)).to eq(%i[wakeup_lost wakeup_restored] * 3)
     end
+
+    it "wakes its worker for any queue when a working connection drops" do
+      heard = Queue.new
+      @listener = start_listener(->(queues) { heard << queues })
+      eventually(timeout: 2) { @listener.healthy? }
+      @listener.drop!
+
+      expect(heard.pop(timeout: 2)).to eq([])
+    end
+
+    it "doesn't wake its worker when it never connected" do
+      heard = Queue.new
+      @listener = listener_class.new(connect: -> { raise Sequel::DatabaseConnectionError, "refused" },
+        process_id: 1, events: recorder, min_backoff: 0.05).start(->(queues) { heard << queues })
+      eventually(timeout: 2) { events.any? }
+
+      expect(heard.pop(timeout: 0.2)).to be_nil
+    end
   end
 end

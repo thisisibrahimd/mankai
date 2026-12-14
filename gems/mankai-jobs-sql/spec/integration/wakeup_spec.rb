@@ -216,6 +216,7 @@ RSpec.describe "SQL wake-ups on PostgreSQL", if: DB.database_type == :postgres d
     eventually { events.map(&:first) == %i[wakeup_lost wakeup_restored] }
     expect(events.first.last).to include(process_id: 7, mechanism: :notify)
     expect(listener.healthy?).to be(true)
+    expect(heard.pop(timeout: 1)).to eq([]) # the loss woke the worker for any queue
     stack.enqueuer.call("jobs.echo")
     expect(heard.pop(timeout: 5)).to eq(%w[default])
   ensure

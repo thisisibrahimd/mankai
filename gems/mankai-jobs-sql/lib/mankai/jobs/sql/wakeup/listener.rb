@@ -120,14 +120,18 @@ module Mankai
             @healthy = true
           end
 
-          # Reported once per outage, not on every failed reconnect.
+          # Reported once per outage, not on every failed reconnect. Losing a working connection
+          # wakes the worker, which may be sleeping for fallback_polling_interval: it then polls every
+          # polling_interval until the listener works again, and finds jobs whose wake-ups were lost.
           #
           # @api private
           # @since 0.2.0
           def lost(error)
+            was_healthy = @healthy
             @healthy = false
             event(:wakeup_lost, error: error.class.name) unless @lost
             @lost = true
+            receive([]) if was_healthy
           end
 
           # @api private
