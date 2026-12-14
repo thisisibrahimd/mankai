@@ -122,10 +122,83 @@ RSpec.describe "job features" do
       expect(reported).to eq([["RuntimeError", :failed]])
     end
 
+    # Runs a job with max_attempts 2 and a timeout rule of 3 attempts, raising per `modes` in turn.
+    def run_modes(*modes)
+      timeout = timeout_error
+      mixed = Class.new(Mankai::Jobs::Job) do
+        config.max_attempts = 2
+        retry_on timeout, attempts: 3, wait: 1
+
+        define_method(:call) { |**| modes.shift == "timeout" ? raise(timeout, "slow") : raise("boom") }
+      end
+      s = stack({"jobs.m" => mixed.new})
+      s.enqueuer.call("jobs.m", {})
+      5.times.flat_map { s.backend.drain(now: clock.now + 1_000_000) }
+    end
+
+    it "gives unmatched errors all of max_attempts, however many retries rules used" do
+      expect(run_modes("timeout", "timeout", "other", "other").map(&:status)).to eq(%i[retry retry retry failed])
+    end
+
+    it "keeps a rule's attempts separate from max_attempts" do
+      outcomes = run_modes("other", "timeout", "timeout", "timeout")
+
+      expect(outcomes.map(&:status)).to eq(%i[retry retry retry failed])
+      expect(outcomes.last.metadata).to eq("retries" => {"FakeTimeout" => 3})
+    end
+
+    describe "rule order" do
+      def first_status(job_class)
+        s = stack({"jobs.o" => job_class.new})
+        s.enqueuer.call("jobs.o", {})
+        s.backend.drain.first.status
+      end
+
+      def failing_job(parent = Mankai::Jobs::Job, &rules)
+        Class.new(parent) do
+          class_exec(&rules)
+          define_method(:call) { |**| raise ArgumentError, "bad" }
+        end
+      end
+
+      it "applies the first declared rule that matches, whatever its kind" do
+        retry_first = failing_job {
+          retry_on ArgumentError, wait: 1
+          discard_on ArgumentError
+        }
+        discard_first = failing_job {
+          discard_on ArgumentError
+          retry_on ArgumentError, wait: 1
+        }
+
+        expect(first_status(retry_first)).to eq(:retry)
+        expect(first_status(discard_first)).to eq(:discarded)
+      end
+
+      it "checks a subclass's rules before its parent's, so a subclass can narrow them" do
+        parent = failing_job { retry_on StandardError, wait: 1 }
+        child = failing_job(parent) { discard_on ArgumentError }
+
+        expect(first_status(child)).to eq(:discarded)
+        expect(first_status(parent)).to eq(:retry)
+      end
+
+      it "orders rules from the subclass up, each class's rules as declared" do
+        parent = Class.new(Mankai::Jobs::Job) { discard_on :parent }
+        child = Class.new(parent) {
+          discard_on :child_first
+          discard_on :child_second
+        }
+        grandchild = Class.new(child) { discard_on :grandchild }
+
+        expect(grandchild.error_rules.map(&:key)).to eq(%w[grandchild child_first child_second parent])
+      end
+    end
+
     it "inherits rules and lets subclasses add their own" do
       child = Class.new(job_class) { discard_on :child_only }
 
-      expect(child.error_rules.map(&:key)).to eq(job_class.error_rules.map(&:key) + ["child_only"])
+      expect(child.error_rules.map(&:key)).to eq(["child_only"] + job_class.error_rules.map(&:key))
       expect(job_class.error_rules.map(&:key)).not_to include("child_only")
     end
 

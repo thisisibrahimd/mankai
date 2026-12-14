@@ -100,7 +100,8 @@ module Mankai
         queue: "default",
         # Lower numbers run first within a queue. An Integer, or a callable receiving the arguments.
         priority: 0,
-        # Total runs for errors that no retry_on rule matches, including the first. 1 = never retry.
+        # Runs for errors that no retry_on rule matches, including the first. Runs a rule retried
+        # don't count. 1 = never retry.
         max_attempts: 1,
         # Delay between those retries: :polynomial, :exponential, seconds, or ->(attempt[, error]).
         backoff: :polynomial,
@@ -267,10 +268,13 @@ module Mankai
           add_callback(:after_enqueue, method_name || block)
         end
 
+        # This class's rules in declaration order, then its parent's: checked in this order, so a
+        # subclass can narrow a parent's broader rule.
+        #
         # @api public
         # @since 0.1.0
         def error_rules
-          inherited_list(:error_rules) + (@error_rules || [])
+          (@error_rules || []) + inherited_list(:error_rules)
         end
 
         # @api public

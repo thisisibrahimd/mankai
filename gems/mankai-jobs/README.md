@@ -276,20 +276,21 @@ be loaded), or a failure symbol. A symbol matches `Failure(:rate_limited)` and
 
 | Method | Description |
 |---|---|
-| `retry_on *errors, attempts: 5, wait: :polynomial, jitter: nil, report: false` | Retries a matching error until the rule's own `attempts` are used up, then fails the job. `attempts` can be `:unlimited`. Each rule counts its own attempts, but every run, retried by a rule or not, also counts toward `max_attempts` (see below). |
+| `retry_on *errors, attempts: 5, wait: :polynomial, jitter: nil, report: false` | Retries a matching error until the rule's own `attempts` are used up, then fails the job. `attempts` can be `:unlimited`. Each rule counts its own attempts, and runs it retried don't count toward `max_attempts` (see below). |
 | `discard_on *errors, report: false` | Finishes the job as discarded, without recording a failure. |
 
 If a rule has `report: true`, the runner also calls the provider's `error_reporter` when the rule
 matches.
 
-The runner checks `discard_on` rules first, then `retry_on` rules, then `retry_later` and
-`max_attempts`. Among rules of one kind, the first declared rule that matches wins, and rules
-inherited from a parent class come before the subclass's own. Where both a `discard_on` and a
-`retry_on` rule match an error, the job is discarded, wherever the rules are declared.
+The runner checks rules in the order they're declared, and the first rule that matches wins, whether
+it's a `discard_on` or a `retry_on` rule. A subclass's own rules come before the rules it inherits,
+the way Ruby looks up methods, so a subclass can narrow a broader parent rule. Errors that no rule
+matches fall back to `retry_later` and `max_attempts`.
 
-`max_attempts` counts every run, including runs that a `retry_on` rule retried. For example, with
-`max_attempts = 3` and `retry_on Timeout::Error, attempts: 5`, a job that times out twice has used 2
-of its 3 runs. If its third run raises an error that no rule matches, it fails without a retry.
+`max_attempts` counts only the runs that no `retry_on` rule matched: the job's attempt count minus
+the attempts its rules used. For example, with `max_attempts = 3` and
+`retry_on Timeout::Error, attempts: 5`, a job that times out twice then raises an error that no rule
+matches has used 1 of its 3 runs for that error, so it's retried.
 
 ### Unique jobs
 

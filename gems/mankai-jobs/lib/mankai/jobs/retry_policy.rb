@@ -6,12 +6,14 @@ module Mankai
     #
     # In order:
     # 1. Job#discard                       -> :discarded
-    # 2. a matching discard_on rule        -> :discarded
-    # 3. a matching retry_on rule          -> :retry until that rule's attempts are used, then :failed
-    # 4. Job#retry_later                   -> :retry after `wait` (or the backoff), within max_attempts
-    # 5. anything else                     -> :retry per max_attempts/backoff, then :failed
+    # 2. the first rule that matches, subclass rules before parent class rules:
+    #    discard_on                        -> :discarded
+    #    retry_on                          -> :retry until that rule's attempts are used, then :failed
+    # 3. Job#retry_later                   -> :retry after `wait` (or the backoff), within max_attempts
+    # 4. anything else                     -> :retry per max_attempts/backoff, then :failed
     #
     # Each retry_on rule counts its own attempts, kept in the envelope metadata under "retries".
+    # max_attempts counts only the other runs: Envelope#attempts minus those rule counts.
     #
     # Swap it by passing any object with the same #call signature to the provider's
     # `retry_policy` setting.
@@ -40,22 +42,23 @@ module Mankai
       #
       # @api public
       # @since 0.1.0
-      def call(job:, envelope:, error:, request: nil, exception: nil, failure: nil) # rubocop:disable Metrics/PerceivedComplexity
+      def call(job:, envelope:, error:, request: nil, exception: nil, failure: nil)
         return Outcome.discarded(envelope, error) if request.is_a?(Performable::Discard)
 
-        rules = job.class.error_rules
-        if (rule = rules.find { |rule| rule.kind == :discard && rule.match?(exception: exception, failure: failure) })
-          return Outcome.discarded(envelope, error).with(rule: rule)
-        end
+        rule = matching_rule(job.class.error_rules, exception: exception, failure: failure)
+        return by_settings(job, envelope, error, request) unless rule
+        return Outcome.discarded(envelope, error).with(rule: rule) if rule.kind == :discard
 
-        if (rule = rules.find { |rule| rule.kind == :retry && rule.match?(exception: exception, failure: failure) })
-          return by_rule(job, envelope, error, rule, exception || error)
-        end
-
-        by_settings(job, envelope, error, request)
+        by_rule(job, envelope, error, rule, exception || error)
       end
 
       private
+
+      # @api private
+      # @since 0.1.0
+      def matching_rule(rules, exception:, failure:)
+        rules.find { |rule| rule.match?(exception: exception, failure: failure) }
+      end
 
       # @api private
       # @since 0.1.0
@@ -77,7 +80,7 @@ module Mankai
       # @since 0.1.0
       def by_settings(job, envelope, error, request)
         settings = job.class.config
-        attempt = envelope.attempts + 1
+        attempt = unmatched_attempts(envelope) + 1
         return Outcome.failed(envelope, error) if attempt >= settings.max_attempts
 
         wait =
@@ -88,6 +91,14 @@ module Mankai
           end
 
         Outcome.retry(envelope, error, at: @clock.call + wait)
+      end
+
+      # Runs so far that no retry_on rule matched.
+      #
+      # @api private
+      # @since 0.2.0
+      def unmatched_attempts(envelope)
+        [envelope.attempts - envelope.metadata.fetch(COUNTERS, {}).values.sum, 0].max
       end
     end
   end
