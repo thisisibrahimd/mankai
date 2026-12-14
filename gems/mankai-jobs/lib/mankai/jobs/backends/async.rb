@@ -10,7 +10,9 @@ module Mankai
       #   config.backend = Mankai::Jobs::Backends::Async.factory(threads: 3)   # or :async
       #
       # On #close, running jobs get `shutdown_timeout` seconds to finish; resumable jobs pause at
-      # their next checkpoint.
+      # their next checkpoint. Runs still going `hung_grace` seconds past their time limit, or
+      # `hung_after` seconds when their job has no timeout, are reported as hung (see
+      # Runtime::RunMonitor) and keep running.
       #
       # @api public
       # @since 0.1.0
@@ -19,17 +21,22 @@ module Mankai
 
         # @api public
         # @since 0.1.0
-        def self.factory(threads: 3, shutdown_timeout: 5)
+        def self.factory(threads: 3, shutdown_timeout: 5, hung_after: 3600, hung_grace: 60)
           lambda do |context|
             new(runner: context.runner, clock: context.clock, logger: context.logger, threads: threads,
-              shutdown_timeout: shutdown_timeout)
+              shutdown_timeout: shutdown_timeout, hung_after: hung_after, hung_grace: hung_grace)
           end
         end
 
         # @api public
         # @since 0.1.0
-        def initialize(runner:, clock: -> { Time.now.utc }, logger: nil, threads: 3, shutdown_timeout: 5)
+        def initialize(
+          runner:, clock: -> { Time.now.utc }, logger: nil, threads: 3, shutdown_timeout: 5, hung_after: 3600,
+          hung_grace: 60
+        )
           @runner = runner
+          @monitor = Runtime::RunMonitor.new(instrumenter: runner.instrumenter, error_reporter: runner.error_reporter,
+            logger: logger, hung_after: hung_after, hung_grace: hung_grace)
           @clock = clock
           @logger = logger
           @shutdown_timeout = shutdown_timeout
@@ -43,6 +50,7 @@ module Mankai
           @unique = Unique::Locks.new(clock: clock)
           @workers = Array.new(threads) { |index| spawn_worker(index) }
           @scheduler = spawn_scheduler
+          @monitor.start
         end
 
         # @api public
@@ -98,6 +106,7 @@ module Mankai
           deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @shutdown_timeout
           @workers.each { |thread| thread.join([deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max) }
           @scheduler.join(1)
+          @monitor.stop
           @workers.each(&:kill)
         end
 
@@ -125,7 +134,7 @@ module Mankai
         # @api private
         # @since 0.1.0
         def perform(envelope)
-          outcome = @runner.call(envelope, interrupted: -> { @stopping })
+          outcome = @runner.call(envelope, interrupted: -> { @stopping }, monitor: @monitor)
           # A retry after close never runs.
           @unique.finish(envelope, outcome, retries: !@stopping)
           return unless outcome.retry?

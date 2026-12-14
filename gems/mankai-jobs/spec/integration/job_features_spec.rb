@@ -735,5 +735,29 @@ RSpec.describe "job features" do
         backend.push(enqueuer.builder.call("jobs.x", {n: 4}).value!)
       }.to raise_error(Mankai::Jobs::Error, /closed/)
     end
+
+    it "reports a run that hangs, and lets it finish" do
+      release = Queue.new
+      job = Class.new(Mankai::Jobs::Job) { define_method(:call) { |**| Success(release.pop) } }.new
+      registry = Mankai::Jobs::Registry::Map.new("jobs.x" => job)
+      notifications = Dry::Monitor::Notifications.new(:test)
+      instrumenter = Mankai::Jobs::Instrumenter.new(notifications)
+      hung = Queue.new
+      notifications.subscribe(:"mankai.jobs.hung") { |event| hung << event.payload }
+      runner = Mankai::Jobs::Runner.new(registry: registry, instrumenter: instrumenter)
+      backend = described_class.new(runner: runner, threads: 1, hung_after: 0.1, hung_grace: 1)
+      enqueuer = Mankai::Jobs::Enqueuer.new(builder: Mankai::Jobs::EnvelopeBuilder.new(registry: registry),
+        backend: backend)
+
+      enqueuer.call("jobs.x", {})
+      payload = hung.pop(timeout: 5)
+      expect(payload).to include(envelope: an_object_having_attributes(job: "jobs.x"), time_limit: nil)
+      expect(payload[:running_for]).to be >= 0.1
+
+      release << :done
+      expect(backend.wait_until_idle(timeout: 5)).to be(true)
+      backend.close
+      expect(hung).to be_empty
+    end
   end
 end

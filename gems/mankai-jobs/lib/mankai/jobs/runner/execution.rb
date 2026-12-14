@@ -15,13 +15,15 @@ module Mankai
 
         # @param runner [Runner] supplies the registry, middleware, retry policy and the rest
         # @param interrupted [#call] returns true when the worker is stopping
+        # @param monitor [Runtime::RunMonitor, Runtime::RunMonitor::Null] watches the run
         #
         # @api private
         # @since 0.1.0
-        def initialize(runner:, envelope:, interrupted:)
+        def initialize(runner:, envelope:, interrupted:, monitor: Runtime::RunMonitor::NULL)
           @runner = runner
           @envelope = envelope
           @interrupted = interrupted
+          @monitor = monitor
         end
 
         # @return [Outcome]
@@ -135,9 +137,11 @@ module Mankai
         # @api private
         # @since 0.1.0
         def run
-          result = catch(Steps::INTERRUPT) do
-            @runner.instrumenter.instrument(:perform, envelope: envelope, job: job) do
-              @runner.middleware.call(envelope, job) { perform }
+          result = @monitor.watch(envelope, time_limit) do
+            catch(Steps::INTERRUPT) do
+              @runner.instrumenter.instrument(:perform, envelope: envelope, job: job) do
+                @runner.middleware.call(envelope, job) { perform }
+              end
             end
           end
 

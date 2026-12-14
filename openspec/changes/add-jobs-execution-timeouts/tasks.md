@@ -12,9 +12,9 @@
 
 ## 3. Run monitor
 
-- [ ] 3.1 Add `JobHungError < JobTimeoutError` to `errors.rb`
-- [ ] 3.2 Add `Runtime::RunMonitor` (register and remove runs, a timer, report once per run with `thread.backtrace`) and the `mankai.jobs.hung` event, and verify specs with a fake clock for both thresholds and for a run reported only once
-- [ ] 3.3 Register runs from `Runner#call` in an `ensure`, and give the async backend `hung_after` and `hung_grace`, and verify an async backend spec
+- [x] 3.1 Add `JobHungError < JobTimeoutError` to `errors.rb`
+- [x] 3.2 Add `Runtime::RunMonitor` (register and remove runs, a timer, report once per run with `thread.backtrace`) and the `mankai.jobs.hung` event, and verify specs with a fake clock for both thresholds and for a run reported only once
+- [x] 3.3 Register runs from `Runner#call` in an `ensure`, and give the async backend `hung_after` and `hung_grace`, and verify an async backend spec
 
 ## 4. SQL workers
 

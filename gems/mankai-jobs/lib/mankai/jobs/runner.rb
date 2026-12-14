@@ -51,12 +51,14 @@ module Mankai
 
       # @param interrupted [#call] returns true when the worker is stopping; resumable jobs pause
       #   at their next checkpoint
+      # @param monitor [Runtime::RunMonitor, Runtime::RunMonitor::Null] watches the run while it
+      #   runs, so a backend can report it if it hangs
       # @return [Outcome]
       #
       # @api public
       # @since 0.1.0
-      def call(envelope, interrupted: NEVER)
-        Execution.new(runner: self, envelope: envelope, interrupted: interrupted).call
+      def call(envelope, interrupted: NEVER, monitor: Runtime::RunMonitor::NULL)
+        Execution.new(runner: self, envelope: envelope, interrupted: interrupted, monitor: monitor).call
       end
 
       # The outcome for a job whose run was lost with its process (a WorkerLostError, recorded by
