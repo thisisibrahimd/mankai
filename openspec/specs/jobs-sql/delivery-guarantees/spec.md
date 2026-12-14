@@ -53,9 +53,23 @@ Each rescue SHALL publish `mankai.jobs.sql.rescue_claims` with the counts per ou
 - **THEN** `mankai.jobs.sql.rescue_claims` is published with `size: 3`, `retried: 2`, `failed: 1`
   and `ProcessPrunedError`, and `mankai.jobs.sql.fail_claims` with `size: 1`
 
-### Requirement: Hung jobs aren't detected
-Heartbeats SHALL track processes, not jobs, so a job that hangs in a live process SHALL stay claimed.
+### Requirement: Hung jobs are reported
+A worker SHALL detect and report hung runs as described in the jobs hung-jobs capability. With
+`on_hung: :report`, a hung job SHALL stay claimed until it finishes or its process stops.
 
 #### Scenario: A job that never returns
-- **WHEN** a job blocks forever in a healthy worker
-- **THEN** it stays claimed, and the job's own timeout is the only way out
+- **WHEN** a job blocks forever in a healthy worker with `on_hung: :report`
+- **THEN** it is reported once as hung, and it stays claimed
+
+### Requirement: Restarting a worker with a hung job
+With `on_hung: :restart`, a worker with a hung run SHALL record that job as failed with
+`JobHungError` through its retry rules, then stop as on TERM. Other running jobs SHALL get
+`shutdown_timeout` seconds, as on any graceful stop.
+
+#### Scenario: Recovering a stuck job
+- **WHEN** a job with `retry_on Mankai::Jobs::JobTimeoutError` hangs in a worker with `on_hung: :restart`
+- **THEN** the job is scheduled for a retry, the worker stops, and the supervisor starts a new one
+
+#### Scenario: The hung run finishes during the stop
+- **WHEN** the hung run returns after it was recorded as failed
+- **THEN** its result is ignored, because the worker no longer holds its claim
