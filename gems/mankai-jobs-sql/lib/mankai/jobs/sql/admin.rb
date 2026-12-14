@@ -94,41 +94,43 @@ module Mankai
         def clear_finished(older_than:, queue: nil, excluding_queues: [], batch_size: 500)
           # Frees the keys of rows whose unique period ended, so the scope below can delete them.
           @store.release_unique_keys(batch_size: batch_size)
-          scope = finished_before(older_than)
-          scope = scope.where(queue: queue.to_s) if queue
-          scope = scope.exclude(queue: excluding_queues.map(&:to_s)) if excluding_queues.any?
-
-          total = 0
-          loop do
-            ids = scope.limit(batch_size).select_map(:id)
-            break if ids.empty?
-
-            total += table(:records).where(id: ids).delete
-          end
-          table(:recurring_runs).exclude(job_id: table(:records).select(:id)).delete
+          total = delete_finished(older_than, queues: {queue: queue, excluding_queues: excluding_queues},
+            batch_size: batch_size)
+          prune_recurring_runs
           total
         end
 
-        # Deletes finished jobs older than each queue's retention.
+        # Deletes failed jobs (and recurring run markers for deleted jobs) in batches, by when
+        # they last failed.
         #
-        # @param retention [Hash{String => Integer, nil}] seconds to keep finished jobs, per queue
-        #   name; "*" covers every queue not listed; nil keeps a queue's jobs forever
+        # @param queue [String, nil] only this queue
+        # @param excluding_queues [Array<String>] skip these queues
+        # @return [Integer] how many job records were deleted
+        #
+        # @api private
+        # @since 0.2.0
+        def clear_failed(older_than:, queue: nil, excluding_queues: [], batch_size: 500)
+          total = delete_failed(older_than, queues: {queue: queue, excluding_queues: excluding_queues},
+            batch_size: batch_size)
+          prune_recurring_runs
+          total
+        end
+
+        # Deletes jobs older than their queue's retention for their state.
+        #
+        # @param retention [Hash] the `retention` option, as Retention.normalize accepts it; "*"
+        #   covers every queue not listed
         # @return [Integer] how many job records were deleted
         #
         # @api private
         # @since 0.1.0
         def apply_retention(retention, batch_size: 500)
-          current = @database.now
-          named = retention.keys.map(&:to_s) - ["*"]
-          total = retention.sum do |queue, seconds|
-            next 0 if seconds.nil? || queue.to_s == "*"
-
-            clear_finished(older_than: current - seconds, queue: queue, batch_size: batch_size)
-          end
-          if (everything = retention["*"])
-            total += clear_finished(older_than: current - everything, excluding_queues: named, batch_size: batch_size)
-          end
-          @database.event(:apply_retention, size: total) if total.positive?
+          retention = Retention.normalize(retention)
+          @store.release_unique_keys(batch_size: batch_size)
+          deleted = delete_per_state(retention, @database.now, batch_size)
+          prune_recurring_runs
+          total = deleted.values.sum
+          @database.event(:apply_retention, size: total, **deleted) if total.positive?
           total
         end
 
@@ -206,6 +208,71 @@ module Mankai
 
         private
 
+        # {succeeded: n, discarded: n, failed: n}: deletions per state, applying each queue's
+        # retention, then "*" to the queues not listed.
+        #
+        # @api private
+        # @since 0.2.0
+        def delete_per_state(retention, now, batch_size)
+          named = retention.keys - ["*"]
+          deleted = Retention::STATES.to_h { |state| [state, 0] }
+          retention.each do |queue, states|
+            queues = queue == "*" ? {excluding_queues: named} : {queue: queue}
+            states.each do |state, seconds|
+              next unless seconds
+
+              deleted[state] += delete_state(state, now - seconds, queues: queues, batch_size: batch_size)
+            end
+          end
+          deleted
+        end
+
+        # @api private
+        # @since 0.2.0
+        def delete_state(state, older_than, queues:, batch_size:)
+          if state == :failed
+            delete_failed(older_than, queues: queues, batch_size: batch_size)
+          else
+            delete_finished(older_than, queues: queues, outcome: state, batch_size: batch_size)
+          end
+        end
+
+        # @api private
+        # @since 0.2.0
+        def delete_finished(older_than, queues:, batch_size:, outcome: nil)
+          scope = finished_before(older_than)
+          scope = scope.where(outcome: outcome.to_s) if outcome
+          delete_records(in_queues(scope, :queue, **queues), :id, batch_size)
+        end
+
+        # @api private
+        # @since 0.2.0
+        def delete_failed(older_than, queues:, batch_size:)
+          delete_records(failed_before(older_than, **queues), Sequel[@database.tables[:failed]][:job_id], batch_size)
+        end
+
+        # Deletes the records whose ids `id` selects from `scope`, a batch at a time; their rows in
+        # execution tables cascade.
+        #
+        # @api private
+        # @since 0.2.0
+        def delete_records(scope, id, batch_size)
+          total = 0
+          loop do
+            ids = scope.limit(batch_size).select_map(id)
+            break if ids.empty?
+
+            total += table(:records).where(id: ids).delete
+          end
+          total
+        end
+
+        # @api private
+        # @since 0.2.0
+        def prune_recurring_runs
+          table(:recurring_runs).exclude(job_id: table(:records).select(:id)).delete
+        end
+
         # Records finished before `older_than`, except those still holding a unique key: a
         # succeeded job with a unique period keeps its row until the period ends.
         #
@@ -214,6 +281,27 @@ module Mankai
         def finished_before(older_than)
           scope = table(:records).where(Sequel[:finished_at] < older_than)
           @store.unique_keys? ? scope.where(unique_key: nil) : scope
+        end
+
+        # Failed rows that failed before `older_than`, oldest first, joined to their records for
+        # the queue. Failed ids grow with created_at, so walking the primary key reaches old rows
+        # first.
+        #
+        # @api private
+        # @since 0.2.0
+        def failed_before(older_than, queue: nil, excluding_queues: [])
+          failed = @database.tables[:failed]
+          records = @database.tables[:records]
+          scope = table(:failed).join(records, id: :job_id)
+            .where(Sequel[failed][:created_at] < older_than).order(Sequel[failed][:id])
+          in_queues(scope, Sequel[records][:queue], queue: queue, excluding_queues: excluding_queues)
+        end
+
+        # @api private
+        # @since 0.2.0
+        def in_queues(scope, column, queue: nil, excluding_queues: [])
+          scope = scope.where(column => queue.to_s) if queue
+          excluding_queues.any? ? scope.exclude(column => excluding_queues.map(&:to_s)) : scope
         end
 
         # Record ids of the failed jobs among `job_ids`: UUIDs (Strings) or record ids (Integers).

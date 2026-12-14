@@ -2,21 +2,21 @@
 
 ## 1. Options
 
-- [ ] 1.1 Extend `Options#normalize_retention` to accept seconds, `nil` or a hash with `succeeded`, `discarded` and `failed` (Symbol or String keys), normalizing every queue to `{succeeded:, discarded:, failed:}`; verify option specs for a number, `nil`, a partial hash, string keys, an unknown state (error lists the three states) and a non-positive value
-- [ ] 1.2 Keep the dispatcher's retention timer starting only when retention would delete something, and verify a processes spec where `{"*" => {}}` starts no timer
+- [x] 1.1 Extend `Options#normalize_retention` to accept seconds, `nil` or a hash with `succeeded`, `discarded` and `failed` (Symbol or String keys), normalizing every queue to `{succeeded:, discarded:, failed:}`; verify option specs for a number, `nil`, a partial hash, string keys, an unknown state (error lists the three states) and a non-positive value
+- [x] 1.2 Keep the dispatcher's retention timer starting only when retention would delete something, and verify a processes spec where `{"*" => {}}` starts no timer
 
 ## 2. Deleting failed jobs
 
-- [ ] 2.1 Add `Admin#clear_failed(older_than:, queue: nil, excluding_queues: [], batch_size: 500)` that walks `failed` by id, filters by `created_at` and queue, and deletes the records; verify specs for age, queue, excluded queues, batching, and that succeeded and discarded jobs are untouched
-- [ ] 2.2 Add public `Backend#clear_failed(older_than:, queue: nil)` with YARD (`@api public`, `@since` the next version), and verify a backend spec
-- [ ] 2.3 Verify a spec where a job failed long ago, was retried by hand and failed again recently, and isn't deleted
+- [x] 2.1 Add `Admin#clear_failed(older_than:, queue: nil, excluding_queues: [], batch_size: 500)` that walks `failed` by id, filters by `created_at` and queue, and deletes the records; verify specs for age, queue, excluded queues, batching, and that succeeded and discarded jobs are untouched
+- [x] 2.2 Add public `Backend#clear_failed(older_than:, queue: nil)` with YARD (`@api public`, `@since` the next version), and verify a backend spec
+- [x] 2.3 Verify a spec where a job failed long ago, was retried by hand and failed again recently, and isn't deleted
 
 ## 3. Applying retention per state
 
-- [ ] 3.1 Rework `Admin#apply_retention` on the normalized shape: succeeded and discarded through `clear_finished` filtered by `outcome`, failed through `clear_failed`, each with the `"*"` exclusion rule; verify specs for every scenario in `specs/jobs-sql/retention`
-- [ ] 3.2 Verify that 0.1-style configurations give the same deletions as before (table-driven spec over the existing retention specs, unchanged)
-- [ ] 3.3 Verify the unique-period scenario: a one-day period, one-hour succeeded retention, the row survives and a duplicate is rejected
-- [ ] 3.4 Publish `apply_retention` with `size:`, `succeeded:`, `discarded:` and `failed:`, and verify the event spec
+- [x] 3.1 Rework `Admin#apply_retention` on the normalized shape: succeeded and discarded through `clear_finished` filtered by `outcome`, failed through `clear_failed`, each with the `"*"` exclusion rule; verify specs for every scenario in `specs/jobs-sql/retention`
+- [x] 3.2 Verify that 0.1-style configurations give the same deletions as before (table-driven spec over the existing retention specs, unchanged)
+- [x] 3.3 Verify the unique-period scenario: a one-day period, one-hour succeeded retention, the row survives and a duplicate is rejected
+- [x] 3.4 Publish `apply_retention` with `size:`, `succeeded:`, `discarded:` and `failed:`, and verify the event spec
 
 ## 4. Documentation and release notes
 

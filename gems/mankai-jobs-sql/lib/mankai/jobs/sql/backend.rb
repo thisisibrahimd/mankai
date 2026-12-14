@@ -92,7 +92,19 @@ module Mankai
           store.admin.clear_finished(older_than: older_than, queue: queue, batch_size: batch_size)
         end
 
-        # Deletes finished jobs older than each queue's retention (the `retention` option).
+        # Deletes failed jobs that last failed before `older_than`. A job retried by hand that
+        # failed again counts from its latest failure.
+        #
+        # @param queue [String, nil] only this queue
+        # @return [Integer] how many jobs were deleted
+        #
+        # @api public
+        # @since 0.2.0
+        def clear_failed(older_than:, queue: nil, batch_size: 500)
+          store.admin.clear_failed(older_than: older_than, queue: queue, batch_size: batch_size)
+        end
+
+        # Deletes jobs older than each queue's retention for their state (the `retention` option).
         # Dispatchers do this every `retention_interval` seconds.
         #
         # @api public

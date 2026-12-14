@@ -263,7 +263,8 @@ RSpec.describe "SQL job controls: unique, snooze, output, preserve, retention, t
 
     it "is validated, and run by dispatchers" do
       expect { Mankai::Jobs::SQL::Options.call(retention: {"x" => 0}) }.to raise_error(Mankai::Jobs::ConfigurationError)
-      expect(Mankai::Jobs::SQL::Options.call(retention: {mailers: 60})[:retention]).to eq("mailers" => 60)
+      expect(Mankai::Jobs::SQL::Options.call(retention: {mailers: 60})[:retention])
+        .to eq("mailers" => {succeeded: 60, discarded: 60, failed: nil})
 
       stack = build_stack({"jobs.x" => ok_job.new})
       stack.enqueuer.call("jobs.x", {}, queue: "mailers")
@@ -290,6 +291,180 @@ RSpec.describe "SQL job controls: unique, snooze, output, preserve, retention, t
 
       expect(stack.backend.clear_finished(older_than: stack.clock.now, queue: "a")).to eq(1)
       expect(DB[tables[:records]].select_map(:queue)).to eq(["b"])
+    end
+  end
+
+  describe "retention per state" do
+    let(:jobs) do
+      {
+        "jobs.ok" => ok_job.new,
+        "jobs.discard" => job { define_method(:call) { |**| discard(:nope) } }.new,
+        "jobs.fail" => job { define_method(:call) { |**| Failure(:nope) } }.new
+      }
+    end
+
+    # One succeeded, one discarded and one failed job on each queue.
+    def finish_jobs(stack, queues)
+      queues.each { |queue| jobs.each_key { |key| stack.enqueuer.call(key, {}, queue: queue) } }
+      work_off(stack)
+    end
+
+    def left
+      DB[tables[:records]].select_map([:queue, :outcome, :finished_at])
+        .map { |queue, outcome, finished_at| [queue, finished_at ? outcome : "failed"] }.sort
+    end
+
+    def all_states(queues) = queues.product(%w[discarded failed succeeded]).sort
+
+    describe "options" do
+      def normalize(retention) = Mankai::Jobs::SQL::Options.call(retention: retention)[:retention]
+
+      it "reads seconds as succeeded and discarded, keeping failed jobs" do
+        expect(normalize("*" => 60)).to eq("*" => {succeeded: 60, discarded: 60, failed: nil})
+        expect(normalize(audit: nil)).to eq("audit" => {succeeded: nil, discarded: nil, failed: nil})
+      end
+
+      it "keeps states left out of a hash forever, and takes String keys" do
+        expect(normalize("*" => {"failed" => 60})).to eq("*" => {succeeded: nil, discarded: nil, failed: 60})
+      end
+
+      it "returns a normalized retention unchanged" do
+        normalized = normalize("*" => {succeeded: 60})
+        expect(normalize(normalized)).to eq(normalized)
+      end
+
+      it "rejects unknown states and non-positive seconds" do
+        expect { normalize("*" => {finished: 3600}) }
+          .to raise_error(Mankai::Jobs::ConfigurationError, /:finished.*\[:succeeded, :discarded, :failed\]/)
+        expect { normalize("*" => {failed: 0}) }
+          .to raise_error(Mankai::Jobs::ConfigurationError, /failed retention for "\*"/)
+        expect { normalize("*" => {failed: "1d"}) }.to raise_error(Mankai::Jobs::ConfigurationError)
+      end
+
+      it "starts no retention timer when nothing would be deleted" do
+        stack = build_stack(jobs)
+        expect(stack.store.admin).not_to receive(:apply_retention)
+        dispatcher = Mankai::Jobs::SQL::Processes::Dispatcher.new(
+          store: stack.store, logger: null_logger, polling_interval: 0.05,
+          retention: normalize("*" => {}, "audit" => nil), retention_interval: 0.01
+        )
+        thread = Thread.new { dispatcher.run }
+        sleep 0.1
+        dispatcher.stop
+        thread.join(5)
+      end
+    end
+
+    it "deletes 0.1-style configurations exactly as before, never failed jobs" do
+      queues = %w[audit mailers other reports]
+      {
+        {"mailers" => 3600, "reports" => 10_000, "audit" => nil, "*" => 5000} =>
+          [["mailers", "failed"], ["other", "failed"]] + all_states(%w[audit reports]),
+        {"*" => 3600} => queues.map { |queue| [queue, "failed"] },
+        {"audit" => nil} => all_states(queues),
+        {} => all_states(queues)
+      }.each do |retention, expected|
+        DB[tables[:records]].delete
+        stack = build_stack(jobs)
+        finish_jobs(stack, queues)
+        stack.clock.advance(7200)
+
+        stack.store.admin.apply_retention(retention)
+        expect(left).to eq(expected.sort), "retention #{retention.inspect}"
+      end
+    end
+
+    it "deletes each state after its own retention" do
+      stack = build_stack(jobs)
+      finish_jobs(stack, %w[default])
+      retention = {"*" => {succeeded: 86_400, discarded: 7 * 86_400, failed: 30 * 86_400}}
+
+      stack.clock.advance(2 * 86_400)
+      stack.store.admin.apply_retention(retention)
+      expect(left).to eq([%w[default discarded], %w[default failed]])
+
+      stack.clock.advance(7 * 86_400)
+      stack.store.admin.apply_retention(retention)
+      expect(left).to eq([%w[default failed]])
+
+      stack.clock.advance(30 * 86_400)
+      stack.store.admin.apply_retention(retention)
+      expect(left).to eq([])
+    end
+
+    it "applies a queue's hash instead of * for that queue" do
+      stack = build_stack(jobs)
+      finish_jobs(stack, %w[audit default])
+      stack.clock.advance(2 * 86_400)
+
+      stack.store.admin.apply_retention({"audit" => {failed: 86_400}, "*" => {succeeded: 3600}})
+      expect(left).to eq([%w[audit discarded], %w[audit succeeded], %w[default discarded], %w[default failed]])
+    end
+
+    it "counts a failed job's age from its latest failure" do
+      stack = build_stack(jobs)
+      failed = stack.enqueuer.call("jobs.fail", {}).value!
+      work_off(stack)
+
+      stack.clock.advance(40 * 86_400)
+      stack.store.admin.retry_failed([failed.id])
+      work_off(stack)
+      stack.clock.advance(86_400)
+
+      expect(stack.store.admin.apply_retention({"*" => {failed: 30 * 86_400}})).to eq(0)
+      expect(left).to eq([%w[default failed]])
+    end
+
+    it "keeps a succeeded job whose unique period hasn't ended" do
+      stack = build_stack({"jobs.x" => ok_job(unique: {period: 86_400}).new})
+      first = stack.enqueuer.call("jobs.x", {}).value!
+      work_off(stack)
+      stack.clock.advance(7200)
+
+      expect(stack.store.admin.apply_retention({"*" => {succeeded: 3600}})).to eq(0)
+      expect(stack.enqueuer.call("jobs.x", {}).failure.first).to eq(:duplicate)
+
+      stack.clock.advance(86_400)
+      expect(stack.store.admin.apply_retention({"*" => {succeeded: 3600}})).to eq(1)
+      expect(record_for(first.id)).to be_nil
+    end
+
+    it "publishes how many jobs of each state it deleted" do
+      notifications = Dry::Monitor::Notifications.new(:test)
+      instrumenter = Mankai::Jobs::Instrumenter.new(notifications)
+      id = instrumenter.event_id(:"sql.apply_retention")
+      notifications.register_event(id)
+      events = []
+      notifications.subscribe(id) { |event| events << event.payload }
+      stack = build_stack(jobs, instrumenter: instrumenter)
+      finish_jobs(stack, %w[a b])
+      stack.clock.advance(7200)
+
+      # "a" keeps discarded jobs; "*" covers only "b" here.
+      stack.store.admin.apply_retention({"a" => {succeeded: 60, failed: 60}, "*" => 60})
+      stack.store.admin.apply_retention({"*" => 60}) # now covers "a"'s discarded job
+      stack.store.admin.apply_retention({"*" => 60}) # deletes nothing, publishes nothing
+      expect(events).to eq([
+        {size: 4, succeeded: 2, discarded: 1, failed: 1},
+        {size: 1, succeeded: 0, discarded: 1, failed: 0}
+      ])
+    end
+
+    describe "clear_failed" do
+      it "deletes failed jobs by age and queue, in batches, leaving finished jobs" do
+        stack = build_stack(jobs)
+        finish_jobs(stack, %w[a b c])
+        stack.clock.advance(3600)
+        finish_jobs(stack, %w[a])
+
+        expect(stack.store.admin.clear_failed(older_than: stack.clock.now - 60, excluding_queues: ["c"],
+          batch_size: 1)).to eq(2)
+        expect(left.count { |_, state| state == "failed" }).to eq(2) # c, and the recent a
+        expect(stack.backend.clear_failed(older_than: stack.clock.now + 1, queue: "a")).to eq(1)
+        expect(left).to eq((all_states(%w[a b c]) + all_states(%w[a])).reject { |queue, state|
+          state == "failed" && queue != "c"
+        }.sort)
+      end
     end
   end
 
