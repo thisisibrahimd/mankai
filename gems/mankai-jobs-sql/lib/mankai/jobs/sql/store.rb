@@ -406,7 +406,18 @@ module Mankai
           return if records.empty?
 
           table(:ready).multi_insert(records.map { |record| record.execution_row(now) })
-          @wakeup.signal(db, records.map(&:queue).uniq.sort)
+          wake(records.map(&:queue).uniq.sort)
+        end
+
+        # Tells idle workers on `queues` that jobs there can be claimed, after the current
+        # transaction commits.
+        #
+        # @param queues [Array<String>] sorted, distinct queue names
+        #
+        # @api private
+        # @since 0.2.0
+        def wake(queues)
+          @wakeup.signal(db, queues)
         end
 
         # Frees a finished or deleted job's concurrency slot and unblocks the next job for its key.

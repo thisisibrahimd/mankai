@@ -78,4 +78,15 @@ RSpec.describe Mankai::Jobs::SQL::Store, "wake-up signals" do
 
     expect(signals).to eq([%w[default]])
   end
+
+  it "signals when a paused queue with waiting jobs is resumed" do
+    stack.store.admin.pause("mailers")
+    enqueuer.call("jobs.echo", {}, queue: "mailers")
+    signals.clear
+
+    stack.store.admin.resume("mailers")
+    stack.store.admin.resume("mailers")
+
+    expect(signals).to eq([%w[mailers]])
+  end
 end

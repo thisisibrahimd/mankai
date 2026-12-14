@@ -31,10 +31,14 @@ it doesn't work.
 ### Requirement: Every path to ready wakes workers
 Workers SHALL be woken whenever a job becomes ready: on enqueue, when a scheduled job or retry is
 dispatched, when a concurrency-limited job is unblocked, when a stopping process releases its
-claims, and when a failed job is retried by hand.
+claims, when a failed job is retried by hand, and when a paused queue with waiting jobs is resumed.
 
 #### Scenario: A due retry
 - **WHEN** a dispatcher moves a due retry to ready
+- **THEN** an idle worker for that queue is woken
+
+#### Scenario: Resuming a queue
+- **WHEN** an app resumes a paused queue that has ready jobs
 - **THEN** an idle worker for that queue is woken
 
 #### Scenario: Unblocking
