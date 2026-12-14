@@ -40,22 +40,24 @@ module Mankai
       #
       # @api public
       # @since 0.1.0
-      def call(job:, envelope:, error:, request: nil, exception: nil, failure: nil) # rubocop:disable Metrics/PerceivedComplexity
+      def call(job:, envelope:, error:, request: nil, exception: nil, failure: nil)
         return Outcome.discarded(envelope, error) if request.is_a?(Performable::Discard)
 
-        rules = job.class.error_rules
-        if (rule = rules.find { |rule| rule.kind == :discard && rule.match?(exception: exception, failure: failure) })
-          return Outcome.discarded(envelope, error).with(rule: rule)
-        end
+        rule = matching_rule(job.class.error_rules, exception: exception, failure: failure)
+        return by_settings(job, envelope, error, request) unless rule
+        return Outcome.discarded(envelope, error).with(rule: rule) if rule.kind == :discard
 
-        if (rule = rules.find { |rule| rule.kind == :retry && rule.match?(exception: exception, failure: failure) })
-          return by_rule(job, envelope, error, rule, exception || error)
-        end
-
-        by_settings(job, envelope, error, request)
+        by_rule(job, envelope, error, rule, exception || error)
       end
 
       private
+
+      # @api private
+      # @since 0.1.0
+      def matching_rule(rules, exception:, failure:)
+        matching = rules.select { |rule| rule.match?(exception: exception, failure: failure) }
+        matching.find { |rule| rule.kind == :discard } || matching.find { |rule| rule.kind == :retry }
+      end
 
       # @api private
       # @since 0.1.0
