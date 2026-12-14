@@ -268,10 +268,13 @@ module Mankai
           add_callback(:after_enqueue, method_name || block)
         end
 
+        # This class's rules in declaration order, then its parent's: checked in this order, so a
+        # subclass can narrow a parent's broader rule.
+        #
         # @api public
         # @since 0.1.0
         def error_rules
-          inherited_list(:error_rules) + (@error_rules || [])
+          (@error_rules || []) + inherited_list(:error_rules)
         end
 
         # @api public

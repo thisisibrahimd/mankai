@@ -283,9 +283,9 @@ If a rule has `report: true`, the runner also calls the provider's `error_report
 matches.
 
 The runner checks rules in the order they're declared, and the first rule that matches wins, whether
-it's a `discard_on` or a `retry_on` rule. Rules inherited from a parent class come before the
-subclass's own, so a subclass can't override a broader parent rule. Errors that no rule matches fall
-back to `retry_later` and `max_attempts`.
+it's a `discard_on` or a `retry_on` rule. A subclass's own rules come before the rules it inherits,
+the way Ruby looks up methods, so a subclass can narrow a broader parent rule. Errors that no rule
+matches fall back to `retry_later` and `max_attempts`.
 
 `max_attempts` counts only the runs that no `retry_on` rule matched: the job's attempt count minus
 the attempts its rules used. For example, with `max_attempts = 3` and

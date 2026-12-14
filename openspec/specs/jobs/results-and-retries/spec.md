@@ -56,9 +56,9 @@ failure symbols. Each `retry_on` rule SHALL count its own attempts, and MAY use 
 - **THEN** boot succeeds, and the rule matches once such an error is raised
 
 ### Requirement: Rule order
-The policy SHALL check `discard_on` and `retry_on` rules as one list in declaration order, with a
-parent class's rules before a subclass's, and SHALL apply the first rule that matches. Errors that
-no rule matches SHALL be retried with the job's backoff until `max_attempts`, then recorded as failed.
+The policy SHALL check `discard_on` and `retry_on` rules as one list: a subclass's rules in
+declaration order, then its parent class's rules in the same way, and SHALL apply the first rule that
+matches. Errors that no rule matches SHALL be retried with the job's backoff until `max_attempts`, then recorded as failed.
 
 #### Scenario: An error matching both kinds of rule
 - **WHEN** an error matches a `retry_on` rule and a `discard_on` rule declared after it
@@ -67,7 +67,7 @@ no rule matches SHALL be retried with the job's backoff until `max_attempts`, th
 #### Scenario: A subclass rule
 - **WHEN** a parent class declares `retry_on StandardError` and its subclass declares
   `discard_on ArgumentError`, and the job raises `ArgumentError`
-- **THEN** the job is retried, because the parent's rule comes first
+- **THEN** the job is discarded, because the subclass's rule comes first
 
 ### Requirement: Backoff and jitter
 The backoff SHALL be `:polynomial` (`attempt**4 + 2` seconds), `:exponential`

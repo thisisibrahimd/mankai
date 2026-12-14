@@ -42,8 +42,8 @@ config.max_attempts = 5
 don't all retry at the same moment.
 
 The runner checks rules in the order you declare them, and the first rule that matches wins, whether
-it's a `discard_on` or a `retry_on` rule. Rules inherited from a parent class come first. Errors that
-no rule matches fall back to `max_attempts`. Declare specific rules before broad ones:
+it's a `discard_on` or a `retry_on` rule. A subclass's own rules come before the rules it inherits,
+so a subclass can narrow a parent's rule. Errors that no rule matches fall back to `max_attempts`. Declare specific rules before broad ones:
 
 ```ruby
 discard_on :user_missing

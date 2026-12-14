@@ -35,8 +35,9 @@ module Mankai
     # - #discard(reason): finish without recording a failure
     # - #retry_later(reason, wait:): retry, bounded by max_attempts
     # - #snooze(wait): run again after `wait` seconds, without using up an attempt
-    # - any other Failure, or a raised error: handled by the first declared retry_on/discard_on rule
-    #   that matches, else retried per max_attempts/backoff, then recorded as failed
+    # - any other Failure, or a raised error: handled by the first retry_on/discard_on rule that
+    #   matches (the subclass's rules in declaration order, then its parent's), else retried per
+    #   max_attempts/backoff, then recorded as failed
     #
     # @api public
     # @since 0.1.0

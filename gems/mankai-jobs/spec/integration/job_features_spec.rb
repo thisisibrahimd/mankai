@@ -175,18 +175,30 @@ RSpec.describe "job features" do
         expect(first_status(discard_first)).to eq(:discarded)
       end
 
-      it "checks a parent's rules before a subclass's" do
+      it "checks a subclass's rules before its parent's, so a subclass can narrow them" do
         parent = failing_job { retry_on StandardError, wait: 1 }
         child = failing_job(parent) { discard_on ArgumentError }
 
-        expect(first_status(child)).to eq(:retry)
+        expect(first_status(child)).to eq(:discarded)
+        expect(first_status(parent)).to eq(:retry)
+      end
+
+      it "orders rules from the subclass up, each class's rules as declared" do
+        parent = Class.new(Mankai::Jobs::Job) { discard_on :parent }
+        child = Class.new(parent) {
+          discard_on :child_first
+          discard_on :child_second
+        }
+        grandchild = Class.new(child) { discard_on :grandchild }
+
+        expect(grandchild.error_rules.map(&:key)).to eq(%w[grandchild child_first child_second parent])
       end
     end
 
     it "inherits rules and lets subclasses add their own" do
       child = Class.new(job_class) { discard_on :child_only }
 
-      expect(child.error_rules.map(&:key)).to eq(job_class.error_rules.map(&:key) + ["child_only"])
+      expect(child.error_rules.map(&:key)).to eq(["child_only"] + job_class.error_rules.map(&:key))
       expect(job_class.error_rules.map(&:key)).not_to include("child_only")
     end
 

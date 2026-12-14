@@ -6,7 +6,7 @@ module Mankai
     #
     # In order:
     # 1. Job#discard                       -> :discarded
-    # 2. the first declared rule that matches, parent class rules first:
+    # 2. the first rule that matches, subclass rules before parent class rules:
     #    discard_on                        -> :discarded
     #    retry_on                          -> :retry until that rule's attempts are used, then :failed
     # 3. Job#retry_later                   -> :retry after `wait` (or the backoff), within max_attempts
