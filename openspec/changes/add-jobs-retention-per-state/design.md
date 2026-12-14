@@ -73,6 +73,16 @@ template is copied into apps, so existing installs wouldn't get it without a new
 primary key walk is good enough at the sizes failed tables reach. Revisit if the matrix benchmark
 in the tasks shows otherwise.
 
+Measured on PostgreSQL 18.7 (local container), 100,000 failed rows over two queues, batches of 500:
+
+| Pass | Time |
+|---|---|
+| Nothing due | 0.006 s |
+| The oldest 50,000 due | 1.12 s |
+| The remaining 25,000 of one queue | 1.16 s |
+
+That's well within one 10-minute retention pass, so no index was added.
+
 ### Unique keys
 
 Succeeded and discarded deletion keeps going through `clear_finished`, which already releases ended

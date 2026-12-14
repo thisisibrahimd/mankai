@@ -26,8 +26,8 @@
 
 ## 5. Integration
 
-- [ ] 5.1 Run `make lint/all` and `make test/all`, and verify both pass
-- [ ] 5.2 Run `make db/up && make test/matrix`, and verify the retention specs pass on PostgreSQL, MySQL and MariaDB; time `clear_failed` over 100,000 failed rows on PostgreSQL and record the result in design.md
+- [x] 5.1 Run `make lint/all` and `make test/all`, and verify both pass
+- [x] 5.2 Run `make db/up && make test/matrix`, and verify the retention specs pass on PostgreSQL, MySQL and MariaDB; time `clear_failed` over 100,000 failed rows on PostgreSQL and record the result in design.md
 
 ## Workflow follow-up
 
