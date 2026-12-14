@@ -13,9 +13,12 @@ module Mankai
       module Options
         # @api private
         # @since 0.1.0
-        WORKER_DEFAULTS = {
-          queues: ["*"], threads: 3, processes: 1, polling_interval: 0.1, fallback_polling_interval: 5.0
-        }.freeze
+        WORKER_DEFAULTS = {queues: ["*"], threads: 3, processes: 1, polling_interval: 0.1}.freeze
+        # Seconds between a worker's polls while wake-ups work, unless its polling_interval is longer.
+        #
+        # @api private
+        # @since 0.2.0
+        FALLBACK_POLLING_INTERVAL = 5.0
         # @api private
         # @since 0.1.0
         DISPATCHER_DEFAULTS = {polling_interval: 1, batch_size: 500, concurrency_maintenance_interval: 600}.freeze
@@ -125,7 +128,7 @@ module Mankai
         # @since 0.2.0
         def with_process_defaults(values)
           values.merge(
-            workers: values[:workers].map { |worker| check_fallback(WORKER_DEFAULTS.merge(worker)) },
+            workers: values[:workers].map { |worker| with_fallback(WORKER_DEFAULTS.merge(worker)) },
             dispatchers: values[:dispatchers].map { |dispatcher| DISPATCHER_DEFAULTS.merge(dispatcher) }
           )
         end
@@ -149,16 +152,19 @@ module Mankai
         end
 
         # A worker whose wake-ups work polls every fallback_polling_interval, so that interval can't be
-        # the shorter one.
+        # the shorter one. Left out, it is FALLBACK_POLLING_INTERVAL or the polling_interval, whichever
+        # is longer, so 0.1 configs with long polling intervals keep working.
         #
         # @api private
         # @since 0.2.0
-        def check_fallback(worker)
-          return worker if worker[:fallback_polling_interval] >= worker[:polling_interval]
+        def with_fallback(worker)
+          polling, fallback = worker.values_at(:polling_interval, :fallback_polling_interval)
+          return worker.merge(fallback_polling_interval: [FALLBACK_POLLING_INTERVAL, polling].max) if fallback.nil?
+          return worker if fallback >= polling
 
           raise ConfigurationError,
-            "fallback_polling_interval (#{worker[:fallback_polling_interval]}) must be at least " \
-            "polling_interval (#{worker[:polling_interval]}) for workers #{worker[:queues].inspect}"
+            "fallback_polling_interval (#{fallback}) must be at least polling_interval (#{polling}) " \
+            "for workers #{worker[:queues].inspect}"
         end
 
         # Polling intervals are often written as integers; accept them.

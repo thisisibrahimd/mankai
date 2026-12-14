@@ -255,6 +255,12 @@ RSpec.describe "SQL backend edge cases" do
         .to include(fallback_polling_interval: 30.0)
     end
 
+    it "keeps 0.1 configs with a polling interval above the default fallback working" do
+      worker = Mankai::Jobs::SQL::Options.call(workers: [{queues: ["low"], polling_interval: 10}])[:workers].first
+
+      expect(worker).to include(polling_interval: 10.0, fallback_polling_interval: 10.0)
+    end
+
     it "warns when the connection pool is smaller than a worker needs" do
       io = StringIO.new
       small = Sequel.connect(DATABASE_URL, max_connections: 2)

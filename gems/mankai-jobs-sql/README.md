@@ -189,7 +189,7 @@ keys:
 | `threads` | `3` | The number of threads that run jobs in each process. |
 | `processes` | `1` | The number of processes that run this kind of worker. |
 | `polling_interval` | `0.1` | The number of seconds between polls when the worker is idle and has no working wake-up mechanism. |
-| `fallback_polling_interval` | `5` | The number of seconds between polls when the worker is idle and its wake-up mechanism works. Must be at least `polling_interval`. See [Wake-ups](#wake-ups). |
+| `fallback_polling_interval` | `5`, or `polling_interval` if that's longer | The number of seconds between polls when the worker is idle and its wake-up mechanism works. Must be at least `polling_interval`. See [Wake-ups](#wake-ups). |
 
 ### Dispatcher options
 
