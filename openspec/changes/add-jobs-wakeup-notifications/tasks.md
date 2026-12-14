@@ -16,12 +16,12 @@
 
 ## 4. In-process wake-ups
 
-- [ ] 4.1 Implement `Wakeup::Local` (a hub instance owned by the backend and passed to the store and workers, no class-level state; signal via `after_commit` on the writing database) and verify specs: a wake after commit, none after rollback inside an app transaction with `in_transaction: :join`, and a match only for the worker's queues
-- [ ] 4.2 Add the queue-matching helper shared with `Store#claim` (exact, `prefix*`, `*`, empty payload means any), and verify table-driven specs
+- [x] 4.1 Implement `Wakeup::Local` (a hub instance owned by the backend and passed to the store and workers, no class-level state; signal via `after_commit` on the writing database) and verify specs: a wake after commit, none after rollback inside an app transaction with `in_transaction: :join`, and a match only for the worker's queues
+- [x] 4.2 Add the queue-matching helper shared with `Store#claim` (exact, `prefix*`, `*`, empty payload means any), and verify table-driven specs
 
 ## 5. Worker integration
 
-- [ ] 5.1 Give `Processes::Worker` a listener: start it in `boot`, stop it in `shutdown`, wake the `Runtime::Sleeper` on matching queues, and return `fallback_polling_interval` from `poll` only while the listener is healthy and cross-process; verify specs with a fake listener for both intervals and for a wake-up that ends a sleep early
+- [x] 5.1 Give `Processes::Worker` a listener: start it in `boot`, stop it in `shutdown`, wake the `Runtime::Sleeper` on matching queues, and return `fallback_polling_interval` from `poll` only while the listener is healthy and cross-process; verify specs with a fake listener for both intervals and for a wake-up that ends a sleep early
 - [ ] 5.2 Have `Factory` build the listener and signal from the database type and `wakeup`, always adding `Local`, and verify factory specs for SQLite, PostgreSQL with and without the `pg` adapter (warning logged), MySQL and `wakeup: :poll`
 - [ ] 5.3 Verify an async-mode spec on SQLite where a running job enqueues another job and an idle worker thread claims it well before `polling_interval` (set to 5 s in the spec)
 

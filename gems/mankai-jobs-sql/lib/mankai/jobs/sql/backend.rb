@@ -23,13 +23,16 @@ module Mankai
         #   enqueuing can join the caller's transaction
         # @param process_store [Store] used by worker processes; may use a separate connection
         #   pool (e.g. one that does not log polling queries)
+        # @param wakeup [Wakeup::Mechanism] wakes workers when jobs become ready; the stores signal
+        #   the same one
         #
         # @api public
         # @since 0.1.0
         def initialize(store:, runner:, builder:, logger:, process_store: store, recurring: [], clock: -> {
           Time.now.utc
-        }, options: Options.call({}))
+        }, options: Options.call({}), wakeup: Wakeup::NONE)
           @store = store
+          @wakeup = wakeup
           @process_store = process_store
           @runner = runner
           @builder = builder
@@ -242,7 +245,7 @@ module Mankai
         def build_worker(spec, common, reloader)
           Processes::Worker.new(
             **common, **spec.options, **options.slice(:shutdown_timeout, :hung_after, :hung_grace, :on_hung),
-            runner: @runner, reloader: reloader,
+            runner: @runner, reloader: reloader, wakeup: @wakeup,
             # Transactional jobs finish on the app's own connection, which their writes use.
             transaction_store: store
           )

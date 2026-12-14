@@ -1,0 +1,147 @@
+# frozen_string_literal: true
+
+RSpec.describe Mankai::Jobs::SQL::Wakeup do
+  let(:echo_job) { Class.new(Mankai::Jobs::Job) { define_method(:call) { |**| Success() } } }
+
+  # Stands in for a cross-process listener (PostgreSQL or SQLite).
+  let(:fake_remote) do
+    Class.new do
+      attr_accessor :healthy
+      attr_reader :receiver, :stopped
+
+      def signal(_db, _queues) = nil
+      def listener(**) = self
+      def start(receiver) = @receiver = receiver
+      def stop = @stopped = true
+      def healthy? = healthy
+    end.new
+  end
+
+  describe "in-process wake-ups" do
+    let(:hub) { described_class::Hub.new }
+    let(:mechanism) { described_class::Mechanism.new(hub: hub) }
+    let(:stack) { build_stack({"jobs.echo" => echo_job.new}, wakeup: mechanism) }
+    let(:wakes) { [] }
+
+    def listen(queues)
+      mechanism.listen(queues, process_id: nil, events: stack.store, wake: -> { wakes << :wake })
+    end
+
+    it "wakes a worker once the enqueuing transaction commits" do
+      listen(["*"])
+      DB.transaction do
+        stack.enqueuer.call("jobs.echo")
+        expect(wakes).to be_empty
+      end
+
+      expect(wakes).to eq([:wake])
+    end
+
+    it "doesn't wake anyone when an app transaction that joined the enqueue rolls back" do
+      listen(["*"])
+      DB.transaction(rollback: :always) { stack.enqueuer.call("jobs.echo") }
+
+      expect(wakes).to be_empty
+      expect(stack.store.admin.counts[:ready]).to eq(0)
+    end
+
+    it "wakes only workers whose queues match" do
+      listen(["reports"])
+      stack.enqueuer.call("jobs.echo", {}, queue: "mailers")
+      expect(wakes).to be_empty
+
+      listen(["mail*"])
+      stack.enqueuer.call("jobs.echo", {}, queue: "mailers")
+      expect(wakes).to eq([:wake])
+    end
+
+    it "stops waking a worker after it stops" do
+      listen(["*"]).stop
+      stack.enqueuer.call("jobs.echo")
+
+      expect(wakes).to be_empty
+    end
+  end
+
+  describe "subscriptions" do
+    let(:wakes) { [] }
+
+    def subscribe(remote, queues: ["default"])
+      described_class::Mechanism.new(hub: described_class::Hub.new, remote: remote)
+        .listen(queues, process_id: 1, events: nil, wake: -> { wakes << :wake })
+    end
+
+    it "treats an empty queue list from a listener as any queue" do
+      subscribe(fake_remote)
+      fake_remote.receiver.call([])
+      fake_remote.receiver.call(["other"])
+
+      expect(wakes).to eq([:wake])
+    end
+
+    it "is cross-process only while its listener is healthy" do
+      fake_remote.healthy = true
+      subscription = subscribe(fake_remote)
+      expect(subscription.cross_process?).to be(true)
+
+      fake_remote.healthy = false
+      expect(subscription.cross_process?).to be(false)
+      expect(subscribe(nil).cross_process?).to be(false)
+    end
+
+    it "stops its listener" do
+      subscribe(fake_remote).stop
+
+      expect(fake_remote.stopped).to be(true)
+    end
+  end
+
+  describe "workers" do
+    let(:stack) { build_stack({"jobs.echo" => echo_job.new}) }
+
+    def worker(wakeup)
+      Mankai::Jobs::SQL::Processes::Worker.new(
+        store: stack.store, logger: null_logger, queues: ["*"], threads: 1, polling_interval: 0.2,
+        fallback_polling_interval: 5, runner: stack.runner, wakeup: wakeup
+      ).tap { |worker| worker.send(:boot) }
+    end
+
+    after do
+      @worker&.stop
+      @worker&.send(:shutdown)
+    end
+
+    it "polls every fallback_polling_interval while its listener is healthy, else every polling_interval" do
+      fake_remote.healthy = true
+      @worker = worker(described_class::Mechanism.new(remote: fake_remote))
+      expect(@worker.send(:poll)).to eq(5)
+
+      fake_remote.healthy = false
+      expect(@worker.send(:poll)).to eq(0.2)
+    end
+
+    it "keeps polling_interval with in-process wake-ups only" do
+      @worker = worker(described_class::Mechanism.new(hub: described_class::Hub.new))
+
+      expect(@worker.send(:poll)).to eq(0.2)
+    end
+
+    it "ends its sleep early on a wake-up, and stops its listener on shutdown" do
+      fake_remote.healthy = true
+      @worker = worker(described_class::Mechanism.new(remote: fake_remote))
+      thread = Thread.new { @worker.send(:work) }
+      sleep 0.1
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      stack.enqueuer.call("jobs.echo")
+      fake_remote.receiver.call(["default"])
+
+      eventually(timeout: 2) { stack.store.admin.counts[:finished] == 1 }
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 2
+      @worker.stop
+      thread.join(5)
+      @worker.send(:shutdown)
+      expect(fake_remote.stopped).to be(true)
+      @worker = nil
+    end
+  end
+end
