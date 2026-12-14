@@ -25,9 +25,9 @@
 
 ## 5. Documentation and release notes
 
-- [ ] 5.1 Rewrite "Stop jobs that run too long" in `docs/guides/jobs/reliability-and-operations.md` (the deadline, `time_limit.remaining` with an HTTP client, checkpoints) and replace the hung-job paragraph with the new options, and verify with `make docs/build`
-- [ ] 5.2 Update the mankai-jobs and mankai-jobs-sql READMEs (settings, reserved keywords, options tables, events) and the "Coming from Active Job" section, and verify with `make docs/build`
-- [ ] 5.3 Add changie fragments: mankai-jobs (Changed, breaking: cooperative `timeout`, reserved `time_limit`; Added: hung-job reports) and mankai-jobs-sql (Added: hung-job options), and verify `scripts/changelog-check origin/main`
+- [x] 5.1 Rewrite "Stop jobs that run too long" in `docs/guides/jobs/reliability-and-operations.md` (the deadline, `time_limit.remaining` with an HTTP client, checkpoints) and replace the hung-job paragraph with the new options, and verify with `make docs/build`
+- [x] 5.2 Update the mankai-jobs and mankai-jobs-sql READMEs (settings, reserved keywords, options tables, events) and the "Coming from Active Job" section, and verify with `make docs/build`
+- [x] 5.3 Add changie fragments: mankai-jobs (Changed, breaking: cooperative `timeout`, reserved `time_limit`; Added: hung-job reports) and mankai-jobs-sql (Added: hung-job options), and verify `scripts/changelog-check origin/main`
 
 ## 6. Integration
 

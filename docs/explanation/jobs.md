@@ -159,10 +159,15 @@ mankai-jobs uses some of Active Job's names with different behaviour. Check thes
   default is 1, so unmatched errors aren't retried.
 - **Continuations.** In Rails 8.1, `step.set!` saves the cursor and checkpoints. In mankai-jobs,
   `step.set!` only saves the cursor; call `step.advance!` to checkpoint.
+- **Timeouts.** Active Job has no timeout of its own; apps wrap jobs in Ruby's `Timeout`. mankai-jobs'
+  `timeout` never interrupts a job: the job checks its `time_limit:`, and checkpoints raise
+  `JobTimeoutError` once it has passed. For a hard stop, the SQL backend's `on_hung: :restart`
+  restarts the worker process.
 
 For the details, see
 [Retry and discard rules](../reference/jobs/index.md#retry-and-discard-rules) and
-[Resumable jobs](../reference/jobs/index.md#resumable-jobs) in the mankai-jobs reference.
+[Resumable jobs](../reference/jobs/index.md#resumable-jobs) and
+[Timeouts and hung runs](../reference/jobs/index.md#timeouts-and-hung-runs) in the mankai-jobs reference.
 
 ## What's next
 

@@ -53,6 +53,7 @@ supports:
 | `priority` | Ignored: first in, first out | Ignored | Ignored | Yes |
 | Unique jobs | Yes | Yes | Yes | Yes |
 | `timeout` | Yes | Yes | Yes | Yes |
+| Hung-run reports (`mankai.jobs.hung`) | No | No | Yes | Yes |
 | Concurrency limits | Ignored | Ignored | Ignored | Yes |
 | `transactional` | Ignored | Ignored | Ignored | Yes |
 | Keeps finished jobs (`record_output`, `preserve_finished`, `hanami jobs clear`) | No | No | No | Yes |
@@ -66,6 +67,8 @@ The `backend_options` provider setting configures the built-in backends:
 | `:inline` | `raise_on_failure` | `true` | If `true`, a job that doesn't succeed makes the enqueue return `Failure[:backend_error, Mankai::Jobs::JobFailedError]`, so scripts notice. If `false`, the backend only logs the failure, and the enqueue succeeds. |
 | `:async` | `threads` | `3` | The number of threads that run jobs. |
 | `:async` | `shutdown_timeout` | `5` | The number of seconds that running jobs get to finish when the app stops. Jobs that are still waiting when the process exits are lost. |
+| `:async` | `hung_after` | `3600` | The number of seconds after which a run of a job without `timeout` is reported as hung, or `nil` to never report it. See [Timeouts and hung runs](#timeouts-and-hung-runs). |
+| `:async` | `hung_grace` | `60` | The number of seconds a run may go past its `timeout` before it's reported as hung. |
 
 The `:memory` backend has no options.
 
@@ -228,8 +231,8 @@ def call(user_id:, envelope:)
 end
 ```
 
-`envelope` and `steps` are reserved keyword names. The runner passes them only to a `#call` that
-declares them.
+`envelope`, `steps` and `time_limit` are reserved keyword names. The runner passes them only to a
+`#call` that declares them, and a job can't take an argument with one of those names.
 
 ### Job settings
 
@@ -245,7 +248,7 @@ settings on `Bookshelf::Job`:
 | `jitter` | `0.15` | A random extra delay, as a fraction of the backoff. |
 | `concurrency` | `nil` | The concurrency limit. See [Concurrency limits](#concurrency-limits). |
 | `unique` | `nil` | The uniqueness rule. See [Unique jobs](#unique-jobs). |
-| `timeout` | `nil` | The number of seconds a run can take. After that, the runner raises `Mankai::Jobs::JobTimeoutError` inside the job and handles it like any other error, so you can match it with `retry_on`. |
+| `timeout` | `nil` | The number of seconds a run can take. Nothing interrupts the job: it checks its `time_limit:`, and resumable checkpoints raise `Mankai::Jobs::JobTimeoutError` once the time is up. See [Timeouts and hung runs](#timeouts-and-hung-runs). |
 | `record_output` | `false` | If `true`, keeps the value of a successful run (`Success(value)` or a plain return value). The value must be JSON-safe. If it isn't, the runner logs and skips it, and the job still succeeds. |
 | `preserve_finished` | `nil` | If `true`, keeps the job after it finishes. If `false`, deletes it. If `nil`, uses the backend's setting. Failed jobs are always kept. |
 | `transactional` | `false` | If `true`, runs the job and marks it finished in one database transaction (SQL backend only), so the job's writes and its completion commit or roll back together. |
@@ -337,11 +340,40 @@ config.concurrency = {limit: 1, on_conflict: :discard}
 | `duration` | `900` | The maximum number of seconds that a job holds its *slot*, its place within the limit. This frees the slot if its release is lost. Pick a value well above the job's normal run time. |
 | `on_conflict` | `:block` | What happens when no slot is free: `:block` waits for a slot, and `:discard` drops the job and records it as discarded. |
 
-### Timeouts and transactions
+### Timeouts and hung runs
 
-The `timeout` setting uses Ruby's `Timeout`, which interrupts the job wherever it is, even in the
-middle of a write. Prefer timeouts in the libraries a job calls, such as HTTP clients and database
-statement timeouts, and use `timeout` as a backstop.
+The `timeout` setting is cooperative: the runner never interrupts a job, because stopping a thread at
+an arbitrary point can leave a transaction open or a lock held. A job that declares a `time_limit:`
+keyword receives a `Mankai::Jobs::TimeLimit` and checks it:
+
+```ruby
+config.timeout = 30
+retry_on Mankai::Jobs::JobTimeoutError, attempts: 2
+
+def call(url:, time_limit:)
+  response = http.get(url, timeout: time_limit.remaining)
+  time_limit.check!
+  Success(response.status)
+end
+```
+
+| Method | Returns |
+|---|---|
+| `remaining` | The seconds left, never below 0, or `nil` when the job has no timeout. |
+| `expired?` | `true` once the time is up. |
+| `check!` | Raises `Mankai::Jobs::JobTimeoutError` once the time is up, which the job's rules handle like any error. |
+
+Resumable jobs check the time limit at every checkpoint, after recording their progress. A job that
+never checks runs past its timeout, and its result still counts.
+
+The async and SQL backends report a run as hung when it is still running `hung_grace` seconds after
+its timeout, or `hung_after` seconds after it started if its job has no timeout. They publish
+`mankai.jobs.hung` once per run and send the error reporter a `Mankai::Jobs::JobHungError` with the
+stuck thread's backtrace. The run keeps going. The SQL backend can also restart workers that have a
+hung run (`on_hung: :restart`). `JobHungError` is a `JobTimeoutError`, so one `retry_on` rule covers
+both.
+
+### Transactional jobs and steps
 
 Transactional jobs can't use resumable `steps:`, because rolling back a run would undo work that the
 steps recorded as done.
@@ -612,6 +644,7 @@ the following events:
 | `mankai.jobs.enqueue_many` | `envelopes:` |
 | `mankai.jobs.perform` | `envelope:, job:`, plus `exception:` if the job raised one |
 | `mankai.jobs.retry`, `mankai.jobs.snooze`, `mankai.jobs.discard`, `mankai.jobs.fail` | `envelope:, outcome:` |
+| `mankai.jobs.hung` | `envelope:, running_for:, time_limit:, backtrace:`. `time_limit` is the job's timeout in seconds, or `nil`. Published once per hung run, by the async and SQL backends. |
 
 Backends publish their own events, such as `mankai.jobs.sql.claim`.
 
