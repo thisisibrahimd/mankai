@@ -634,7 +634,7 @@ module Mankai
             end
 
           patterns.flat_map { |pattern|
-            pattern.end_with?("*") ? found.select { |queue| queue.start_with?(pattern.delete_suffix("*")) } : [pattern]
+            pattern.end_with?("*") ? found.select { |queue| QueuePatterns.match?(pattern, queue) } : [pattern]
           }.uniq
         end
       end
