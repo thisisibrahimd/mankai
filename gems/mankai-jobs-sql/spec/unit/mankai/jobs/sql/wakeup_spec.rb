@@ -200,6 +200,18 @@ RSpec.describe Mankai::Jobs::SQL::Wakeup do
       expect(heard.pop(timeout: 2)).to eq([])
     end
 
+    it "stops within its stop timeout while a connect hangs" do
+      @listener = listener_class.new(connect: -> { sleep 30 }, process_id: 1, events: recorder,
+        stop_timeout: 0.1).start(->(_) {})
+      sleep 0.05
+
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      @listener.stop
+      @listener = nil
+
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
+    end
+
     it "doesn't wake its worker when it never connected" do
       heard = Queue.new
       @listener = listener_class.new(connect: -> { raise Sequel::DatabaseConnectionError, "refused" },

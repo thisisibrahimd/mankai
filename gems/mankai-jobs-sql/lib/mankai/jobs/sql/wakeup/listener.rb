@@ -19,17 +19,23 @@ module Mankai
           # @api private
           # @since 0.2.0
           MAX_BACKOFF = 30
+          # Seconds #stop waits for the thread, which may be stuck opening a connection.
+          #
+          # @api private
+          # @since 0.2.0
+          STOP_TIMEOUT = 5
 
           # @param connect [#call] opens the listener's own single-connection Sequel::Database
           # @param events [#event] publishes "mankai.jobs.sql.<name>"
           #
           # @api private
           # @since 0.2.0
-          def initialize(connect:, process_id:, events:, min_backoff: MIN_BACKOFF)
+          def initialize(connect:, process_id:, events:, min_backoff: MIN_BACKOFF, stop_timeout: STOP_TIMEOUT)
             @connect = connect
             @process_id = process_id
             @events = events
             @min_backoff = min_backoff
+            @stop_timeout = stop_timeout
             @healthy = false
             @lost = false
             @stopping = false
@@ -57,8 +63,9 @@ module Mankai
           def stop
             @stopping = true
             @pause&.wake_up
-            @thread&.join
-            @pause&.close
+            # A thread still connecting is left to notice @stopping when the connect returns; closing
+            # its pause now would make its next sleep raise.
+            @pause&.close if @thread.nil? || @thread.join(@stop_timeout)
           end
 
           private
