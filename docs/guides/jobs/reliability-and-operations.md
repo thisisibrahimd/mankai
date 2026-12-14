@@ -132,18 +132,55 @@ the same key might start. Set it well above the job's normal run time. For every
 
 ## Stop jobs that run too long
 
-To set a time limit on a job, set `config.timeout` in seconds. When the time runs out, the runner
-raises `Mankai::Jobs::JobTimeoutError` inside the job and handles it like any other error. The
-following settings stop a run after 30 seconds and retry it once:
+To give a job a time limit, set `config.timeout` in seconds. Nothing interrupts the job when the time
+runs out, because stopping a thread at an arbitrary point can leave a transaction open or a lock
+held. Instead, the job checks its time limit, and passes what's left to the libraries it calls.
+
+Declare a `time_limit:` keyword on `call` to receive the run's `Mankai::Jobs::TimeLimit`:
 
 ```ruby
-config.timeout = 30
-retry_on Mankai::Jobs::JobTimeoutError, attempts: 2
+class Jobs::FetchFeed < Mankai::Jobs::Job
+  config.timeout = 30
+  retry_on Mankai::Jobs::JobTimeoutError, attempts: 2
+
+  def call(url:, time_limit:)
+    response = http.get(url, timeout: time_limit.remaining)
+    time_limit.check!
+    store(response)
+  end
+end
 ```
 
-`config.timeout` uses Ruby's `Timeout`, which can interrupt a job in the middle of any operation,
-including a database write. Prefer the timeouts of the libraries that the job calls, such as HTTP
-client timeouts and database statement timeouts, and use `config.timeout` as a last resort.
+- `time_limit.remaining` returns the seconds left, never below 0, or `nil` when the job has no
+  timeout.
+- `time_limit.check!` raises `Mankai::Jobs::JobTimeoutError` once the time is up. The error is handled
+  like any other, so the `retry_on` rule above retries the job once.
+- Resumable jobs check their time limit at every checkpoint, after saving their progress, so a retry
+  resumes from the last cursor. A stopping worker takes precedence: the job pauses instead.
+
+A job that never checks keeps running past its timeout, and if it then returns a result, that result
+counts. `time_limit` is a reserved name, so jobs can't take an argument with that name.
+
+### Find and recover hung jobs
+
+The async backend and SQL workers report a run as *hung* when it is still running `hung_grace`
+seconds (default 60) after its timeout, or `hung_after` seconds (default 3600) after it started if
+its job has no timeout. Set `hung_after: nil` to stop reporting jobs without a timeout. Each hung run
+is reported once, and keeps running:
+
+- A `mankai.jobs.hung` event carries the envelope, how long it has run, its timeout and the stuck
+  thread's backtrace.
+- The error reporter receives a `Mankai::Jobs::JobHungError` whose backtrace is the stuck thread's.
+
+To recover hung jobs automatically on the SQL backend, set `on_hung: :restart`. The worker then
+records each hung job as failed with `JobHungError`, which goes through the job's retry rules, and
+stops like on `TERM`: other running jobs get `shutdown_timeout` seconds, and the supervisor starts a
+new worker. `JobHungError` is a `JobTimeoutError`, so one `retry_on Mankai::Jobs::JobTimeoutError`
+rule covers both:
+
+```ruby
+Mankai::Jobs::SQL.backend(on_hung: :restart, hung_after: 900)
+```
 
 ## Commit a job's writes with its completion
 
@@ -174,8 +211,8 @@ Use one or more of the following techniques:
 - Store progress in the job's own rows, or make the job resumable with `steps:`. See
   [Make a job resumable](defining-and-enqueuing.md#make-a-job-resumable).
 
-If a job hangs while its process stays alive, the backend can't detect it, because heartbeats track
-processes, not jobs. Add timeouts inside jobs that might hang.
+If a job hangs while its process stays alive, its worker reports it, and with `on_hung: :restart`
+recovers it. See [Find and recover hung jobs](#find-and-recover-hung-jobs).
 
 To recover jobs that failed because their worker crashed, see
 [Retry jobs that failed](sql-backend.md#retry-jobs-that-failed). For what happens in each kind of

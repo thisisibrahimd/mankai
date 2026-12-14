@@ -11,6 +11,7 @@ module Mankai
     #       rows(import_id, after: step.cursor).each do |row|
     #         process(row)
     #         step.advance!(row.id)   # saves the cursor, then pauses here if the worker is stopping
+    #                                 # (or raises JobTimeoutError once the job's timeout has passed)
     #       end
     #     end
     #
@@ -20,6 +21,10 @@ module Mankai
     # Completed steps are skipped when the job runs again, and an unfinished step starts from its
     # last cursor. Progress is kept when the job is retried after an error, and when a stopping
     # worker interrupts it at a checkpoint (which re-enqueues it without using up an attempt).
+    #
+    # Checkpoints also enforce the job's `timeout`: past it, a checkpoint raises JobTimeoutError,
+    # which retry rules handle like any error, and the retry resumes from the saved cursor. A
+    # stopping worker takes precedence, so a job out of time during a deploy pauses instead.
     #
     # Code between checkpoints may run again after an interruption or a crash, so keep each unit
     # of work idempotent.
@@ -40,7 +45,8 @@ module Mankai
       # @api public
       # @since 0.1.0
       Step = Struct.new(:name, :cursor, :steps) do
-        # Records progress, then pauses the job if its worker is stopping.
+        # Records progress, then checks in: pauses the job if its worker is stopping, and raises
+        # JobTimeoutError if its time is up.
         #
         # @api public
         # @since 0.1.0
@@ -66,14 +72,18 @@ module Mankai
         end
       end
 
+      # @param interrupted [#call] returns true when the worker is stopping
+      # @param time_limit [TimeLimit] the run's time limit, checked at every checkpoint
+      #
       # @api public
       # @since 0.1.0
-      def initialize(progress = nil, interrupted: -> { false })
+      def initialize(progress = nil, interrupted: -> { false }, time_limit: TimeLimit.new)
         progress ||= {}
         @completed = Array(progress["completed"]).dup
         @current = progress["current"]
         @cursor = progress["cursor"]
         @interrupted = interrupted
+        @time_limit = time_limit
       end
 
       # Runs the block unless the step already completed. The block receives a Step whose
@@ -108,10 +118,14 @@ module Mankai
         @cursor = cursor
       end
 
+      # Pauses the job if its worker is stopping, else raises JobTimeoutError if its time is up.
+      #
       # @api public
       # @since 0.1.0
       def checkpoint!
         throw INTERRUPT, INTERRUPT if @interrupted.call
+
+        @time_limit.check!
       end
 
       # @api public

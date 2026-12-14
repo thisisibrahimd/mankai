@@ -377,6 +377,7 @@ RSpec.describe "job features" do
       expect(s.enqueuer.call("jobs.x",
         {n: 1, envelope: "x"}).failure).to eq([:invalid_args, {envelope: ["is reserved"]}])
       expect(s.enqueuer.call("jobs.x", {"steps" => 1}).failure.first).to eq(:invalid_args)
+      expect(s.enqueuer.call("jobs.x", {time_limit: 5}).failure).to eq([:invalid_args, {time_limit: ["is reserved"]}])
     end
   end
 
@@ -468,6 +469,51 @@ RSpec.describe "job features" do
       progress << [:failed, 2]
       expect(s.backend.drain(now: first.retry_at).map(&:status)).to eq([:succeeded])
       expect(progress).to eq([:prepare, 0, 1, [:failed, 2], 2, 3, :finish])
+    end
+
+    describe "with a timeout" do
+      # Sleeps past its 50 ms timeout while processing item 1 on its first run.
+      let(:slow_job) do
+        progress = self.progress
+        Class.new(Mankai::Jobs::Job) do
+          config.timeout = 0.05
+          retry_on Mankai::Jobs::JobTimeoutError, attempts: 2, wait: 1
+
+          define_method(:call) do |items:, steps:|
+            steps.step(:process, start: 0) do |step|
+              (step.cursor...items).each do |i|
+                sleep 0.06 if i == 1 && !progress.include?(1)
+                progress << i
+                step.advance!(i + 1)
+              end
+            end
+            Success()
+          end
+        end
+      end
+
+      it "raises JobTimeoutError at the next checkpoint and resumes from the saved cursor" do
+        s = stack({"jobs.x" => slow_job.new})
+        s.enqueuer.call("jobs.x", {items: 4})
+
+        first = s.backend.drain.first
+        expect([first.status, first.error.class_name]).to eq([:retry, "Mankai::Jobs::JobTimeoutError"])
+        expect(first.metadata["steps"]).to eq("completed" => [], "current" => "process", "cursor" => 2)
+
+        expect(s.backend.drain(now: first.retry_at).map(&:status)).to eq([:succeeded])
+        expect(progress).to eq([0, 1, 2, 3])
+      end
+
+      it "pauses instead when the worker is stopping" do
+        s = stack({"jobs.x" => slow_job.new})
+        envelope = s.enqueuer.call("jobs.x", {items: 4}).value!
+        stopping = false
+        interrupted = -> { stopping ||= progress.include?(1) }
+
+        outcome = s.runner.call(envelope, interrupted: interrupted)
+        expect(outcome).to have_attributes(status: :retry, retry_reason: :interrupted, counts_attempt?: false)
+        expect(outcome.metadata["steps"]["cursor"]).to eq(2)
+      end
     end
   end
 
@@ -688,6 +734,30 @@ RSpec.describe "job features" do
       expect {
         backend.push(enqueuer.builder.call("jobs.x", {n: 4}).value!)
       }.to raise_error(Mankai::Jobs::Error, /closed/)
+    end
+
+    it "reports a run that hangs, and lets it finish" do
+      release = Queue.new
+      job = Class.new(Mankai::Jobs::Job) { define_method(:call) { |**| Success(release.pop) } }.new
+      registry = Mankai::Jobs::Registry::Map.new("jobs.x" => job)
+      notifications = Dry::Monitor::Notifications.new(:test)
+      instrumenter = Mankai::Jobs::Instrumenter.new(notifications)
+      hung = Queue.new
+      notifications.subscribe(:"mankai.jobs.hung") { |event| hung << event.payload }
+      runner = Mankai::Jobs::Runner.new(registry: registry, instrumenter: instrumenter)
+      backend = described_class.new(runner: runner, threads: 1, hung_after: 0.1, hung_grace: 1)
+      enqueuer = Mankai::Jobs::Enqueuer.new(builder: Mankai::Jobs::EnvelopeBuilder.new(registry: registry),
+        backend: backend)
+
+      enqueuer.call("jobs.x", {})
+      payload = hung.pop(timeout: 5)
+      expect(payload).to include(envelope: an_object_having_attributes(job: "jobs.x"), time_limit: nil)
+      expect(payload[:running_for]).to be >= 0.1
+
+      release << :done
+      expect(backend.wait_until_idle(timeout: 5)).to be(true)
+      backend.close
+      expect(hung).to be_empty
     end
   end
 end

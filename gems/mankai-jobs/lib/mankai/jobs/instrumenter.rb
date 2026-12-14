@@ -13,6 +13,8 @@ module Mankai
     #   snooze        envelope:, outcome:    the job asked to run again later (no attempt used)
     #   discard       envelope:, outcome:    the job was discarded
     #   fail          envelope:, outcome:    the job failed for good
+    #   hung          envelope:, running_for:, time_limit:, backtrace:
+    #                                        a run is still going long after it should have ended
     #
     # All of them are registered when the instrumenter is built (when the provider starts), so
     # subscribers can find them before they first fire. Backends that publish their own events
@@ -26,7 +28,7 @@ module Mankai
       PREFIX = "mankai.jobs"
       # @api private
       # @since 0.1.0
-      EVENTS = %i[enqueue enqueue_many perform retry snooze discard fail].freeze
+      EVENTS = %i[enqueue enqueue_many perform retry snooze discard fail hung].freeze
 
       attr_reader :notifications
 

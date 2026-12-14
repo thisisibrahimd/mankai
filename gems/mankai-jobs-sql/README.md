@@ -171,6 +171,9 @@ Pass the following options to `Mankai::Jobs::SQL.backend(...)`:
 | `silence_polling` | `true` | If `true`, processes poll through a second connection pool of the same size, without the app's SQL logging. A process can then hold up to twice the pool's connections. Set it to `false` if the database's connection limit is tight. |
 | `retention` | `{}` | How long to keep jobs in each state, per queue. See [Retention per queue](#retention-per-queue). |
 | `retention_interval` | `600` | The number of seconds between the dispatchers' retention passes. |
+| `hung_after` | `3600` | The number of seconds after which a worker reports a run of a job without `timeout` as hung, or `nil` to never report it. See [Hung jobs](#hung-jobs). |
+| `hung_grace` | `60` | The number of seconds a run may go past its job's `timeout` before its worker reports it as hung. |
+| `on_hung` | `:report` | What a worker does about a hung run: `:report` reports it and leaves it running, and `:restart` also records the job as failed with `JobHungError`, through its retry rules, and restarts the worker. |
 | `hooks` | `{}` | Process lifecycle hooks. See [Hooks](#hooks). |
 
 ### Worker options
@@ -353,8 +356,27 @@ runs of a job whose other errors shouldn't be retried. The default `max_attempts
 either setting a lost job still fails. Retry failed jobs with `backend.retry_failed(id)`. See
 [Administration API](#administration-api).
 
-If a job hangs while its process stays alive, the backend can't detect it, because heartbeats track
-processes, not jobs. Add timeouts inside jobs that might hang.
+### Hung jobs
+
+Heartbeats track processes, not jobs, so each worker watches its own runs. A run is *hung* when it is
+still running `hung_grace` seconds after its job's `timeout`, or `hung_after` seconds after it
+started if the job has no timeout. The worker reports each hung run once, with a `mankai.jobs.hung`
+event and a `Mankai::Jobs::JobHungError` for the `error_reporter`, whose backtrace shows where the
+thread is stuck. A worker never interrupts the thread: stopping a thread at an arbitrary point can
+leave a transaction open or a lock held.
+
+With `on_hung: :report`, the default, the job stays claimed until it returns or its process stops.
+With `on_hung: :restart`, the worker also:
+
+1. Records each hung job as failed with `JobHungError`, through the job's retry rules. `JobHungError`
+   is a `JobTimeoutError`, so `retry_on Mankai::Jobs::JobTimeoutError` covers it.
+2. Stops as on TERM: other running jobs get `shutdown_timeout` seconds, then go back to ready. The
+   supervisor starts a new worker. Under `hanami jobs start --mode=async`, the whole process exits, so
+   your process manager must restart it.
+
+If the hung run returns later, its result is ignored, because the worker no longer holds its claim.
+A transactional job that hangs keeps its transaction open until the process exits, which rolls it
+back.
 
 ### Enqueue inside a transaction
 
@@ -464,7 +486,7 @@ block, as the core events section shows:
 |---|---|---|
 | `mankai.jobs.sql.claim` | A worker claims jobs. | `process_id:, size:` |
 | `mankai.jobs.sql.release_claims` | Jobs go back to ready. | `process_id:, size:` |
-| `mankai.jobs.sql.rescue_claims` | A dead process's jobs are retried, failed or discarded. | `size:, retried:, failed:, discarded:, error:` (the error class name) |
+| `mankai.jobs.sql.rescue_claims` | A dead process's jobs, or a worker's hung jobs under `on_hung: :restart`, are retried, failed or discarded. | `size:, retried:, failed:, discarded:, error:` (the error class name) |
 | `mankai.jobs.sql.fail_claims` | Some of a dead process's jobs failed. | `size:, error:` (the error class name) |
 | `mankai.jobs.sql.dispatch_scheduled` | Due jobs move to ready. | `size:` |
 | `mankai.jobs.sql.prune_processes` | Processes without heartbeats are pruned. | `size:` |

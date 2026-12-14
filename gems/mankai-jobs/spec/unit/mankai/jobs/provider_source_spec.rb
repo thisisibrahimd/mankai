@@ -42,7 +42,7 @@ RSpec.describe Mankai::Jobs::ProviderSource do
     container.register("notifications", notifications)
     container.start(:queue)
 
-    %w[enqueue enqueue_many perform retry snooze discard fail].each do |name|
+    %w[enqueue enqueue_many perform retry snooze discard fail hung].each do |name|
       expect { notifications.subscribe(:"mankai.jobs.#{name}") { nil } }.not_to raise_error
     end
   end

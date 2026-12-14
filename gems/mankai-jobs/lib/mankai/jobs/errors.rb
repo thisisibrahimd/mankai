@@ -38,12 +38,22 @@ module Mankai
     class UnsupportedError < Error
     end
 
-    # Raised inside a job that runs longer than its `timeout` setting. Rescued like any other
-    # error: match it with retry_on or discard_on.
+    # Raised when a job checks its time limit (TimeLimit#check!, or a resumable checkpoint) after
+    # its `timeout` has passed. Rescued like any other error: match it with retry_on or discard_on.
     #
     # @api public
     # @since 0.1.0
     class JobTimeoutError < Error
+    end
+
+    # Reported for a run that is still going well past its time limit, or past `hung_after` when
+    # its job has no timeout. Its backtrace is the stuck thread's. Nothing raises it inside the job;
+    # a SQL backend with `on_hung: :restart` records the job as failed with it, so one
+    # `retry_on JobTimeoutError` rule covers both timed-out and hung runs.
+    #
+    # @api public
+    # @since 0.2.0
+    class JobHungError < JobTimeoutError
     end
 
     # Raised by the inline backend when a job does not succeed.

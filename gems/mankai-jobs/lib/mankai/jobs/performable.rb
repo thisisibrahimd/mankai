@@ -24,7 +24,7 @@ module Mankai
     #
     # Job instances may be shared between threads (Hanami memoizes components outside tests), so
     # keep #call free of instance state. Per-run data arrives as arguments: your declared keywords,
-    # plus `envelope:` and `steps:` if #call declares them.
+    # plus `envelope:`, `steps:` and `time_limit:` if #call declares them.
     #
     # @api public
     # @since 0.1.0

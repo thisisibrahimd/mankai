@@ -27,6 +27,12 @@ module Mankai
           dispatcher_start dispatcher_stop scheduler_start scheduler_stop
         ].freeze
 
+        # What a worker does about a hung run: report it, or also recover it by restarting.
+        #
+        # @api private
+        # @since 0.2.0
+        ON_HUNG = %i[report restart].freeze
+
         # @api private
         # @since 0.1.0
         DEFAULTS = {
@@ -46,6 +52,9 @@ module Mankai
           fork_boot_timeout: 300,
           retention: {},
           retention_interval: 600,
+          hung_after: 3600,
+          hung_grace: 60,
+          on_hung: :report,
           hooks: {}
         }.freeze
 
@@ -75,6 +84,10 @@ module Mankai
           optional(:fork_boot_timeout).filled(:integer, gt?: 0)
           optional(:retention).value(:hash)
           optional(:retention_interval).filled(:integer, gt?: 0)
+          # Checked by Runtime::RunMonitor.validate!: positive seconds (hung_after may be nil).
+          optional(:hung_after)
+          optional(:hung_grace)
+          optional(:on_hung).filled(:symbol, included_in?: ON_HUNG)
           optional(:hooks).filled(:hash)
         end
 
@@ -91,8 +104,15 @@ module Mankai
           raise ConfigurationError, "invalid mankai-jobs-sql options: #{result.errors.to_h}" if result.failure?
 
           values = DEFAULTS.merge(result.to_h)
+          Runtime::RunMonitor.validate!(hung_after: values[:hung_after], hung_grace: values[:hung_grace])
           values[:hooks] = normalize_hooks(values[:hooks])
           values[:retention] = Retention.normalize(values[:retention])
+          with_process_defaults(values)
+        end
+
+        # @api private
+        # @since 0.2.0
+        def with_process_defaults(values)
           values.merge(
             workers: values[:workers].map { |worker| WORKER_DEFAULTS.merge(worker) },
             dispatchers: values[:dispatchers].map { |dispatcher| DISPATCHER_DEFAULTS.merge(dispatcher) }

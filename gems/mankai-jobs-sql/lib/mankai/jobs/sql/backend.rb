@@ -224,13 +224,7 @@ module Mankai
             supervisor_id: supervisor_id, hooks: options[:hooks]
           }
           case spec.kind
-          when :worker
-            Processes::Worker.new(
-              **common, **spec.options,
-              runner: @runner, shutdown_timeout: options[:shutdown_timeout], reloader: reloader,
-              # Transactional jobs finish on the app's own connection, which their writes use.
-              transaction_store: store
-            )
+          when :worker then build_worker(spec, common, reloader)
           when :dispatcher
             Processes::Dispatcher.new(
               **common, **spec.options, retention: options[:retention], retention_interval: options[:retention_interval]
@@ -241,6 +235,17 @@ module Mankai
               dynamic: options[:dynamic_recurring_tasks], reload_interval: options[:recurring_reload_interval]
             )
           end
+        end
+
+        # @api private
+        # @since 0.2.0
+        def build_worker(spec, common, reloader)
+          Processes::Worker.new(
+            **common, **spec.options, **options.slice(:shutdown_timeout, :hung_after, :hung_grace, :on_hung),
+            runner: @runner, reloader: reloader,
+            # Transactional jobs finish on the app's own connection, which their writes use.
+            transaction_store: store
+          )
         end
       end
     end
