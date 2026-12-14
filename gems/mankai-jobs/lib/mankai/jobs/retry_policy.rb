@@ -6,10 +6,11 @@ module Mankai
     #
     # In order:
     # 1. Job#discard                       -> :discarded
-    # 2. a matching discard_on rule        -> :discarded
-    # 3. a matching retry_on rule          -> :retry until that rule's attempts are used, then :failed
-    # 4. Job#retry_later                   -> :retry after `wait` (or the backoff), within max_attempts
-    # 5. anything else                     -> :retry per max_attempts/backoff, then :failed
+    # 2. the first declared rule that matches, parent class rules first:
+    #    discard_on                        -> :discarded
+    #    retry_on                          -> :retry until that rule's attempts are used, then :failed
+    # 3. Job#retry_later                   -> :retry after `wait` (or the backoff), within max_attempts
+    # 4. anything else                     -> :retry per max_attempts/backoff, then :failed
     #
     # Each retry_on rule counts its own attempts, kept in the envelope metadata under "retries".
     # max_attempts counts only the other runs: Envelope#attempts minus those rule counts.
@@ -56,8 +57,7 @@ module Mankai
       # @api private
       # @since 0.1.0
       def matching_rule(rules, exception:, failure:)
-        matching = rules.select { |rule| rule.match?(exception: exception, failure: failure) }
-        matching.find { |rule| rule.kind == :discard } || matching.find { |rule| rule.kind == :retry }
+        rules.find { |rule| rule.match?(exception: exception, failure: failure) }
       end
 
       # @api private

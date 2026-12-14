@@ -147,6 +147,42 @@ RSpec.describe "job features" do
       expect(outcomes.last.metadata).to eq("retries" => {"FakeTimeout" => 3})
     end
 
+    describe "rule order" do
+      def first_status(job_class)
+        s = stack({"jobs.o" => job_class.new})
+        s.enqueuer.call("jobs.o", {})
+        s.backend.drain.first.status
+      end
+
+      def failing_job(parent = Mankai::Jobs::Job, &rules)
+        Class.new(parent) do
+          class_exec(&rules)
+          define_method(:call) { |**| raise ArgumentError, "bad" }
+        end
+      end
+
+      it "applies the first declared rule that matches, whatever its kind" do
+        retry_first = failing_job {
+          retry_on ArgumentError, wait: 1
+          discard_on ArgumentError
+        }
+        discard_first = failing_job {
+          discard_on ArgumentError
+          retry_on ArgumentError, wait: 1
+        }
+
+        expect(first_status(retry_first)).to eq(:retry)
+        expect(first_status(discard_first)).to eq(:discarded)
+      end
+
+      it "checks a parent's rules before a subclass's" do
+        parent = failing_job { retry_on StandardError, wait: 1 }
+        child = failing_job(parent) { discard_on ArgumentError }
+
+        expect(first_status(child)).to eq(:retry)
+      end
+    end
+
     it "inherits rules and lets subclasses add their own" do
       child = Class.new(job_class) { discard_on :child_only }
 

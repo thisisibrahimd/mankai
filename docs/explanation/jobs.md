@@ -150,10 +150,11 @@ The built-in backends don't store jobs durably, so this guarantee doesn't apply 
 
 mankai-jobs uses some of Active Job's names with different behaviour. Check these when you port a job:
 
-- **Rule order.** Active Job checks `retry_on` and `discard_on` handlers from the last declared to the
-  first, in one list. mankai-jobs checks every `discard_on` rule before any `retry_on` rule, and
-  within each kind the first declared rule wins. A job that relied on a later `retry_on` overriding an
-  earlier `discard_on` is discarded instead.
+- **Rule order.** Both keep `retry_on` and `discard_on` in one list, but Active Job checks it from the
+  last declared handler to the first, starting with the subclass's. mankai-jobs reads it top to bottom:
+  the first declared rule that matches wins, and a parent class's rules come before the subclass's.
+  Declare specific rules before broad ones, and put rules that a subclass must be able to override in
+  the subclass.
 - **Attempts.** A `retry_on` rule counts its own attempts, like Active Job's. `max_attempts` is a
   separate budget for errors that no rule matches, and runs that a rule retried don't use it up. Its
   default is 1, so unmatched errors aren't retried.

@@ -41,8 +41,14 @@ config.max_attempts = 5
 `config.jitter` adds a random amount to each delay, 15% at most by default, so that many failed jobs
 don't all retry at the same moment.
 
-The runner checks rules in the following order: `discard_on` rules first, then `retry_on` rules, then
-`max_attempts`. Among rules of one kind, the first declared rule that matches wins.
+The runner checks rules in the order you declare them, and the first rule that matches wins, whether
+it's a `discard_on` or a `retry_on` rule. Rules inherited from a parent class come first. Errors that
+no rule matches fall back to `max_attempts`. Declare specific rules before broad ones:
+
+```ruby
+discard_on :user_missing
+retry_on StandardError, attempts: 3
+```
 
 Runs that a `retry_on` rule retried don't count toward `max_attempts`. A job with
 `config.max_attempts = 3` that a rule retried twice still has 2 retries left for errors that no rule

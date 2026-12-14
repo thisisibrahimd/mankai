@@ -282,10 +282,10 @@ be loaded), or a failure symbol. A symbol matches `Failure(:rate_limited)` and
 If a rule has `report: true`, the runner also calls the provider's `error_reporter` when the rule
 matches.
 
-The runner checks `discard_on` rules first, then `retry_on` rules, then `retry_later` and
-`max_attempts`. Among rules of one kind, the first declared rule that matches wins, and rules
-inherited from a parent class come before the subclass's own. Where both a `discard_on` and a
-`retry_on` rule match an error, the job is discarded, wherever the rules are declared.
+The runner checks rules in the order they're declared, and the first rule that matches wins, whether
+it's a `discard_on` or a `retry_on` rule. Rules inherited from a parent class come before the
+subclass's own, so a subclass can't override a broader parent rule. Errors that no rule matches fall
+back to `retry_later` and `max_attempts`.
 
 `max_attempts` counts only the runs that no `retry_on` rule matched: the job's attempt count minus
 the attempts its rules used. For example, with `max_attempts = 3` and
