@@ -92,7 +92,7 @@ module Mankai
 
           values = DEFAULTS.merge(result.to_h)
           values[:hooks] = normalize_hooks(values[:hooks])
-          values[:retention] = normalize_retention(values[:retention])
+          values[:retention] = Retention.normalize(values[:retention])
           values.merge(
             workers: values[:workers].map { |worker| WORKER_DEFAULTS.merge(worker) },
             dispatchers: values[:dispatchers].map { |dispatcher| DISPATCHER_DEFAULTS.merge(dispatcher) }
@@ -114,21 +114,6 @@ module Mankai
             }
 
             [name.to_sym, callables]
-          end
-        end
-
-        # {"mailers" => 3600, "*" => 86_400, audit: nil} -> String keys; positive seconds or nil.
-        #
-        # @api private
-        # @since 0.1.0
-        def normalize_retention(retention)
-          retention.to_h do |queue, seconds|
-            unless seconds.nil? || (seconds.is_a?(Numeric) && seconds.positive?)
-              raise ConfigurationError,
-                "retention for #{queue.inspect} must be a positive number of seconds, or nil to keep forever"
-            end
-
-            [queue.to_s, seconds]
           end
         end
 

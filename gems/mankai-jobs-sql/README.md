@@ -169,7 +169,7 @@ Pass the following options to `Mankai::Jobs::SQL.backend(...)`:
 | `shutdown_timeout` | `5` | The number of seconds that running jobs get to finish after a TERM signal. |
 | `fork_boot_timeout` | `300` | The number of seconds that a forked process can take to register before it's killed and replaced. |
 | `silence_polling` | `true` | If `true`, processes poll through a second connection pool of the same size, without the app's SQL logging. A process can then hold up to twice the pool's connections. Set it to `false` if the database's connection limit is tight. |
-| `retention` | `{}` | The number of seconds to keep finished jobs, per queue. See [Retention per queue](#retention-per-queue). |
+| `retention` | `{}` | How long to keep jobs in each state, per queue. See [Retention per queue](#retention-per-queue). |
 | `retention_interval` | `600` | The number of seconds between the dispatchers' retention passes. |
 | `hooks` | `{}` | Process lifecycle hooks. See [Hooks](#hooks). |
 
@@ -199,7 +199,7 @@ applies retention. Each entry in `dispatchers` takes the following keys:
 
 ### Retention per queue
 
-Dispatchers delete finished jobs after they're older than their queue's retention. The following
+Dispatchers delete jobs after they're older than their queue's retention. The following
 configuration keeps `mailers` jobs for an hour, `audit` jobs forever, and every other queue's jobs for
 a week:
 
@@ -213,13 +213,32 @@ Mankai::Jobs::SQL.backend(
 )
 ```
 
+A number of seconds applies to succeeded and discarded jobs, and keeps failed jobs. To set a
+retention for each state, use a hash with any of the keys `succeeded`, `discarded` and `failed`. The
+following configuration keeps succeeded jobs for a day, discarded jobs for a week, and failed jobs for
+30 days:
+
+```ruby
+Mankai::Jobs::SQL.backend(
+  retention: {
+    "*" => {succeeded: 86_400, discarded: 7 * 86_400, failed: 30 * 86_400}
+  }
+)
+```
+
 Retention follows these rules:
 
-- If you don't set a `"*"` entry, the backend keeps finished jobs on unlisted queues forever.
-- Retention never deletes failed jobs.
+- If you don't set a `"*"` entry, the backend keeps jobs on unlisted queues forever.
+- A queue's entry replaces `"*"` for that queue, in every state.
+- A state left out of a hash is kept forever. An unknown state, such as `finished`, fails at boot.
+- Retention deletes failed jobs only on queues whose hash has a `failed` entry. A failed job's age
+  counts from its latest failure, so a job you retry by hand and that fails again starts over.
+- A succeeded job with a unique period stays until its period ends, whatever its retention, so that it
+  keeps blocking duplicates.
 - To delete one job as soon as it finishes, set `config.preserve_finished = false` on the job class.
 - To delete finished jobs yourself, run `hanami jobs clear --older-than=SECONDS --queue=NAME`, or call
-  `backend.clear_finished(older_than:, queue:)`.
+  `backend.clear_finished(older_than:, queue:)`. To delete failed jobs, call
+  `backend.clear_failed(older_than:, queue:)`.
 
 ### Hooks
 
@@ -404,6 +423,7 @@ backend.retry_failed(id1, id2)      # => the number of jobs retried
 backend.discard_failed(id1)         # => the number of jobs deleted
 backend.clear_finished(older_than: Time.now.utc - 86_400)
 backend.clear_finished(older_than: Time.now.utc - 3600, queue: "mailers")
+backend.clear_failed(older_than: Time.now.utc - 30 * 86_400)  # by latest failure
 backend.apply_retention             # what dispatchers do every retention_interval
 
 # Recurring tasks added without a deploy (needs dynamic_recurring_tasks: true)
@@ -449,7 +469,7 @@ block, as the core events section shows:
 | `mankai.jobs.sql.dispatch_scheduled` | Due jobs move to ready. | `size:` |
 | `mankai.jobs.sql.prune_processes` | Processes without heartbeats are pruned. | `size:` |
 | `mankai.jobs.sql.enqueue_recurring` | A scheduler enqueues a recurring run. | `task:, run_at:, enqueued:` (`false` if another scheduler already enqueued it) |
-| `mankai.jobs.sql.apply_retention` | Finished jobs past their retention are deleted. | `size:` |
+| `mankai.jobs.sql.apply_retention` | Jobs past their retention are deleted. | `size:`, `succeeded:`, `discarded:`, `failed:` |
 | `mankai.jobs.sql.output_dropped` | A job's output was too large to store. | `job:, id:, bytes:` |
 
 ## Run this gem's tests

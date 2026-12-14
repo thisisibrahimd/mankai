@@ -273,7 +273,7 @@ module Mankai
         end
 
         # Moves due scheduled jobs (including retries) to ready, runs concurrency maintenance, and
-        # deletes finished jobs past their queue's retention.
+        # deletes jobs past their queue's retention for their state.
         #
         # @api private
         # @since 0.1.0
@@ -305,7 +305,7 @@ module Mankai
               store.concurrency_maintenance
               store.release_unique_keys(batch_size: @batch_size)
             }.start
-            if @retention.any?
+            if Retention.deletes?(@retention)
               @cleanup = Runtime::Timer.new(@retention_interval, on_error: method(:log_error)) {
                 store.admin.apply_retention(@retention)
               }.start
