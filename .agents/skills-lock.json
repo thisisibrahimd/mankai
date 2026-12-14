@@ -1,0 +1,75 @@
+{
+  "version": 2,
+  "skills": {
+    "documentation": {
+      "source": "mcollina/skills",
+      "commit": "c75d70dbfbe991d8cec42aeda0b64ff14fbb9ac7",
+      "sourceType": "github",
+      "skillPath": "skills/documentation/SKILL.md",
+      "computedHash": "094a77781b4f2fbd8c8ba82c7d67b80820657b5600a00c7dd5c90b462b226b3d"
+    },
+    "documentation-writer": {
+      "source": "github/awesome-copilot",
+      "sourceType": "github",
+      "skillPath": "skills/documentation-writer/SKILL.md",
+      "computedHash": "b2de0a266264b7a994d9bf1b771d3b35ab3780d16ccd658ffceb2936d3df1db6"
+    },
+    "openspec-apply-change": {
+      "source": "./.agents/skills/openspec-apply-change",
+      "sourceType": "local",
+      "skillPath": "SKILL.md",
+      "computedHash": "2e7f7309f7cdbefe32c50cc68aaa2f655905a132e1be6cf38c60843595140be0"
+    },
+    "openspec-archive-change": {
+      "source": "./.agents/skills/openspec-archive-change",
+      "sourceType": "local",
+      "skillPath": "SKILL.md",
+      "computedHash": "776207758a92d718d3660872bf3834541869c75f32303784c83382211469e305"
+    },
+    "openspec-explore": {
+      "source": "./.agents/skills/openspec-explore",
+      "sourceType": "local",
+      "skillPath": "SKILL.md",
+      "computedHash": "98bc36479df1b81030a5ddc1513cb947eeb5780114ce5db3dc5c68a7ab26e22d"
+    },
+    "openspec-propose": {
+      "source": "./.agents/skills/openspec-propose",
+      "sourceType": "local",
+      "skillPath": "SKILL.md",
+      "computedHash": "e48fb06fe5db781aaf1cbfb3ac61caa4855ee85b9f633cc19dfe90ad4eb2981f"
+    },
+    "openspec-sync-specs": {
+      "source": "./.agents/skills/openspec-sync-specs",
+      "sourceType": "local",
+      "skillPath": "SKILL.md",
+      "computedHash": "27884a6d099d830009726ac4e0fe9c40d5cbc9fefbb37811ae8a506a0849358f"
+    },
+    "openspec-update-change": {
+      "source": "./.agents/skills/openspec-update-change",
+      "sourceType": "local",
+      "skillPath": "SKILL.md",
+      "computedHash": "ec0ef228043ce683a60043854e98f329c18b0f73241b694f6d5b962627ef6515"
+    },
+    "technical-documentation": {
+      "source": "wondelai/skills",
+      "commit": "436074a61568d7805e94607bdedec4a73784a6da",
+      "sourceType": "github",
+      "skillPath": "technical-documentation/SKILL.md",
+      "computedHash": "f7a22ff108d1b2df3b04e318085cfd659cba1b8571e833149ddfbbc56805f56e"
+    },
+    "worktrunk": {
+      "source": "max-sixty/worktrunk",
+      "commit": "c3d9629b28863c5ada6c03dbeeff8b013fcde5bf",
+      "sourceType": "github",
+      "skillPath": "skills/worktrunk/SKILL.md",
+      "computedHash": "7dec341409436846bb9990f373565caa1172ae7e8762cba196874b833e7e2820"
+    },
+    "wt-switch-create": {
+      "source": "max-sixty/worktrunk",
+      "commit": "c3d9629b28863c5ada6c03dbeeff8b013fcde5bf",
+      "sourceType": "github",
+      "skillPath": "skills/wt-switch-create/SKILL.md",
+      "computedHash": "d8d53f65d74e51bf2ddb08df714fdc87c0ed75f895160937644f45b034372cd0"
+    }
+  }
+}
