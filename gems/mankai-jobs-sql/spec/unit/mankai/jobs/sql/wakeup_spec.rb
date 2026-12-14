@@ -144,4 +144,51 @@ RSpec.describe Mankai::Jobs::SQL::Wakeup do
       @worker = nil
     end
   end
+
+  describe "listeners" do
+    let(:events) { [] }
+    let(:recorder) do
+      recorded = events
+      Object.new.tap { |o| o.define_singleton_method(:event) { |name, **payload| recorded << [name, payload] } }
+    end
+    let(:connects) { Queue.new }
+
+    # A listener that listens until #drop! is called, then fails like a dropped connection.
+    def listener_class
+      Class.new(described_class::Listener) do
+        const_set(:MECHANISM, :fake)
+
+        def drop! = @drop = true
+
+        private
+
+        def listen(_db, ready)
+          ready.call
+          sleep 0.005 until @drop || stopping?
+          @drop = false
+          raise Sequel::DatabaseDisconnectError, "dropped" unless stopping?
+        end
+      end
+    end
+
+    def start_listener(receiver = ->(_) {})
+      listener_class.new(connect: -> { connects << Process.clock_gettime(Process::CLOCK_MONOTONIC) },
+        process_id: 1, events: recorder, min_backoff: 0.05).start(receiver)
+    end
+
+    after { @listener&.stop }
+
+    it "reconnects after the shortest backoff each time a working connection drops" do
+      @listener = start_listener
+      times = [connects.pop]
+      3.times do
+        eventually(timeout: 2) { @listener.healthy? }
+        @listener.drop!
+        times << connects.pop
+      end
+
+      expect(times.each_cons(2).map { |a, b| b - a }.max).to be < 0.15
+      expect(events.map(&:first)).to eq(%i[wakeup_lost wakeup_restored] * 3)
+    end
+  end
 end

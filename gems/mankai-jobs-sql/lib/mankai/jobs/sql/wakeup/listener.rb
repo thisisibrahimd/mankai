@@ -68,15 +68,14 @@ module Mankai
           # @api private
           # @since 0.2.0
           def run
-            backoff = @min_backoff
+            @backoff = @min_backoff
             until @stopping
               begin
                 listen_on(@connect.call)
-                backoff = @min_backoff
               rescue StandardError => exception
                 lost(exception)
-                @pause.sleep(backoff)
-                backoff = [backoff * 2, MAX_BACKOFF].min
+                @pause.sleep(@backoff)
+                @backoff = [@backoff * 2, MAX_BACKOFF].min
               end
             end
           end
@@ -110,11 +109,14 @@ module Mankai
             @stopping
           end
 
+          # A working connection starts the next outage's backoff from the shortest wait again.
+          #
           # @api private
           # @since 0.2.0
           def listening
             event(:wakeup_restored) if @lost
             @lost = false
+            @backoff = @min_backoff
             @healthy = true
           end
 
