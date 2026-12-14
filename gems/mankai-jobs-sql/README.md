@@ -159,7 +159,7 @@ Pass the following options to `Mankai::Jobs::SQL.backend(...)`:
 | `table_prefix` | `"jobs_"` | The prefix for the table names. Install the migrations with the same `--table-prefix`. |
 | `preserve_finished` | `true` | If `true`, keeps finished jobs until `hanami jobs clear`, `backend.clear_finished`, or retention deletes them. |
 | `in_transaction` | `:join` | What an enqueue does inside an open transaction on the same database. See [Enqueue inside a transaction](#enqueue-inside-a-transaction). |
-| `workers` | `[{queues: ["*"], threads: 3, processes: 1, polling_interval: 0.1}]` | One entry per kind of worker. See [Worker options](#worker-options). |
+| `workers` | `[{queues: ["*"], threads: 3, processes: 1, polling_interval: 0.1, fallback_polling_interval: 5}]` | One entry per kind of worker. See [Worker options](#worker-options). |
 | `dispatchers` | `[{polling_interval: 1, batch_size: 500, concurrency_maintenance_interval: 600}]` | One entry per dispatcher. See [Dispatcher options](#dispatcher-options). |
 | `scheduler` | `true` | If `true`, runs a scheduler when there are recurring tasks. |
 | `dynamic_recurring_tasks` | `false` | If `true`, also runs the recurring tasks that you add at runtime. See [Administration API](#administration-api). |
@@ -174,6 +174,7 @@ Pass the following options to `Mankai::Jobs::SQL.backend(...)`:
 | `hung_after` | `3600` | The number of seconds after which a worker reports a run of a job without `timeout` as hung, or `nil` to never report it. See [Hung jobs](#hung-jobs). |
 | `hung_grace` | `60` | The number of seconds a run may go past its job's `timeout` before its worker reports it as hung. |
 | `on_hung` | `:report` | What a worker does about a hung run: `:report` reports it and leaves it running, and `:restart` also records the job as failed with `JobHungError`, through its retry rules, and restarts the worker. |
+| `wakeup` | `:auto` | How workers learn that jobs are ready. `:auto` uses the database's wake-up mechanism; `:poll` only polls. See [Wake-ups](#wake-ups). |
 | `hooks` | `{}` | Process lifecycle hooks. See [Hooks](#hooks). |
 
 ### Worker options
@@ -187,7 +188,8 @@ keys:
 | `queues` | `["*"]` | The queues the worker serves, in order. Use exact names, `prefix*`, or `*`. |
 | `threads` | `3` | The number of threads that run jobs in each process. |
 | `processes` | `1` | The number of processes that run this kind of worker. |
-| `polling_interval` | `0.1` | The number of seconds between polls when the worker is idle. |
+| `polling_interval` | `0.1` | The number of seconds between polls when the worker is idle and has no working wake-up mechanism. |
+| `fallback_polling_interval` | `5` | The number of seconds between polls when the worker is idle and its wake-up mechanism works. Must be at least `polling_interval`. See [Wake-ups](#wake-ups). |
 
 ### Dispatcher options
 

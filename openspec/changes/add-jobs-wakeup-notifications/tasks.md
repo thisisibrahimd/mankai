@@ -6,7 +6,7 @@
 
 ## 2. Options
 
-- [ ] 2.1 Add `wakeup` (`:auto` default, or `:poll`) and per-worker `fallback_polling_interval` (5, at least `polling_interval`) to `Options`, and verify option specs for the defaults, `wakeup: :redis` and a fallback below `polling_interval` (scenarios in `specs/jobs-sql/backend-options`)
+- [x] 2.1 Add `wakeup` (`:auto` default, or `:poll`) and per-worker `fallback_polling_interval` (5, at least `polling_interval`) to `Options`, and verify option specs for the defaults, `wakeup: :redis` and a fallback below `polling_interval` (scenarios in `specs/jobs-sql/backend-options`)
 - [ ] 2.2 Document both options in the mankai-jobs-sql README options tables, and verify with `make docs/build`
 
 ## 3. One path to ready

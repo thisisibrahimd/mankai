@@ -204,17 +204,19 @@ module Mankai
           # @param reloader [Mankai::Jobs::Reloader, nil] reloads changed code between jobs
           # @param transaction_store [Store, nil] store on the app's connection, used to finish
           #   transactional jobs in the same transaction as their own writes
+          # @param fallback_polling_interval [Numeric] seconds between polls while wake-ups work
           #
           # @api private
           # @since 0.1.0
           def initialize(
             queues:, threads:, runner:, shutdown_timeout: 5, reloader: nil, transaction_store: nil, hung_after: 3600,
-            hung_grace: 60, on_hung: :report, **
+            hung_grace: 60, on_hung: :report, fallback_polling_interval: nil, **
           )
             super(**)
             @hung_after = hung_after
             @hung_grace = hung_grace
             @on_hung = on_hung
+            @fallback_polling_interval = fallback_polling_interval || @polling_interval
             @reloader = reloader
             @transaction_store = transaction_store
             @queues = Array(queues).map(&:to_s).freeze
