@@ -16,7 +16,7 @@
 
 ## 4. In-process wake-ups
 
-- [ ] 4.1 Implement `Wakeup::Local` (process-wide registry keyed by table prefix; signal via `after_commit` on the writing database) and verify specs: a wake after commit, none after rollback inside an app transaction with `in_transaction: :join`, and a match only for the worker's queues
+- [ ] 4.1 Implement `Wakeup::Local` (a hub instance owned by the backend and passed to the store and workers, no class-level state; signal via `after_commit` on the writing database) and verify specs: a wake after commit, none after rollback inside an app transaction with `in_transaction: :join`, and a match only for the worker's queues
 - [ ] 4.2 Add the queue-matching helper shared with `Store#claim` (exact, `prefix*`, `*`, empty payload means any), and verify table-driven specs
 
 ## 5. Worker integration

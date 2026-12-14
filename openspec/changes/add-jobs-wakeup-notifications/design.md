@@ -47,13 +47,15 @@ Mechanisms:
 
 | Mechanism | Signal | Listener |
 |---|---|---|
-| `Wakeup::Notify` (PostgreSQL with `pg`) | `SELECT pg_notify(channel, payload)` in the writing transaction | a thread running Sequel's `Database#listen` with `loop:` on a dedicated connection |
+| `Wakeup::Notify` (PostgreSQL with `pg`) | `SELECT pg_notify(?, ?)` with bound channel and payload, in the writing transaction | a thread running Sequel's `Database#listen` with `loop:` on a dedicated connection |
 | `Wakeup::DataVersion` (SQLite) | nothing beyond the commit itself | a thread reading `PRAGMA data_version` every 50 ms on a dedicated connection; a change wakes the worker for all queues |
-| `Wakeup::Local` (all databases) | after commit, wakes listeners registered in this process | registers in a process-wide registry |
+| `Wakeup::Local` (all databases) | after commit, wakes listeners registered on the same backend | registers on a hub that the backend owns |
 | none (`wakeup: :poll`, MySQL, MariaDB, other PostgreSQL adapters) | — | — |
 
 The factory always adds `Local` to the database's mechanism, because in-process wake-ups work
-everywhere. *Alternative:* one class per database with branching inside. Rejected: each mechanism
+everywhere. `Local`'s hub is an instance that the factory builds once per backend and hands to the
+store and to each worker, not a class-level registry (principle 2): workers and enqueues in one
+process share it because they share the backend component. *Alternative:* one class per database with branching inside. Rejected: each mechanism
 needs its own thread and connection handling, and tests can swap one in isolation.
 
 ### Making jobs ready in one place

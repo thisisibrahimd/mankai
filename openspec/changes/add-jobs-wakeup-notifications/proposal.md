@@ -53,7 +53,7 @@ that hang in a live process.
 - `mankai-jobs-sql`:
   - `Store`: one internal method makes jobs ready and records the queues to wake. It sends `NOTIFY`
     on PostgreSQL and wakes local workers after commit.
-  - New notifier classes (PostgreSQL listener, SQLite `data_version` watcher, in-process registry,
+  - New notifier classes (PostgreSQL listener, SQLite `data_version` watcher, in-process hub,
     no-op), chosen by `Factory` from the database type and the `wakeup` option.
   - `Processes::Worker`: wakes its `Runtime::Sleeper` when notified, and chooses its polling
     interval from the notifier's health.
