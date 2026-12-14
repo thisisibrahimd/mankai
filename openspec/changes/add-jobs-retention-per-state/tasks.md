@@ -20,9 +20,9 @@
 
 ## 4. Documentation and release notes
 
-- [ ] 4.1 Update the mankai-jobs-sql README: options table row, "Retention per queue" (per-state hash, forever by default, failed age, unique periods, `clear_failed`), and verify with `make docs/build`
-- [ ] 4.2 Update the retention section of `docs/guides/jobs/sql-backend.md`, replacing "Retention never deletes failed jobs", and verify with `make docs/build`
-- [ ] 4.3 Add a changie fragment (Added) for mankai-jobs-sql with `make changie/new GEM_NAME=mankai-jobs-sql`, and verify `scripts/changelog-check origin/main`
+- [x] 4.1 Update the mankai-jobs-sql README: options table row, "Retention per queue" (per-state hash, forever by default, failed age, unique periods, `clear_failed`), and verify with `make docs/build`
+- [x] 4.2 Update the retention section of `docs/guides/jobs/sql-backend.md`, replacing "Retention never deletes failed jobs", and verify with `make docs/build`
+- [x] 4.3 Add a changie fragment (Added) for mankai-jobs-sql with `make changie/new GEM_NAME=mankai-jobs-sql`, and verify `scripts/changelog-check origin/main`
 
 ## 5. Integration
 

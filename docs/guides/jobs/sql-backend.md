@@ -169,7 +169,18 @@ Mankai::Jobs::SQL.backend(
 )
 ```
 
-Dispatchers apply the retention every 10 minutes. Retention never deletes failed jobs.
+Dispatchers apply the retention every 10 minutes. A number of seconds covers succeeded and discarded
+jobs, and keeps failed jobs. To delete failed jobs too, give the queue a hash with a retention per
+state. The following configuration also deletes failed jobs 30 days after they last failed:
+
+```ruby
+Mankai::Jobs::SQL.backend(
+  retention: {"*" => {succeeded: 7 * 86_400, discarded: 7 * 86_400, failed: 30 * 86_400}}
+)
+```
+
+States left out of the hash are kept forever. For every rule, see
+[Retention per queue](../../reference/jobs-sql/index.md#retention-per-queue).
 
 To delete finished jobs yourself, run the following command. Replace `SECONDS` with the minimum age of
 the jobs to delete:
