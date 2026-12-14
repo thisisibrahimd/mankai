@@ -24,21 +24,34 @@ next checkpoint instead.
 - **THEN** the job goes back to ready with its attempt count unchanged
 
 ### Requirement: Crashed processes
-When a worker crashes, its claimed jobs SHALL be recorded as failed with `ProcessExitError`. When a
-process is pruned, they SHALL be recorded as failed with `ProcessPrunedError`.
+When a worker crashes, its claimed jobs SHALL be rescued with `ProcessExitError`. When a process is
+pruned, they SHALL be rescued with `ProcessPrunedError`, and claims held by a process that no longer
+exists SHALL be rescued with `ProcessMissingError`. All three errors inherit from
+`Mankai::Jobs::WorkerLostError`.
 
 #### Scenario: kill -9 on a worker
 - **WHEN** a worker is killed with `kill -9`
-- **THEN** the supervisor fails its claimed jobs with `ProcessExitError`
+- **THEN** the supervisor rescues its claimed jobs with `ProcessExitError`
 
-### Requirement: Process failures bypass job rules
-Failures from dead processes SHALL go straight to failed, without `retry_on` rules or
-`max_attempts`, without `mankai.jobs.fail` or the error reporter, and SHALL publish
-`mankai.jobs.sql.fail_claims`.
+### Requirement: Process failures follow job rules
+A rescued job SHALL be treated like a run that raised the process error: its `discard_on` and
+`retry_on` rules and `max_attempts` decide whether it is retried, discarded or failed, and the
+matching `mankai.jobs` event and error reporting follow, as for any failed run. A job whose class
+can't be loaded SHALL be recorded as failed.
+
+#### Scenario: Retrying lost jobs
+- **WHEN** a job declares `retry_on Mankai::Jobs::WorkerLostError, attempts: 5` and its worker is
+  killed
+- **THEN** the job is scheduled to run again under that rule
+
+### Requirement: Rescue events
+Each rescue SHALL publish `mankai.jobs.sql.rescue_claims` with the counts per outcome, and
+`mankai.jobs.sql.fail_claims` with the number recorded as failed, when there are any.
 
 #### Scenario: Hearing about lost jobs
-- **WHEN** a pruned process had 3 claimed jobs
-- **THEN** `mankai.jobs.sql.fail_claims` is published with `size: 3` and `ProcessPrunedError`
+- **WHEN** a pruned process had 3 claimed jobs, 2 of which allow another attempt
+- **THEN** `mankai.jobs.sql.rescue_claims` is published with `size: 3`, `retried: 2`, `failed: 1`
+  and `ProcessPrunedError`, and `mankai.jobs.sql.fail_claims` with `size: 1`
 
 ### Requirement: Hung jobs aren't detected
 Heartbeats SHALL track processes, not jobs, so a job that hangs in a live process SHALL stay claimed.
