@@ -43,11 +43,13 @@ module Mankai
         FAIL_LOST = ->(envelope, error) { Outcome.failed(envelope, ErrorInfo.from_exception(error)) }
 
         # @param rescuer [#call] see FAIL_LOST
+        # @param wakeup [Wakeup::Mechanism] signalled whenever jobs become ready
         #
         # @api private
         # @since 0.1.0
         def initialize(db:, tables: Tables.new, clock: -> { Time.now.utc }, preserve_finished: true,
-                       in_transaction: :join, instrumenter: Instrumenter::NULL, rescuer: FAIL_LOST)
+                       in_transaction: :join, instrumenter: Instrumenter::NULL, rescuer: FAIL_LOST,
+                       wakeup: Wakeup::NONE)
           unless IN_TRANSACTION_MODES.include?(in_transaction)
             raise ConfigurationError, "in_transaction must be one of #{IN_TRANSACTION_MODES.inspect}"
           end
@@ -55,6 +57,7 @@ module Mankai
           @database = Database.new(db: db, tables: tables, clock: clock, instrumenter: instrumenter)
           @preserve_finished = preserve_finished
           @rescuer = rescuer
+          @wakeup = wakeup
           @in_transaction = in_transaction
           @semaphores = Semaphores.new(db: db, table: tables[:semaphores], clock: clock)
           @processes = ProcessRegistry.new(database: database, store: self)
@@ -217,7 +220,7 @@ module Mankai
 
               record = find_record(job_id)
               table(:claimed).where(id: claim[:id]).delete
-              table(:ready).insert(record.execution_row(now))
+              make_ready([record], now)
               true
             end
           end
@@ -309,7 +312,7 @@ module Mankai
 
             table(:records).where(id: record.id).update(semaphore_id: semaphore_id, updated_at: now)
             table(:blocked).where(id: blocked[:id]).delete
-            table(:ready).insert(record.execution_row(now))
+            make_ready([record], now)
             true
           end
         end
@@ -386,13 +389,24 @@ module Mankai
           table(:scheduled).multi_insert(later.map { |record|
             record.execution_row(now).merge(scheduled_at: record.scheduled_at)
           })
-          table(:ready).multi_insert(free.map { |record| record.execution_row(now) })
-
           # Sorted so concurrent dispatchers take semaphore row locks in the same order and
           # cannot deadlock each other.
-          limited.sort_by { |record|
-            [record.concurrency_key, record.id]
-          }.each { |record| dispatch_limited(record, now) }
+          admitted = limited.sort_by { |record| [record.concurrency_key, record.id] }.select { |record|
+            admit_limited(record, now)
+          }
+          make_ready(free + admitted, now)
+        end
+
+        # The only way into ready: inserts the rows and signals the wake-up mechanism once, with
+        # the jobs' queues, in the same transaction.
+        #
+        # @api private
+        # @since 0.2.0
+        def make_ready(records, now)
+          return if records.empty?
+
+          table(:ready).multi_insert(records.map { |record| record.execution_row(now) })
+          @wakeup.signal(db, records.map(&:queue).uniq.sort)
         end
 
         # Frees a finished or deleted job's concurrency slot and unblocks the next job for its key.
@@ -501,22 +515,28 @@ module Mankai
           duplicates
         end
 
+        # Takes a concurrency slot for a limited job, or else discards or blocks it.
+        #
+        # @return [Boolean] whether the job got a slot and can be made ready
+        #
         # @api private
         # @since 0.1.0
-        def dispatch_limited(record, now)
+        def admit_limited(record, now)
           semaphore_id = acquire_slot(record)
 
           if semaphore_id
             table(:records).where(id: record.id).update(semaphore_id: semaphore_id, updated_at: now)
-            table(:ready).insert(record.execution_row(now))
+            true
           elsif record.discard_on_conflict?
             mark_finished(record, :discarded, now)
+            false
           else
             table(:blocked).insert(
               record.execution_row(now).merge(
                 concurrency_key: record.concurrency_key, expires_at: now + record.concurrency_duration
               )
             )
+            false
           end
         end
 

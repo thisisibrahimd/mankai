@@ -11,8 +11,8 @@
 
 ## 3. One path to ready
 
-- [ ] 3.1 Add `Store#make_ready(records, now)` that inserts ready rows and calls the store's signal once with the distinct queue names; route `dispatch`, `dispatch_limited`, `unblock_next` and `release_claims` through it, and verify a store spec with a recording signal that sees one call per enqueue batch, dispatch, unblock, release and `retry_failed`
-- [ ] 3.2 Verify `make test/jobs-sql` passes unchanged with the no-op signal (refactor only)
+- [x] 3.1 Add `Store#make_ready(records, now)` that inserts ready rows and calls the store's signal once with the distinct queue names; route `dispatch`, `dispatch_limited`, `unblock_next` and `release_claims` through it, and verify a store spec with a recording signal that sees one call per enqueue batch, dispatch, unblock, release and `retry_failed`
+- [x] 3.2 Verify `make test/jobs-sql` passes unchanged with the no-op signal (refactor only)
 
 ## 4. In-process wake-ups
 
