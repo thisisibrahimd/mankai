@@ -12,10 +12,10 @@ should offer the same without interrupting threads.
 ## What Changes
 
 - **BREAKING**: `timeout` becomes a cooperative deadline. The runner no longer interrupts a job. A
-  job sees the deadline through a new `deadline:` keyword and through `steps` checkpoints, which raise
+  job sees the deadline through a new `time_limit:` keyword and through `steps` checkpoints, which raise
   `Mankai::Jobs::JobTimeoutError` once the deadline passes. The error goes through the job's retry
   rules like any other.
-- **BREAKING**: `deadline` joins `envelope` and `steps` as a reserved keyword that job arguments
+- **BREAKING**: `time_limit` joins `envelope` and `steps` as a reserved keyword that job arguments
   can't use.
 - A run that finishes after its deadline without checking it keeps its result: the work is done.
 - New hung-job detection in the async backend and in SQL workers: a run is *hung* when it is still
@@ -41,7 +41,7 @@ job, so no migration is needed).
 
 ### Modified Capabilities
 
-- `jobs/job-definition`: the `timeout` setting becomes a cooperative deadline, and `deadline` becomes
+- `jobs/job-definition`: the `timeout` setting becomes a cooperative deadline, and `time_limit` becomes
   a reserved keyword.
 - `jobs/resumable-jobs`: checkpoints raise `JobTimeoutError` once the run's deadline has passed.
 - `jobs/events`: adds `mankai.jobs.hung`.
@@ -53,12 +53,12 @@ job, so no migration is needed).
 ## Impact
 
 - mankai-jobs: `Runner::Execution` (drop `Timeout`, build the deadline), `Steps#checkpoint!`, a new
-  `Deadline` value, a run monitor in `Runtime`, `errors.rb` (`JobHungError`), the async backend, the
+  `TimeLimit` value, a run monitor in `Runtime`, `errors.rb` (`JobHungError`), the async backend, the
   event list. Breaking minor release (Break Versioning).
 - mankai-jobs-sql: `Processes::Worker` (run monitor, `on_hung: :restart`), `Options`, `Factory`.
   Needs the new mankai-jobs minor, so its gemspec constraint moves with it. No schema change.
 - Jobs that relied on `timeout` interrupting blocking code lose that. They should use their
-  libraries' timeouts (HTTP, database statement timeouts) and `deadline.remaining`, with
+  libraries' timeouts (HTTP, database statement timeouts) and `time_limit.remaining`, with
   `on_hung: :restart` as the safe hard stop.
 - mankai-workflows tasks run as jobs, so they get the same deadline; the workflows change decides
   whether to pass it to task bodies.

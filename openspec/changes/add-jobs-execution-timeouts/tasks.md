@@ -2,13 +2,13 @@
 
 ## 1. Deadline
 
-- [ ] 1.1 Add `Mankai::Jobs::Deadline` (`expires_at`, `remaining`, `expired?`, `check!`) on the monotonic clock, and verify unit specs for a job with and without `timeout`
-- [ ] 1.2 Add `deadline` to `EnvelopeBuilder::RESERVED_ARGUMENTS`, pass `deadline:` from `Execution#keyword_arguments` when `call` declares it, and verify the enqueue Failure and keyword specs
+- [ ] 1.1 Add `Mankai::Jobs::TimeLimit` (`expires_at`, `remaining`, `expired?`, `check!`) on the monotonic clock, and verify unit specs for a job with and without `timeout`
+- [ ] 1.2 Add `time_limit` to `EnvelopeBuilder::RESERVED_ARGUMENTS`, pass `time_limit:` from `Execution#keyword_arguments` when `call` declares it, and verify the enqueue Failure and keyword specs
 - [ ] 1.3 Remove `with_timeout` and `require "timeout"` from `Runner::Execution`, keep the `timeout` validation (a positive number), and verify a spec where a job that never checks finishes late and succeeds
 
 ## 2. Checkpoints
 
-- [ ] 2.1 Pass the deadline to `Steps`, make `checkpoint!` check `interrupted` first and then `deadline.check!`, and verify specs for a timed-out import that resumes from its cursor and for a stopping worker that pauses instead
+- [ ] 2.1 Pass the deadline to `Steps`, make `checkpoint!` check `interrupted` first and then `time_limit.check!`, and verify specs for a timed-out import that resumes from its cursor and for a stopping worker that pauses instead
 
 ## 3. Run monitor
 
@@ -25,9 +25,9 @@
 
 ## 5. Documentation and release notes
 
-- [ ] 5.1 Rewrite "Stop jobs that run too long" in `docs/guides/jobs/reliability-and-operations.md` (the deadline, `deadline.remaining` with an HTTP client, checkpoints) and replace the hung-job paragraph with the new options, and verify with `make docs/build`
+- [ ] 5.1 Rewrite "Stop jobs that run too long" in `docs/guides/jobs/reliability-and-operations.md` (the deadline, `time_limit.remaining` with an HTTP client, checkpoints) and replace the hung-job paragraph with the new options, and verify with `make docs/build`
 - [ ] 5.2 Update the mankai-jobs and mankai-jobs-sql READMEs (settings, reserved keywords, options tables, events) and the "Coming from Active Job" section, and verify with `make docs/build`
-- [ ] 5.3 Add changie fragments: mankai-jobs (Changed, breaking: cooperative `timeout`, reserved `deadline`; Added: hung-job reports) and mankai-jobs-sql (Added: hung-job options), and verify `scripts/changelog-check origin/main`
+- [ ] 5.3 Add changie fragments: mankai-jobs (Changed, breaking: cooperative `timeout`, reserved `time_limit`; Added: hung-job reports) and mankai-jobs-sql (Added: hung-job options), and verify `scripts/changelog-check origin/main`
 
 ## 6. Integration
 

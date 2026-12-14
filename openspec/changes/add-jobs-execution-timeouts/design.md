@@ -36,11 +36,14 @@
 
 ### A cooperative deadline instead of `Timeout`
 
-`Execution` builds a `Mankai::Jobs::Deadline` when the run starts, from the job's `timeout` and the
+`Execution` builds a `Mankai::Jobs::TimeLimit` when the run starts, from the job's `timeout` and the
 monotonic clock. It has `expires_at` (monotonic seconds, or `nil`), `remaining` (seconds, never below
 0, or `nil`), `expired?` and `check!`, which raises `JobTimeoutError` with the current message ("…
-ran longer than its 30s timeout"). The runner passes it as `deadline:` when `call` declares it.
+ran longer than its 30s timeout"). The runner passes it as `time_limit:` when `call` declares it.
 `with_timeout` and the `require "timeout"` go away.
+
+The keyword is `time_limit:`, not `deadline:`: `deadline` is a common name for a job's own
+argument, and reserving it would break more apps.
 
 *Alternative:* keep `Timeout.timeout` and add the deadline next to it. Rejected: it keeps the unsafe
 path as the default for every app that sets `timeout`, against principle 17 (secure defaults).
@@ -62,7 +65,7 @@ stops the whole worker process.
 ### Checkpoints check the deadline
 
 `Steps.new` gets the deadline next to `interrupted:`. `checkpoint!` first checks `interrupted` (a
-stopping worker pauses the job without using an attempt), then calls `deadline.check!`. Progress is
+stopping worker pauses the job without using an attempt), then calls `time_limit.check!`. Progress is
 already recorded by the time `checkpoint!` runs, so a retry resumes from the last cursor.
 
 ### Late results count
@@ -79,7 +82,7 @@ monitor always knows exactly what is running. A `Runtime::Timer` (every 10 s, or
 that is shorter, and at least 1 s) checks the map. A run past its threshold is reported once,
 identified by its envelope id and start time:
 
-- `mankai.jobs.hung` with `envelope:`, `running_for:`, `deadline:` and `backtrace:`
+- `mankai.jobs.hung` with `envelope:`, `running_for:`, `time_limit:` and `backtrace:`
 - the error reporter with a `JobHungError` whose backtrace is set from `thread.backtrace`
 
 `Thread#backtrace` only reads the thread's stack; it doesn't interrupt it. The async backend and
@@ -117,9 +120,9 @@ requirement that `add-jobs-wakeup-notifications` also modifies.
 ## Risks / Trade-offs
 
 - [Jobs that relied on `timeout` interrupting blocking calls now run past it] → Breaking-change
-  changelog entry and upgrade notes: use library timeouts with `deadline.remaining`, and
+  changelog entry and upgrade notes: use library timeouts with `time_limit.remaining`, and
   `on_hung: :restart` as the hard stop.
-- [`deadline` becomes reserved, so jobs with an argument of that name fail to enqueue] → Listed as
+- [`time_limit` becomes reserved, so jobs with an argument of that name fail to enqueue] → Listed as
   breaking. Enqueue returns `Failure[:invalid_args, ...]` with the name, so the problem is visible.
 - [`on_hung: :restart` drops progress of healthy jobs in the same process] → They get
   `shutdown_timeout` first, and resumable jobs pause at a checkpoint. That's the same cost as a deploy.
@@ -135,8 +138,4 @@ requirement that `add-jobs-wakeup-notifications` also modifies.
 
 ## Open Questions
 
-- Keyword name: `deadline:` reads well, but it's a common argument name. `time_limit:` is an
-  alternative.
 - Should `hung_after` default to `nil` (off) instead of 3600, to keep reports strictly opt-in?
-- How finding 7 lands (whether rule-matched retries count toward `max_attempts`) changes how many
-  hung recoveries a job gets, but doesn't change this design.

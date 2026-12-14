@@ -7,7 +7,7 @@ When the container has a notifications bus, mankai-jobs SHALL publish:
 - `mankai.jobs.enqueue` (`envelope:`), `mankai.jobs.enqueue_many` (`envelopes:`)
 - `mankai.jobs.perform` (`envelope:`, `job:`, plus `exception:` if one was raised)
 - `mankai.jobs.retry`, `.snooze`, `.discard`, `.fail` (`envelope:`, `outcome:`)
-- `mankai.jobs.hung` (`envelope:`, `running_for:`, `deadline:`, `backtrace:`)
+- `mankai.jobs.hung` (`envelope:`, `running_for:`, `time_limit:`, `backtrace:`)
 
 #### Scenario: Observing a failure
 - **WHEN** a job fails permanently
