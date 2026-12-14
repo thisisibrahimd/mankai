@@ -7,7 +7,7 @@
 ## 2. Options
 
 - [x] 2.1 Add `wakeup` (`:auto` default, or `:poll`) and per-worker `fallback_polling_interval` (5, at least `polling_interval`) to `Options`, and verify option specs for the defaults, `wakeup: :redis` and a fallback below `polling_interval` (scenarios in `specs/jobs-sql/backend-options`)
-- [ ] 2.2 Document both options in the mankai-jobs-sql README options tables, and verify with `make docs/build`
+- [x] 2.2 Document both options in the mankai-jobs-sql README options tables, and verify with `make docs/build`
 
 ## 3. One path to ready
 
@@ -38,9 +38,9 @@
 
 ## 8. Documentation and release notes
 
-- [ ] 8.1 Document wake-ups in the mankai-jobs-sql README (per-database table, fallback polling, extra connection per worker, the `NOTIFY` commit-lock trade-off, events), and verify with `make docs/build`
-- [ ] 8.2 Add a PgBouncer note and `wakeup: :poll` to `docs/guides/production/deploy.md` and a short section to `docs/guides/jobs/sql-backend.md`, and verify with `make docs/build`
-- [ ] 8.3 Add a changie fragment (Added) for mankai-jobs-sql with `make changie/new GEM_NAME=mankai-jobs-sql`, and verify `scripts/changelog-check origin/main`
+- [x] 8.1 Document wake-ups in the mankai-jobs-sql README (per-database table, fallback polling, extra connection per worker, the `NOTIFY` commit-lock trade-off, events), and verify with `make docs/build`
+- [x] 8.2 Add a PgBouncer note and `wakeup: :poll` to `docs/guides/production/deploy.md` and a short section to `docs/guides/jobs/sql-backend.md`, and verify with `make docs/build`
+- [x] 8.3 Add a changie fragment (Added) for mankai-jobs-sql with `make changie/new GEM_NAME=mankai-jobs-sql`, and verify `scripts/changelog-check origin/main`
 
 ## 9. Integration
 

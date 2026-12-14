@@ -81,7 +81,9 @@ for your busiest process:
 
 - **Jobs worker:** one connection for each worker thread, plus two. By default
   (`silence_polling: true`), the worker polls for jobs through a second pool of the same size, which
-  keeps polling queries out of your logs. Count both pools.
+  keeps polling queries out of your logs. Count both pools. On PostgreSQL and SQLite, count one more
+  connection for each worker process, which listens for
+  [wake-ups](../../reference/jobs-sql/index.md#wake-ups).
 - **Web process with the sockets SQL backend:** one connection for each Puma thread, plus one for
   each executor thread (`executor_threads`, default: 4), plus one. By default
   (`silence_polling: true`), the process also polls for broadcasts through its own connection, so
@@ -92,6 +94,14 @@ add the results. Keep the total under your database's connection limit. The gems
 boot when a pool looks too small.
 
 For MySQL and MariaDB, keep `fractional_seconds=true` in `DATABASE_URL` in every environment.
+
+If your jobs database is behind PgBouncer in transaction pooling mode, workers can't `LISTEN` through
+it. Give the jobs backend a direct connection to PostgreSQL, or turn wake-ups off and let workers
+poll:
+
+```ruby
+Mankai::Jobs::SQL.backend(wakeup: :poll)
+```
 
 ## Configure WebSockets
 
