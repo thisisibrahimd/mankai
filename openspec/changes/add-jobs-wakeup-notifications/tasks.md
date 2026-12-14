@@ -34,7 +34,7 @@
 
 - [x] 7.1 Implement the `Wakeup::Notify` signal (`pg_notify` on `"#{table_prefix}ready"`, sorted queue payload, empty when over 7,000 bytes) and verify on PostgreSQL that one `call_many` of 1000 jobs sends one notification and a rollback sends none
 - [x] 7.2 Implement the listener thread (dedicated connection, `Database#listen` with a 1 s timeout, reconnect with 1–30 s backoff, `wakeup_lost`/`wakeup_restored` with `mechanism: :notify`) and verify specs for wake-up latency from another process, a killed listener backend (`pg_terminate_backend`) and recovery
-- [ ] 7.3 Run the new specs in the matrix (`make db/up && make test/matrix`) and verify they pass on every PostgreSQL version and are skipped on MySQL and MariaDB
+- [x] 7.3 Run the new specs in the matrix (`make db/up && make test/matrix`) and verify they pass on every PostgreSQL version and are skipped on MySQL and MariaDB
 
 ## 8. Documentation and release notes
 
@@ -44,8 +44,8 @@
 
 ## 9. Integration
 
-- [ ] 9.1 Run `make lint/all` and `make test/all`, and verify both pass
-- [ ] 9.2 In the demo app on PostgreSQL, run `hanami jobs start` and enqueue from the console; verify the job starts in well under 100 ms and that `pg_stat_statements` (or the SQL log with `silence_polling: false`) shows no claim queries while idle between fallback polls
+- [x] 9.1 Run `make lint/all` and `make test/all`, and verify both pass
+- [x] 9.2 In the demo app on PostgreSQL, run `hanami jobs start` and enqueue from the console; verify the job starts in well under 100 ms and that `pg_stat_statements` (or the SQL log with `silence_polling: false`) shows no claim queries while idle between fallback polls
 
 ## Workflow follow-up
 
