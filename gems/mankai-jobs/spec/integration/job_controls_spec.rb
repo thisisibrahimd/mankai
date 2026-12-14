@@ -200,19 +200,50 @@ RSpec.describe "job controls: unique, snooze, timeout, output, preserve, transac
   end
 
   describe "timeout" do
-    it "raises JobTimeoutError inside a run that takes too long, which retry rules can match" do
+    it "raises JobTimeoutError when a job checks its time limit after it ran out, which retry rules match" do
       klass = job do
         config.timeout = 0.05
         retry_on Mankai::Jobs::JobTimeoutError, attempts: 2, wait: 1
-        define_method(:call) { |**| sleep 1 }
+        define_method(:call) do |time_limit:, **|
+          sleep 0.06
+          time_limit.check!
+          Success()
+        end
       end
       s = stack({"jobs.x" => klass.new})
       s.enqueuer.call("jobs.x", {})
 
-      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       outcome = s.backend.drain.first
-      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 0.5
       expect([outcome.status, outcome.error.class_name]).to eq([:retry, "Mankai::Jobs::JobTimeoutError"])
+      expect(outcome.error.message).to match(/ran longer than its 0.05s timeout/)
+    end
+
+    it "never interrupts a run: a job that doesn't check finishes late and succeeds" do
+      klass = job do
+        config.timeout = 0.02
+        define_method(:call) do |**|
+          sleep 0.05
+          Success(:late)
+        end
+      end
+      outcome = stack({"jobs.x" => klass.new}).tap { _1.enqueuer.call("jobs.x", {}) }.backend.drain.first
+      expect([outcome.status, outcome.value]).to eq([:succeeded, Dry::Monads::Success(:late)])
+    end
+
+    it "gives the remaining time to jobs that declare time_limit:, and nil without a timeout" do
+      seen = []
+      limited = job do
+        config.timeout = 30
+        define_method(:call) { |time_limit:, **| seen << time_limit.remaining }
+      end
+      unlimited = job { define_method(:call) { |time_limit:, **| seen << time_limit.remaining } }
+      s = stack({"jobs.limited" => limited.new, "jobs.unlimited" => unlimited.new})
+      s.enqueuer.call("jobs.limited", {})
+      s.enqueuer.call("jobs.unlimited", {})
+      s.backend.drain
+
+      expect(seen.first).to be_within(1).of(30)
+      expect(seen.last).to be_nil
     end
 
     it "leaves fast runs alone" do

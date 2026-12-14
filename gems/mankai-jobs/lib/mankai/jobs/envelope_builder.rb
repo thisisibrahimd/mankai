@@ -18,7 +18,7 @@ module Mankai
       #
       # @api private
       # @since 0.1.0
-      RESERVED_ARGUMENTS = %w[envelope steps].freeze
+      RESERVED_ARGUMENTS = %w[envelope steps time_limit].freeze
 
       attr_reader :registry, :clock, :serializer, :key_prefix
 

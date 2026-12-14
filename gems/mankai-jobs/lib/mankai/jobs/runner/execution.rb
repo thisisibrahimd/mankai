@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "dry/monads"
-require "timeout"
 
 module Mankai
   module Jobs
@@ -12,7 +11,7 @@ module Mankai
       # @api private
       # @since 0.1.0
       class Execution
-        attr_reader :envelope, :job, :args, :steps
+        attr_reader :envelope, :job, :args, :steps, :time_limit
 
         # @param runner [Runner] supplies the registry, middleware, retry policy and the rest
         # @param interrupted [#call] returns true when the worker is stopping
@@ -89,7 +88,7 @@ module Mankai
           Outcome.failed(envelope, ErrorInfo.from_exception(exception))
         end
 
-        # Resolves the job, its arguments and its steps.
+        # Resolves the job, its arguments, its time limit and its steps.
         #
         # @return [Outcome, nil] a failed outcome when the arguments are invalid
         #
@@ -99,6 +98,8 @@ module Mankai
           @job = @runner.registry.fetch(envelope.job)
           invalid = load_arguments
           return invalid if invalid
+
+          @time_limit = TimeLimit.new(Runner.setting(job, :timeout), label: job.class)
           return unless Runner.accepts?(job, :steps)
 
           if Runner.transactional_job?(job)
@@ -106,7 +107,7 @@ module Mankai
             raise ConfigurationError, "#{envelope.job} is transactional, so it cannot use resumable steps"
           end
 
-          @steps = Steps.new(envelope.metadata[Steps::METADATA_KEY], interrupted: @interrupted)
+          @steps = Steps.new(envelope.metadata[Steps::METADATA_KEY], interrupted: @interrupted, time_limit: time_limit)
           nil
         end
 
@@ -154,7 +155,7 @@ module Mankai
           stopped = run_callbacks(:before)
           return stopped if stopped
 
-          body = with_timeout { job.call(**keyword_arguments) }
+          body = -> { job.call(**keyword_arguments) }
           result = wrap_around_callbacks(body).call
           run_callbacks(:after, result) unless failure?(result)
           result
@@ -185,6 +186,7 @@ module Mankai
           kwargs = args
           kwargs = kwargs.merge(envelope: envelope) if Runner.accepts?(job, :envelope)
           kwargs = kwargs.merge(steps: steps) if steps
+          kwargs = kwargs.merge(time_limit: time_limit) if Runner.accepts?(job, :time_limit)
           kwargs
         end
 
@@ -200,22 +202,6 @@ module Mankai
               -> { callback.call(job, envelope, inner) }
             end
           end
-        end
-
-        # Wraps a job body in its timeout, if it has one.
-        #
-        # @api private
-        # @since 0.1.0
-        def with_timeout(&body)
-          seconds = Runner.setting(job, :timeout)
-          return body unless seconds
-
-          unless seconds.is_a?(Numeric) && seconds.positive?
-            raise ConfigurationError, "#{job.class} timeout must be a positive number of seconds"
-          end
-
-          message = "#{job.class} ran longer than its #{seconds}s timeout"
-          -> { Timeout.timeout(seconds, JobTimeoutError, message, &body) }
         end
 
         # @api private
