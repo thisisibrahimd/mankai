@@ -40,10 +40,16 @@ and SHALL count snoozes in `envelope.metadata["snoozes"]`.
 `retry_on *errors, attempts: 5, wait: :polynomial, jitter: nil, report: false` and
 `discard_on *errors, report: false` SHALL match exception classes, class names as strings, or
 failure symbols. Each `retry_on` rule SHALL count its own attempts, and MAY use `:unlimited`.
+`max_attempts` SHALL count only the runs that no `retry_on` rule matched.
 
 #### Scenario: A rule for a failure symbol
 - **WHEN** a job has `retry_on :rate_limited, attempts: 3` and returns `Failure[:rate_limited, {}]`
 - **THEN** it is retried up to 3 times under that rule, regardless of `max_attempts`
+
+#### Scenario: An unmatched error after rule retries
+- **WHEN** a job with `max_attempts` of 2 and `retry_on Timeout::Error, attempts: 3` times out twice,
+  then raises an error that no rule matches
+- **THEN** it is retried once more, because no run has used up `max_attempts` yet
 
 #### Scenario: A rule naming an unloaded class
 - **WHEN** a rule names `"Faraday::TimeoutError"`, and that constant isn't loaded

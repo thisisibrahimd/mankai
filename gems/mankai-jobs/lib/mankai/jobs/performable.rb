@@ -100,7 +100,8 @@ module Mankai
         queue: "default",
         # Lower numbers run first within a queue. An Integer, or a callable receiving the arguments.
         priority: 0,
-        # Total runs for errors that no retry_on rule matches, including the first. 1 = never retry.
+        # Runs for errors that no retry_on rule matches, including the first. Runs a rule retried
+        # don't count. 1 = never retry.
         max_attempts: 1,
         # Delay between those retries: :polynomial, :exponential, seconds, or ->(attempt[, error]).
         backoff: :polynomial,

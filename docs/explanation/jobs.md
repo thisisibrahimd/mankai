@@ -154,9 +154,9 @@ mankai-jobs uses some of Active Job's names with different behaviour. Check thes
   first, in one list. mankai-jobs checks every `discard_on` rule before any `retry_on` rule, and
   within each kind the first declared rule wins. A job that relied on a later `retry_on` overriding an
   earlier `discard_on` is discarded instead.
-- **Attempts.** A `retry_on` rule counts its own attempts, but each retried run also counts toward
-  `max_attempts`, which applies to errors that no rule matches. Its default is 1, not Active Job's 5
-  attempts per `retry_on`.
+- **Attempts.** A `retry_on` rule counts its own attempts, like Active Job's. `max_attempts` is a
+  separate budget for errors that no rule matches, and runs that a rule retried don't use it up. Its
+  default is 1, so unmatched errors aren't retried.
 - **Continuations.** In Rails 8.1, `step.set!` saves the cursor and checkpoints. In mankai-jobs,
   `step.set!` only saves the cursor; call `step.advance!` to checkpoint.
 

@@ -12,6 +12,7 @@ module Mankai
     # 5. anything else                     -> :retry per max_attempts/backoff, then :failed
     #
     # Each retry_on rule counts its own attempts, kept in the envelope metadata under "retries".
+    # max_attempts counts only the other runs: Envelope#attempts minus those rule counts.
     #
     # Swap it by passing any object with the same #call signature to the provider's
     # `retry_policy` setting.
@@ -79,7 +80,7 @@ module Mankai
       # @since 0.1.0
       def by_settings(job, envelope, error, request)
         settings = job.class.config
-        attempt = envelope.attempts + 1
+        attempt = unmatched_attempts(envelope) + 1
         return Outcome.failed(envelope, error) if attempt >= settings.max_attempts
 
         wait =
@@ -90,6 +91,14 @@ module Mankai
           end
 
         Outcome.retry(envelope, error, at: @clock.call + wait)
+      end
+
+      # Runs so far that no retry_on rule matched.
+      #
+      # @api private
+      # @since 0.2.0
+      def unmatched_attempts(envelope)
+        [envelope.attempts - envelope.metadata.fetch(COUNTERS, {}).values.sum, 0].max
       end
     end
   end

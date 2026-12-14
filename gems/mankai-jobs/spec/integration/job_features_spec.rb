@@ -122,6 +122,31 @@ RSpec.describe "job features" do
       expect(reported).to eq([["RuntimeError", :failed]])
     end
 
+    # Runs a job with max_attempts 2 and a timeout rule of 3 attempts, raising per `modes` in turn.
+    def run_modes(*modes)
+      timeout = timeout_error
+      mixed = Class.new(Mankai::Jobs::Job) do
+        config.max_attempts = 2
+        retry_on timeout, attempts: 3, wait: 1
+
+        define_method(:call) { |**| modes.shift == "timeout" ? raise(timeout, "slow") : raise("boom") }
+      end
+      s = stack({"jobs.m" => mixed.new})
+      s.enqueuer.call("jobs.m", {})
+      5.times.flat_map { s.backend.drain(now: clock.now + 1_000_000) }
+    end
+
+    it "gives unmatched errors all of max_attempts, however many retries rules used" do
+      expect(run_modes("timeout", "timeout", "other", "other").map(&:status)).to eq(%i[retry retry retry failed])
+    end
+
+    it "keeps a rule's attempts separate from max_attempts" do
+      outcomes = run_modes("other", "timeout", "timeout", "timeout")
+
+      expect(outcomes.map(&:status)).to eq(%i[retry retry retry failed])
+      expect(outcomes.last.metadata).to eq("retries" => {"FakeTimeout" => 3})
+    end
+
     it "inherits rules and lets subclasses add their own" do
       child = Class.new(job_class) { discard_on :child_only }
 
