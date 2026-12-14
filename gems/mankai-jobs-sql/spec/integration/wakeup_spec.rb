@@ -27,6 +27,14 @@ RSpec.describe "SQL wake-ups" do
       expect(poll).to be_nil
     end
 
+    it "keeps no global reference to the connections that listeners open" do
+      remote = remote_of(Mankai::Jobs::SQL::Factory.call(context, gateway: DB))
+      skip "#{DB.database_type} has no cross-process wake-ups" unless remote
+
+      connect = remote.instance_variable_get(:@connect)
+      expect { 3.times { connect.call.disconnect } }.not_to(change { Sequel::DATABASES.size })
+    end
+
     it "shares one mechanism between the backend's stores" do
       backend = Mankai::Jobs::SQL::Factory.call(context, gateway: DB)
 

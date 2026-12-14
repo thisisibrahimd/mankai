@@ -114,7 +114,8 @@ module Mankai
         # @api private
         # @since 0.2.0
         def remote_wakeup(db, options, logger)
-          connect = -> { Sequel.connect(quiet_options(db).merge(max_connections: 1)) }
+          # Listeners reconnect after every outage, so Sequel must not keep each Database it opens.
+          connect = -> { Sequel.connect(quiet_options(db).merge(max_connections: 1, keep_reference: false)) }
           case db.database_type
           when :postgres
             return Wakeup::Notify.new(channel: "#{options[:table_prefix]}ready", connect: connect) if
