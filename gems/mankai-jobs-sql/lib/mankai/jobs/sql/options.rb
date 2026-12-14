@@ -93,6 +93,12 @@ module Mankai
           values = DEFAULTS.merge(result.to_h)
           values[:hooks] = normalize_hooks(values[:hooks])
           values[:retention] = Retention.normalize(values[:retention])
+          with_process_defaults(values)
+        end
+
+        # @api private
+        # @since 0.2.0
+        def with_process_defaults(values)
           values.merge(
             workers: values[:workers].map { |worker| WORKER_DEFAULTS.merge(worker) },
             dispatchers: values[:dispatchers].map { |dispatcher| DISPATCHER_DEFAULTS.merge(dispatcher) }
