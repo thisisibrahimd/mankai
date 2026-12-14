@@ -1,3 +1,0 @@
-kind: Added
-body: 'The async backend reports hung runs: a run still going `hung_grace` seconds (default 60) past its timeout, or `hung_after` seconds (default 3600, `nil` turns it off) after it started when its job has no timeout. Each is reported once, with a new `mankai.jobs.hung` event (`envelope:`, `running_for:`, `time_limit:`, `backtrace:`) and a `Mankai::Jobs::JobHungError`, a `JobTimeoutError`, for the error reporter, carrying the stuck thread''s backtrace. The run is never interrupted. Other backends can do the same with `Runtime::RunMonitor`, passed to `Runner#call` as `monitor:`.'
-time: 2026-12-14T12:01:00.000000-05:00

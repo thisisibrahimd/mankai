@@ -1,3 +1,0 @@
-kind: Fixed
-body: A forked worker could hang at startup when the supervisor forked while its heartbeat or maintenance thread was waiting on the database. The child inherited the connection's held lock, and closing the inherited connection waited for it forever. The supervisor now forks only while its timers are not using the database.
-time: 2026-12-13T15:00:00.000000-05:00

@@ -30,7 +30,7 @@ Gem::Specification.new do |spec|
 
   spec.required_ruby_version = ">= 3.3"
 
-  spec.add_runtime_dependency "mankai-jobs", "~> 0.1.0"
+  spec.add_runtime_dependency "mankai-jobs", "~> 0.2.0"
   spec.add_runtime_dependency "sequel", "~> 5.70"
   spec.add_runtime_dependency "zeitwerk", "~> 2.6"
 end
