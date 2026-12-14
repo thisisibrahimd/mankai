@@ -2,7 +2,7 @@
 
 ## 1. Spike: SQLite `data_version` across processes
 
-- [ ] 1.1 Write a throwaway script (scratchpad, not committed) where a forked child commits to a SQLite file while the parent reads `PRAGMA data_version` on its own connection, in WAL and rollback-journal modes, including a rolled-back write; record in design.md whether the value changes only on commit in both modes
+- [x] 1.1 Write a throwaway script (scratchpad, not committed) where a forked child commits to a SQLite file while the parent reads `PRAGMA data_version` on its own connection, in WAL and rollback-journal modes, including a rolled-back write; record in design.md whether the value changes only on commit in both modes
 
 ## 2. Options
 
@@ -22,18 +22,18 @@
 ## 5. Worker integration
 
 - [x] 5.1 Give `Processes::Worker` a listener: start it in `boot`, stop it in `shutdown`, wake the `Runtime::Sleeper` on matching queues, and return `fallback_polling_interval` from `poll` only while the listener is healthy and cross-process; verify specs with a fake listener for both intervals and for a wake-up that ends a sleep early
-- [ ] 5.2 Have `Factory` build the listener and signal from the database type and `wakeup`, always adding `Local`, and verify factory specs for SQLite, PostgreSQL with and without the `pg` adapter (warning logged), MySQL and `wakeup: :poll`
-- [ ] 5.3 Verify an async-mode spec on SQLite where a running job enqueues another job and an idle worker thread claims it well before `polling_interval` (set to 5 s in the spec)
+- [x] 5.2 Have `Factory` build the listener and signal from the database type and `wakeup`, always adding `Local`, and verify factory specs for SQLite, PostgreSQL with and without the `pg` adapter (warning logged), MySQL and `wakeup: :poll`
+- [x] 5.3 Verify an async-mode spec on SQLite where a running job enqueues another job and an idle worker thread claims it well before `polling_interval` (set to 5 s in the spec)
 
 ## 6. SQLite watcher
 
-- [ ] 6.1 Implement `Wakeup::DataVersion` on a dedicated single connection opened after fork, polling every 50 ms, waking for all queues on change, and verify a spec where another connection's commit wakes the worker and an idle database causes no claim queries until the fallback poll
-- [ ] 6.2 Publish `wakeup_lost`/`wakeup_restored` with `mechanism: :data_version` when the watcher's connection fails and recovers, register both events in `Database::EVENTS`, and verify specs and the event list spec in `backend_features_spec.rb`
+- [x] 6.1 Implement `Wakeup::DataVersion` on a dedicated single connection opened after fork, polling every 50 ms, waking for all queues on change, and verify a spec where another connection's commit wakes the worker and an idle database causes no claim queries until the fallback poll
+- [x] 6.2 Publish `wakeup_lost`/`wakeup_restored` with `mechanism: :data_version` when the watcher's connection fails and recovers, register both events in `Database::EVENTS`, and verify specs and the event list spec in `backend_features_spec.rb`
 
 ## 7. PostgreSQL listener
 
-- [ ] 7.1 Implement the `Wakeup::Notify` signal (`pg_notify` on `"#{table_prefix}ready"`, sorted queue payload, empty when over 7,000 bytes) and verify on PostgreSQL that one `call_many` of 1000 jobs sends one notification and a rollback sends none
-- [ ] 7.2 Implement the listener thread (dedicated connection, `Database#listen` with a 1 s timeout, reconnect with 1–30 s backoff, `wakeup_lost`/`wakeup_restored` with `mechanism: :notify`) and verify specs for wake-up latency from another process, a killed listener backend (`pg_terminate_backend`) and recovery
+- [x] 7.1 Implement the `Wakeup::Notify` signal (`pg_notify` on `"#{table_prefix}ready"`, sorted queue payload, empty when over 7,000 bytes) and verify on PostgreSQL that one `call_many` of 1000 jobs sends one notification and a rollback sends none
+- [x] 7.2 Implement the listener thread (dedicated connection, `Database#listen` with a 1 s timeout, reconnect with 1–30 s backoff, `wakeup_lost`/`wakeup_restored` with `mechanism: :notify`) and verify specs for wake-up latency from another process, a killed listener backend (`pg_terminate_backend`) and recovery
 - [ ] 7.3 Run the new specs in the matrix (`make db/up && make test/matrix`) and verify they pass on every PostgreSQL version and are skipped on MySQL and MariaDB
 
 ## 8. Documentation and release notes

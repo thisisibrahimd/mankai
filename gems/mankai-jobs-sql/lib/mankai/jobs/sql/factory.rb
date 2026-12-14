@@ -28,13 +28,14 @@ module Mankai
           db = resolve_database(options[:gateway], context.container)
           warn_about_database(db, options, context.logger)
 
-          settings = store_settings(options, context)
+          settings = store_settings(options, context).merge(wakeup: wakeup_for(db, options, context.logger))
           store = Store.new(db: db, **settings)
           process_store = options[:silence_polling] ? Store.new(db: quiet_copy(db), **settings) : store
 
           Backend.new(
             store: store, process_store: process_store, runner: context.runner, builder: context.builder,
-            recurring: context.recurring, logger: context.logger, clock: context.clock, options: options
+            recurring: context.recurring, logger: context.logger, clock: context.clock, options: options,
+            wakeup: settings[:wakeup]
           )
         end
 
@@ -78,13 +79,55 @@ module Mankai
         # @api private
         # @since 0.1.0
         def quiet_copy(db)
-          return db if db.database_type == :sqlite && [nil, "", ":memory:"].include?(db.opts[:database])
+          return db if memory_sqlite?(db)
 
+          Sequel.connect(quiet_options(db))
+        end
+
+        # @api private
+        # @since 0.2.0
+        def quiet_options(db)
           options = db.opts.except(:loggers, :logger, :orig_opts).merge(logger: nil, test: false)
           # This pool is ours, so it can wait for locks the way warn_about_sqlite_locking asks the
           # app to.
           options[:after_connect] ||= SQLITE_BUSY_HANDLER if db.database_type == :sqlite
-          Sequel.connect(options)
+          options
+        end
+
+        # @api private
+        # @since 0.2.0
+        def memory_sqlite?(db)
+          db.database_type == :sqlite && [nil, "", ":memory:"].include?(db.opts[:database])
+        end
+
+        # Every backend wakes workers in its own process. Unless `wakeup: :poll`, it also uses the
+        # database's way of waking workers in other processes: NOTIFY on PostgreSQL (with the pg
+        # driver) and data_version on a SQLite file. MySQL and MariaDB have none.
+        #
+        # @api private
+        # @since 0.2.0
+        def wakeup_for(db, options, logger)
+          remote = remote_wakeup(db, options, logger) unless options[:wakeup] == :poll
+          Wakeup::Mechanism.new(hub: Wakeup::Hub.new, remote: remote)
+        end
+
+        # @api private
+        # @since 0.2.0
+        def remote_wakeup(db, options, logger)
+          connect = -> { Sequel.connect(quiet_options(db).merge(max_connections: 1)) }
+          case db.database_type
+          when :postgres
+            return Wakeup::Notify.new(channel: "#{options[:table_prefix]}ready", connect: connect) if
+              db.respond_to?(:listen)
+
+            logger.warn(
+              "[mankai-jobs] this PostgreSQL adapter (#{db.adapter_scheme}) can't LISTEN, so workers poll every " \
+              "polling_interval. Connect with the pg driver for wake-ups, or set wakeup: :poll."
+            )
+            nil
+          when :sqlite
+            Wakeup::DataVersion.new(connect: connect) unless memory_sqlite?(db)
+          end
         end
 
         # MySQL and MariaDB keep whole seconds unless Sequel is told to send fractions, so jobs

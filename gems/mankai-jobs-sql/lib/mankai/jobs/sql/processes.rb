@@ -242,7 +242,9 @@ module Mankai
           def boot
             super
             @pool = Runtime::ThreadPool.new(@threads, on_idle: -> { @sleeper.wake_up }, on_error: method(:log_error))
-            @subscription = @wakeup.listen(queues, process_id: id, events: store, wake: -> { @sleeper.wake_up })
+            @subscription = @wakeup.listen(
+              queues, process_id: id, events: store.database, wake: -> { @sleeper.wake_up }
+            )
             @monitor = Runtime::RunMonitor.new(
               instrumenter: @runner.instrumenter, error_reporter: @runner.error_reporter, logger: logger,
               hung_after: @hung_after, hung_grace: @hung_grace,
