@@ -1,3 +1,0 @@
-kind: Added
-body: 'Workers report hung runs, set by the new `hung_after` (3600) and `hung_grace` (60) backend options, with the `mankai.jobs.hung` event and a `JobHungError` for the error reporter. With `on_hung: :restart` (default `:report`), a worker with a hung run records that job as failed with `JobHungError` through its retry rules, then stops gracefully so the supervisor starts a new one; the hung run''s late result is ignored. Requires mankai-jobs with `Runtime::RunMonitor`.'
-time: 2026-12-14T12:02:00.000000-05:00

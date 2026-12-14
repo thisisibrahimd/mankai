@@ -1,3 +1,0 @@
-kind: Added
-body: '`Runner#recover(envelope, error)` decides the outcome of a run lost with its process, through the job''s retry rules, without running the job. `ProcessExitError`, `ProcessPrunedError` and `ProcessMissingError` now inherit from a new `Mankai::Jobs::WorkerLostError`, so `retry_on Mankai::Jobs::WorkerLostError` matches all three.'
-time: 2026-12-12T13:00:00.000000-05:00

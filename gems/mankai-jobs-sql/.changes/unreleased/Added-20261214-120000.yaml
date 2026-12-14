@@ -1,3 +1,0 @@
-kind: Added
-body: 'Retention per job state. A queue''s `retention` can now be a hash with `succeeded`, `discarded` and `failed` seconds, so failed jobs can be deleted too, counted from their latest failure. A number keeps its meaning (succeeded and discarded jobs; failed jobs kept), a state left out of a hash is kept forever, and an unknown state fails at boot. Succeeded jobs with an unfinished unique period are still kept. New `backend.clear_failed(older_than:, queue:)`; `mankai.jobs.sql.apply_retention` adds `succeeded:`, `discarded:` and `failed:` counts.'
-time: 2026-12-14T12:00:00.000000-05:00

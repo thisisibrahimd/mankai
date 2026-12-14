@@ -1,3 +1,0 @@
-kind: Changed
-body: 'Breaking: runs that a `retry_on` rule retried no longer count toward `max_attempts`, which now counts only runs that no rule matched (the envelope''s `attempts` minus the counts its rules keep under `metadata["retries"]`). `Envelope#attempts` still counts every run. Jobs already waiting to retry when you upgrade are counted the same way, so they may get more retries for unmatched errors than before, never fewer.'
-time: 2026-12-14T10:00:00.000000-05:00

@@ -8,15 +8,15 @@ PATH
 PATH
   remote: ../../gems/mankai-jobs-sql
   specs:
-    mankai-jobs-sql (0.1.0)
-      mankai-jobs (~> 0.1.0)
+    mankai-jobs-sql (0.2.0)
+      mankai-jobs (~> 0.2.0)
       sequel (~> 5.70)
       zeitwerk (~> 2.6)
 
 PATH
   remote: ../../gems/mankai-jobs
   specs:
-    mankai-jobs (0.1.0)
+    mankai-jobs (0.2.0)
       dry-configurable (~> 1.2)
       dry-monads (~> 1.6)
       dry-schema (~> 1.13)
@@ -537,8 +537,8 @@ CHECKSUMS
   lumberjack (1.4.2) sha256=40de5ae46321380c835031bcc1370f13bba304d29f2b5f5bb152061a5a191b95
   mail (2.9.1) sha256=06574eca475253d6c18145dd70af80d0eb970182d55053497c5f4d797ea160e8
   mankai-cache (0.1.0)
-  mankai-jobs (0.1.0)
-  mankai-jobs-sql (0.1.0)
+  mankai-jobs (0.2.0)
+  mankai-jobs-sql (0.2.0)
   mankai-sockets (0.1.0)
   mankai-sockets-sql (0.1.0)
   matrix (0.4.3) sha256=a0d5ab7ddcc1973ff690ab361b67f359acbb16958d1dc072b8b956a286564c5b

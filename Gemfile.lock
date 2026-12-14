@@ -23,15 +23,15 @@ PATH
 PATH
   remote: gems/mankai-jobs-sql
   specs:
-    mankai-jobs-sql (0.1.0)
-      mankai-jobs (~> 0.1.0)
+    mankai-jobs-sql (0.2.0)
+      mankai-jobs (~> 0.2.0)
       sequel (~> 5.70)
       zeitwerk (~> 2.6)
 
 PATH
   remote: gems/mankai-jobs
   specs:
-    mankai-jobs (0.1.0)
+    mankai-jobs (0.2.0)
       dry-configurable (~> 1.2)
       dry-monads (~> 1.6)
       dry-schema (~> 1.13)
@@ -135,7 +135,6 @@ GEM
     language_server-protocol (3.17.0.6)
     lint_roller (1.1.0)
     logger (1.7.0)
-    mini_portile2 (2.8.9)
     nio4r (2.7.5)
     parallel (2.3.0)
     parser (3.3.14.0)
@@ -222,8 +221,6 @@ GEM
     ruby-progressbar (1.13.0)
     sequel (5.111.1)
       bigdecimal
-    sqlite3 (2.10.2)
-      mini_portile2 (~> 2.8.0)
     sqlite3 (2.10.2-aarch64-linux-gnu)
     sqlite3 (2.10.2-aarch64-linux-musl)
     sqlite3 (2.10.2-arm-linux-gnu)
@@ -312,11 +309,10 @@ CHECKSUMS
   mankai-cache (0.1.0)
   mankai-cache-sql (0.1.0)
   mankai-id (0.1.0)
-  mankai-jobs (0.1.0)
-  mankai-jobs-sql (0.1.0)
+  mankai-jobs (0.2.0)
+  mankai-jobs-sql (0.2.0)
   mankai-sockets (0.1.0)
   mankai-sockets-sql (0.1.0)
-  mini_portile2 (2.8.9) sha256=0cd7c7f824e010c072e33f68bc02d85a00aeb6fce05bb4819c03dfd3c140c289
   nio4r (2.7.5) sha256=6c90168e48fb5f8e768419c93abb94ba2b892a1d0602cb06eef16d8b7df1dca1
   parallel (2.3.0) sha256=f75a3e904101ce6a1ccb6b8dc800cbafd42166d83330192438dcf29395167a6f
   parser (3.3.14.0) sha256=62f8f76af7b919425ee2d811880e9dcb8011ab40bfd59970dfb583141697e58f
@@ -356,7 +352,6 @@ CHECKSUMS
   rubocop-ast (1.54.0) sha256=11f7cadec54e593e905b1bb78f2b28bdd4b8e13b34cb82fe49c876e3dd5008c1
   ruby-progressbar (1.13.0) sha256=80fc9c47a9b640d6834e0dc7b3c94c9df37f08cb072b7761e4a71e22cff29b33
   sequel (5.111.1) sha256=0dfe8b7e2d517e195604e62a8e531b29c451ce749aabc02178828c33a95d8b06
-  sqlite3 (2.10.2) sha256=f1ea68cd3287f8a49f39a088ac9e4bd0ef4e7f394c3d4a60dd4c7e44b0566964
   sqlite3 (2.10.2-aarch64-linux-gnu) sha256=e9aea2c2b3476fc875dd8a89313a9a2862818519c0186bfb5b56d6f57bb08d98
   sqlite3 (2.10.2-aarch64-linux-musl) sha256=4986fc40cdf21342362b72a941df28e95cfe0e644f3ad2532d948b157c39dbee
   sqlite3 (2.10.2-arm-linux-gnu) sha256=762f609ef891463226b472d3df66aea84d5466ff4376d3ccf4a059718c4ce9c9
