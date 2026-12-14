@@ -241,7 +241,7 @@ module Mankai
         # @since 0.2.0
         def build_worker(spec, common, reloader)
           Processes::Worker.new(
-            **common, **spec.options, **options.slice(:shutdown_timeout),
+            **common, **spec.options, **options.slice(:shutdown_timeout, :hung_after, :hung_grace, :on_hung),
             runner: @runner, reloader: reloader,
             # Transactional jobs finish on the app's own connection, which their writes use.
             transaction_store: store

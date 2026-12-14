@@ -246,10 +246,15 @@ module Mankai
           outcomes.size
         end
 
+        # @param uuids [Array<String>, nil] only the claims on these jobs (envelope ids), such as
+        #   hung runs; nil for every claim the process holds
+        #
         # @api private
         # @since 0.1.0
-        def rescue_claims_of(process_id, error)
-          rescue_claims(table(:claimed).where(process_id: process_id), error)
+        def rescue_claims_of(process_id, error, uuids: nil)
+          scope = table(:claimed).where(process_id: process_id)
+          scope = scope.where(job_id: table(:records).where(uuid: uuids).select(:id)) if uuids
+          rescue_claims(scope, error)
         end
 
         # Rescues claims whose process row no longer exists.

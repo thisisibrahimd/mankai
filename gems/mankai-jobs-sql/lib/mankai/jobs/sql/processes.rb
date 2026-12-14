@@ -185,6 +185,11 @@ module Mankai
 
         # Claims ready jobs from its queues and runs them on a thread pool.
         #
+        # Its run monitor reports runs that hang (see Mankai::Jobs::Runtime::RunMonitor). With
+        # `on_hung: :restart` it also records the hung jobs as failed with JobHungError, through
+        # their retry rules, and stops gracefully, so the supervisor starts a fresh process. A hung
+        # thread is never interrupted: only the process exit ends it.
+        #
         # @api private
         # @since 0.1.0
         class Worker < Poller
@@ -202,8 +207,14 @@ module Mankai
           #
           # @api private
           # @since 0.1.0
-          def initialize(queues:, threads:, runner:, shutdown_timeout: 5, reloader: nil, transaction_store: nil, **)
+          def initialize(
+            queues:, threads:, runner:, shutdown_timeout: 5, reloader: nil, transaction_store: nil, hung_after: 3600,
+            hung_grace: 60, on_hung: :report, **
+          )
             super(**)
+            @hung_after = hung_after
+            @hung_grace = hung_grace
+            @on_hung = on_hung
             @reloader = reloader
             @transaction_store = transaction_store
             @queues = Array(queues).map(&:to_s).freeze
@@ -225,6 +236,25 @@ module Mankai
           def boot
             super
             @pool = Runtime::ThreadPool.new(@threads, on_idle: -> { @sleeper.wake_up }, on_error: method(:log_error))
+            @monitor = Runtime::RunMonitor.new(
+              instrumenter: @runner.instrumenter, error_reporter: @runner.error_reporter, logger: logger,
+              hung_after: @hung_after, hung_grace: @hung_grace,
+              on_hung: (method(:restart_for) if @on_hung == :restart)
+            ).start
+          end
+
+          # Gives up on hung runs: records them through their retry rules, then stops like on TERM.
+          # Their threads keep running until the process exits; their late results are ignored,
+          # because this process no longer holds their claims.
+          #
+          # @api private
+          # @since 0.2.0
+          def restart_for(envelopes)
+            timer_work do
+              store.rescue_claims_of(id, JobHungError.new("hung in #{name}; restarting"), uuids: envelopes.map(&:id))
+            end
+            logger.warn("[mankai-jobs] #{name} restarting: #{envelopes.size} hung job(s)")
+            stop
           end
 
           # @api private
@@ -245,7 +275,7 @@ module Mankai
           def perform(record)
             # Resumable jobs pause at their next checkpoint once this worker is stopping.
             envelope = record.to_envelope
-            run = -> { @runner.call(envelope, interrupted: -> { stopped? }) }
+            run = -> { @runner.call(envelope, interrupted: -> { stopped? }, monitor: @monitor) }
 
             if @transaction_store && @runner.respond_to?(:transactional?) && @runner.transactional?(envelope)
               outcome, finished = @transaction_store.finish_within_transaction(record, &run)
@@ -268,6 +298,7 @@ module Mankai
               @pool.shutdown
               @pool.wait_for_termination(@shutdown_timeout)
             end
+            @monitor&.stop
             super
           end
         end

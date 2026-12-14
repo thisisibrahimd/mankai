@@ -29,11 +29,12 @@ module SQLSpecHelpers
   end
 
   # Builds a full stack around a Map registry of jobs: builder, runner, store, backend, enqueuer.
-  def build_stack(jobs, clock: FakeClock.new, **store_options)
+  # `runner_options` go to the Runner, such as instrumenter: or error_reporter:.
+  def build_stack(jobs, clock: FakeClock.new, runner_options: {}, **store_options)
     registry = Mankai::Jobs::Registry::Map.new(jobs)
     builder = Mankai::Jobs::EnvelopeBuilder.new(registry: registry, clock: clock)
     runner = Mankai::Jobs::Runner.new(registry: registry, retry_policy: Mankai::Jobs::RetryPolicy.new(clock: clock),
-      clock: clock)
+      clock: clock, **runner_options)
     rescuer = ->(envelope, error) { runner.recover(envelope, error) }
     store = Mankai::Jobs::SQL::Store.new(db: DB, clock: clock, rescuer: rescuer, **store_options)
     backend = Mankai::Jobs::SQL::Backend.new(store: store, runner: runner, builder: builder, logger: null_logger,

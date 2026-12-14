@@ -18,9 +18,9 @@
 
 ## 4. SQL workers
 
-- [ ] 4.1 Add `hung_after`, `hung_grace` and `on_hung` to `Options` with validation, and verify option specs including `on_hung: :kill`
-- [ ] 4.2 Give `Processes::Worker` a run monitor started in `boot` and stopped in `shutdown`, and verify a worker spec that reports a blocked job
-- [ ] 4.3 Implement `on_hung: :restart` (rescue the hung claims with `JobHungError`, then stop gracefully), and verify specs for a retry, a late result that is ignored, and a supervisor that starts a new worker
+- [x] 4.1 Add `hung_after`, `hung_grace` and `on_hung` to `Options` with validation, and verify option specs including `on_hung: :kill`
+- [x] 4.2 Give `Processes::Worker` a run monitor started in `boot` and stopped in `shutdown`, and verify a worker spec that reports a blocked job
+- [x] 4.3 Implement `on_hung: :restart` (rescue the hung claims with `JobHungError`, then stop gracefully), and verify specs for a retry, a late result that is ignored, and a supervisor that starts a new worker
 - [ ] 4.4 Raise mankai-jobs-sql's mankai-jobs constraint to the new minor, and run `bundle install` in the root and demo app
 
 ## 5. Documentation and release notes
