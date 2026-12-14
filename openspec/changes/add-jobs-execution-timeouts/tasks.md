@@ -31,5 +31,5 @@
 
 ## 6. Integration
 
-- [ ] 6.1 Run `make lint/all`, `make test/all` and the database matrix (`make db/up && make test/matrix`), and verify all pass
+- [x] 6.1 Run `make lint/all`, `make test/all` and the database matrix (`make db/up && make test/matrix`), and verify all pass
 - [ ] 6.2 In the demo app, run a job that sleeps past `hung_after` (set low) with `on_hung: :restart`, and verify one `mankai.jobs.hung` event, a retry, and a new worker process
