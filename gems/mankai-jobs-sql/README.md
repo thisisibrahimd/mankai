@@ -159,7 +159,7 @@ Pass the following options to `Mankai::Jobs::SQL.backend(...)`:
 | `table_prefix` | `"jobs_"` | The prefix for the table names. Install the migrations with the same `--table-prefix`. |
 | `preserve_finished` | `true` | If `true`, keeps finished jobs until `hanami jobs clear`, `backend.clear_finished`, or retention deletes them. |
 | `in_transaction` | `:join` | What an enqueue does inside an open transaction on the same database. See [Enqueue inside a transaction](#enqueue-inside-a-transaction). |
-| `workers` | `[{queues: ["*"], threads: 3, processes: 1, polling_interval: 0.1}]` | One entry per kind of worker. See [Worker options](#worker-options). |
+| `workers` | `[{queues: ["*"], threads: 3, processes: 1, polling_interval: 0.1, fallback_polling_interval: 5}]` | One entry per kind of worker. See [Worker options](#worker-options). |
 | `dispatchers` | `[{polling_interval: 1, batch_size: 500, concurrency_maintenance_interval: 600}]` | One entry per dispatcher. See [Dispatcher options](#dispatcher-options). |
 | `scheduler` | `true` | If `true`, runs a scheduler when there are recurring tasks. |
 | `dynamic_recurring_tasks` | `false` | If `true`, also runs the recurring tasks that you add at runtime. See [Administration API](#administration-api). |
@@ -174,6 +174,7 @@ Pass the following options to `Mankai::Jobs::SQL.backend(...)`:
 | `hung_after` | `3600` | The number of seconds after which a worker reports a run of a job without `timeout` as hung, or `nil` to never report it. See [Hung jobs](#hung-jobs). |
 | `hung_grace` | `60` | The number of seconds a run may go past its job's `timeout` before its worker reports it as hung. |
 | `on_hung` | `:report` | What a worker does about a hung run: `:report` reports it and leaves it running, and `:restart` also records the job as failed with `JobHungError`, through its retry rules, and restarts the worker. |
+| `wakeup` | `:auto` | How workers learn that jobs are ready. `:auto` uses the database's wake-up mechanism; `:poll` only polls. See [Wake-ups](#wake-ups). |
 | `hooks` | `{}` | Process lifecycle hooks. See [Hooks](#hooks). |
 
 ### Worker options
@@ -187,7 +188,8 @@ keys:
 | `queues` | `["*"]` | The queues the worker serves, in order. Use exact names, `prefix*`, or `*`. |
 | `threads` | `3` | The number of threads that run jobs in each process. |
 | `processes` | `1` | The number of processes that run this kind of worker. |
-| `polling_interval` | `0.1` | The number of seconds between polls when the worker is idle. |
+| `polling_interval` | `0.1` | The number of seconds between polls when the worker is idle and has no working wake-up mechanism. |
+| `fallback_polling_interval` | `5`, or `polling_interval` if that's longer | The number of seconds between polls when the worker is idle and its wake-up mechanism works. Must be at least `polling_interval`. See [Wake-ups](#wake-ups). |
 
 ### Dispatcher options
 
@@ -300,6 +302,49 @@ envelope's `metadata`: retry counts per rule, step progress, and the locale.
   gracefully; QUIT stops it immediately. Each child process checks the supervisor's process ID (PID),
   and stops if the supervisor exits.
 
+### Wake-ups
+
+An idle worker doesn't wait for its next poll to find a new job. When jobs become ready, the backend
+wakes the idle workers whose queues match, and they claim the jobs at once. Jobs become ready when
+they're enqueued, when a scheduled job or retry is due, when a concurrency-limited job gets a slot,
+when a stopping process releases its jobs, and when you retry a failed job.
+
+A wake-up follows the transaction that made the job ready: it happens when that transaction
+commits, and never if it rolls back. Wake-ups only end a worker's sleep early; the claim query still
+decides which worker runs a job. A worker that misses a wake-up finds the job on its next poll.
+
+How workers in other processes learn about new jobs depends on the database:
+
+| Database | Mechanism | Idle workers poll every |
+|---|---|---|
+| PostgreSQL, with the `pg` driver | One `NOTIFY` per transaction that makes jobs ready, sent on commit. Each worker process `LISTEN`s on a connection of its own. | `fallback_polling_interval` (5 seconds) |
+| SQLite, in a database file | Each worker process reads `PRAGMA data_version` every 50 milliseconds on a connection of its own, and wakes when another connection commits. | `fallback_polling_interval` (5 seconds) |
+| MySQL and MariaDB | None. | `polling_interval` (0.1 seconds) |
+
+On every database, a job made ready in the same process as a worker wakes that worker after commit,
+without a database round trip. This covers `hanami jobs start --mode=async`, where jobs that enqueue
+jobs run next to the workers.
+
+While a worker's listening connection is down, the worker polls every `polling_interval`, reports
+`mankai.jobs.sql.wakeup_lost`, and reconnects with a backoff of 1 to 30 seconds. When it listens
+again, it reports `mankai.jobs.sql.wakeup_restored` and goes back to `fallback_polling_interval`.
+
+Things to know:
+
+- **Connections.** On PostgreSQL and SQLite, each worker process opens one extra connection, outside
+  the pool, for listening.
+- **Commit cost on PostgreSQL.** Committing a transaction that sent `NOTIFY` takes a database-wide
+  lock, so these commits run one at a time. The backend sends one notification per batch of jobs,
+  not one per job. If enqueues dominate your write load, measure, and set `wakeup: :poll` if it
+  matters.
+- **Connection poolers.** PgBouncer in transaction pooling mode doesn't keep `LISTEN` across
+  transactions. Point the backend at a direct connection, or set `wakeup: :poll`.
+- **Other PostgreSQL drivers.** Drivers other than `pg` can't listen. The backend logs a warning at
+  boot, and workers poll every `polling_interval`.
+
+To turn cross-process wake-ups off, set `wakeup: :poll`. Workers then poll every `polling_interval`,
+and jobs made ready in the same process still wake its workers.
+
 ## Job settings on this backend
 
 Unique jobs, recorded output, and transactional jobs are job settings. See
@@ -407,7 +452,8 @@ changes. To make the behavior explicit, set `in_transaction` to one of the follo
 Each worker process needs `threads + 2` database connections. Set `max_connections` on the database
 URL. If the pool is too small, the backend logs a warning. With `silence_polling` (the default),
 polling uses a second pool of the same size, so count up to twice that number against the database's
-connection limit.
+connection limit. On PostgreSQL and SQLite, add one more connection per worker process for
+[wake-ups](#wake-ups).
 
 ### MySQL and MariaDB behavior
 
@@ -493,6 +539,8 @@ block, as the core events section shows:
 | `mankai.jobs.sql.enqueue_recurring` | A scheduler enqueues a recurring run. | `task:, run_at:, enqueued:` (`false` if another scheduler already enqueued it) |
 | `mankai.jobs.sql.apply_retention` | Jobs past their retention are deleted. | `size:`, `succeeded:`, `discarded:`, `failed:` |
 | `mankai.jobs.sql.output_dropped` | A job's output was too large to store. | `job:, id:, bytes:` |
+| `mankai.jobs.sql.wakeup_lost` | A worker's listening connection failed. Reported once per outage. | `process_id:, mechanism:` (`:notify` or `:data_version`), `error:` (the error class name) |
+| `mankai.jobs.sql.wakeup_restored` | The worker listens again. | `process_id:, mechanism:` |
 
 ## Run this gem's tests
 

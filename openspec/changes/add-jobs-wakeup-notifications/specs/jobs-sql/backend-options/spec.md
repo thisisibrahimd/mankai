@@ -18,7 +18,8 @@
 
 ### Requirement: Worker options
 Each `workers` entry SHALL accept `queues` (`["*"]`; exact names, `prefix*` or `*`), `threads` (3),
-`processes` (1), `polling_interval` (0.1) and `fallback_polling_interval` (5).
+`processes` (1), `polling_interval` (0.1) and `fallback_polling_interval` (5, or `polling_interval` when
+that is longer).
 
 #### Scenario: Two kinds of worker
 - **WHEN** `workers` has an entry for `["realtime", "default"]` with 2 processes and one for
@@ -28,3 +29,7 @@ Each `workers` entry SHALL accept `queues` (`["*"]`; exact names, `prefix*` or `
 #### Scenario: A fallback interval shorter than the polling interval
 - **WHEN** a `workers` entry sets `fallback_polling_interval` lower than its `polling_interval`
 - **THEN** building the backend raises a configuration error
+
+#### Scenario: A long polling interval without a fallback
+- **WHEN** a `workers` entry sets `polling_interval: 10` and no `fallback_polling_interval`
+- **THEN** the backend builds, and the worker's `fallback_polling_interval` is 10

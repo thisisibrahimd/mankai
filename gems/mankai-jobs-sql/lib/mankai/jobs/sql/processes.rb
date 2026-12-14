@@ -204,17 +204,23 @@ module Mankai
           # @param reloader [Mankai::Jobs::Reloader, nil] reloads changed code between jobs
           # @param transaction_store [Store, nil] store on the app's connection, used to finish
           #   transactional jobs in the same transaction as their own writes
+          # @param wakeup [Wakeup::Mechanism] ends the worker's sleep when jobs on its queues become ready
+          # @param fallback_polling_interval [Numeric] seconds between polls while other processes'
+          #   jobs wake this worker
           #
           # @api private
           # @since 0.1.0
           def initialize(
             queues:, threads:, runner:, shutdown_timeout: 5, reloader: nil, transaction_store: nil, hung_after: 3600,
-            hung_grace: 60, on_hung: :report, **
+            hung_grace: 60, on_hung: :report, wakeup: Wakeup::NONE,
+            fallback_polling_interval: nil, **
           )
             super(**)
             @hung_after = hung_after
             @hung_grace = hung_grace
             @on_hung = on_hung
+            @wakeup = wakeup
+            @fallback_polling_interval = fallback_polling_interval || @polling_interval
             @reloader = reloader
             @transaction_store = transaction_store
             @queues = Array(queues).map(&:to_s).freeze
@@ -236,6 +242,9 @@ module Mankai
           def boot
             super
             @pool = Runtime::ThreadPool.new(@threads, on_idle: -> { @sleeper.wake_up }, on_error: method(:log_error))
+            @subscription = @wakeup.listen(
+              queues, process_id: id, events: store.database, wake: -> { @sleeper.wake_up }
+            )
             @monitor = Runtime::RunMonitor.new(
               instrumenter: @runner.instrumenter, error_reporter: @runner.error_reporter, logger: logger,
               hung_after: @hung_after, hung_grace: @hung_grace,
@@ -267,7 +276,15 @@ module Mankai
             @reloader.call if @reloader && !@pool.busy? && @reloader.changed?
 
             store.claim(queues, capacity, id).each { |record| @pool.post { perform(record) } }
-            @pool.idle? ? @polling_interval : BUSY_SLEEP
+            @pool.idle? ? idle_interval : BUSY_SLEEP
+          end
+
+          # Polling is only the fallback while other processes' jobs wake this worker.
+          #
+          # @api private
+          # @since 0.2.0
+          def idle_interval
+            @subscription.cross_process? ? @fallback_polling_interval : @polling_interval
           end
 
           # @api private
@@ -294,6 +311,7 @@ module Mankai
           # @api private
           # @since 0.1.0
           def shutdown
+            @subscription&.stop
             if @pool
               @pool.shutdown
               @pool.wait_for_termination(@shutdown_timeout)

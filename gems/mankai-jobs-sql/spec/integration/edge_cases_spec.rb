@@ -234,8 +234,31 @@ RSpec.describe "SQL backend edge cases" do
       expect {
         Mankai::Jobs::SQL::Options.call(workers: [{threads: 0}])
       }.to raise_error(Mankai::Jobs::ConfigurationError, /threads/)
-      expect(Mankai::Jobs::SQL::Options.call(workers: [{queues: ["a"]}])[:workers]).to eq([{queues: ["a"], threads: 3,
-                                                                                            processes: 1, polling_interval: 0.1}])
+      expect(Mankai::Jobs::SQL::Options.call(workers: [{queues: ["a"]}])[:workers]).to eq(
+        [{queues: ["a"], threads: 3, processes: 1, polling_interval: 0.1, fallback_polling_interval: 5.0}]
+      )
+      expect(Mankai::Jobs::SQL::Options.call({})[:wakeup]).to eq(:auto)
+    end
+
+    it "accepts wakeup: :poll and rejects other wake-up values" do
+      expect(Mankai::Jobs::SQL::Options.call(wakeup: :poll)[:wakeup]).to eq(:poll)
+      expect {
+        Mankai::Jobs::SQL::Options.call(wakeup: :redis)
+      }.to raise_error(Mankai::Jobs::ConfigurationError, /wakeup.*auto.*poll/)
+    end
+
+    it "rejects a fallback polling interval shorter than the polling interval" do
+      expect {
+        Mankai::Jobs::SQL::Options.call(workers: [{polling_interval: 2, fallback_polling_interval: 1}])
+      }.to raise_error(Mankai::Jobs::ConfigurationError, /fallback_polling_interval/)
+      expect(Mankai::Jobs::SQL::Options.call(workers: [{fallback_polling_interval: 30}])[:workers].first)
+        .to include(fallback_polling_interval: 30.0)
+    end
+
+    it "keeps 0.1 configs with a polling interval above the default fallback working" do
+      worker = Mankai::Jobs::SQL::Options.call(workers: [{queues: ["low"], polling_interval: 10}])[:workers].first
+
+      expect(worker).to include(polling_interval: 10.0, fallback_polling_interval: 10.0)
     end
 
     it "warns when the connection pool is smaller than a worker needs" do

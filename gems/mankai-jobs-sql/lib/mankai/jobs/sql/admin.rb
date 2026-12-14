@@ -38,7 +38,10 @@ module Mankai
         # @api private
         # @since 0.1.0
         def resume(queue)
-          table(:pauses).where(queue: queue.to_s).delete
+          resumed = table(:pauses).where(queue: queue.to_s).delete
+          # The queue's waiting jobs are claimable again, but no row became ready to signal it.
+          @store.wake([queue.to_s]) if resumed.positive?
+          resumed
         end
 
         # @return [Array<Hash>] failed jobs with their error, newest first

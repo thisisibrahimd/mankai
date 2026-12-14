@@ -140,6 +140,25 @@ Each worker process needs `threads + 2` database connections. Set `max_connectio
 URL, and count up to twice that number against the database's connection limit, because polling uses
 a second pool by default. See [Connection pool size](../../reference/jobs-sql/index.md#connection-pool-size).
 
+## Pick up new jobs without waiting
+
+On PostgreSQL and SQLite, idle workers don't wait for their next poll: the backend wakes them when a
+job becomes ready, and polls only every `fallback_polling_interval` (5 seconds) as a fallback. On
+MySQL and MariaDB, workers in other processes find new jobs by polling every `polling_interval`.
+On every database, a job enqueued in the same process as a worker wakes that worker at once.
+
+You don't need to configure anything. To change the fallback, or to poll only, for example behind
+PgBouncer in transaction pooling mode, set the options:
+
+```ruby
+Mankai::Jobs::SQL.backend(
+  workers: [{queues: ["*"], fallback_polling_interval: 10}],
+  wakeup: :poll # turns wake-ups between processes off
+)
+```
+
+For how each database does it, see [Wake-ups](../../reference/jobs-sql/index.md#wake-ups).
+
 ## Choose what happens inside a transaction
 
 By default, if you enqueue a job inside an open transaction on the same database, the enqueue joins

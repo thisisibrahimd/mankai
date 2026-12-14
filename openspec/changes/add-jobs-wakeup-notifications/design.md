@@ -18,6 +18,25 @@
 - MySQL and MariaDB have no notification mechanism a client can use without replication
   privileges (binlog streaming), and no maintained Ruby binlog client exists.
 
+## Spike: SQLite `data_version`
+
+A forked child wrote to a SQLite file while the parent read `PRAGMA data_version` on its own
+connection (sqlite3 gem 2.10, WAL and rollback-journal modes):
+
+| Event | WAL | Rollback journal |
+|---|---|---|
+| Another process commits | changes | changes |
+| Another process rolls back | no change | no change |
+| Another process's transaction is open, uncommitted | no change | no change |
+| Another connection in the same process commits | changes | changes |
+| The reading connection itself writes | no change | no change |
+| A `BEGIN IMMEDIATE` transaction that writes nothing commits | no change | no change |
+
+So the value changes only on another connection's commit, in both modes. The last row matters:
+an idle worker's claim query runs in an immediate transaction that writes nothing, so idle workers
+don't wake each other in a loop. Heartbeats and a busy worker's own claims and finishes do change
+it, which wakes idle workers for one extra claim query each; that's allowed (spurious wake-ups).
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -61,9 +80,10 @@ needs its own thread and connection handling, and tests can swap one in isolatio
 ### Making jobs ready in one place
 
 A private `Store#make_ready(records, now)` inserts the ready rows and signals once with the distinct
-queue names. The four paths call it, so `dispatch` and `release_claims` signal once per call, not
-once per job. *Alternative:* signal from each path. Rejected: a fifth path added later would forget
-to signal, and the requirement "every path to ready wakes workers" would silently break.
+queue names. The four paths call it, so `dispatch` signals once per batch, not once per job.
+`release_claims` and `unblock_next` move one job per transaction, so they signal once per job.
+*Alternative:* signal from each path. Rejected: a fifth path added later would forget to signal, and
+the requirement "every path to ready wakes workers" would silently break.
 
 ### Transactions
 

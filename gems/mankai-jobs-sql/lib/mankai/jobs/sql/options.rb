@@ -14,6 +14,11 @@ module Mankai
         # @api private
         # @since 0.1.0
         WORKER_DEFAULTS = {queues: ["*"], threads: 3, processes: 1, polling_interval: 0.1}.freeze
+        # Seconds between a worker's polls while wake-ups work, unless its polling_interval is longer.
+        #
+        # @api private
+        # @since 0.2.0
+        FALLBACK_POLLING_INTERVAL = 5.0
         # @api private
         # @since 0.1.0
         DISPATCHER_DEFAULTS = {polling_interval: 1, batch_size: 500, concurrency_maintenance_interval: 600}.freeze
@@ -32,6 +37,12 @@ module Mankai
         # @api private
         # @since 0.2.0
         ON_HUNG = %i[report restart].freeze
+
+        # How workers learn that jobs are ready: :auto picks the database's mechanism, :poll only polls.
+        #
+        # @api private
+        # @since 0.2.0
+        WAKEUPS = %i[auto poll].freeze
 
         # @api private
         # @since 0.1.0
@@ -55,6 +66,7 @@ module Mankai
           hung_after: 3600,
           hung_grace: 60,
           on_hung: :report,
+          wakeup: :auto,
           hooks: {}
         }.freeze
 
@@ -71,6 +83,7 @@ module Mankai
             optional(:threads).filled(:integer, gt?: 0)
             optional(:processes).filled(:integer, gt?: 0)
             optional(:polling_interval).filled(:float, gt?: 0)
+            optional(:fallback_polling_interval).filled(:float, gt?: 0)
           end
           optional(:dispatchers).array(:hash) do
             optional(:polling_interval).filled(:float, gt?: 0)
@@ -88,6 +101,7 @@ module Mankai
           optional(:hung_after)
           optional(:hung_grace)
           optional(:on_hung).filled(:symbol, included_in?: ON_HUNG)
+          optional(:wakeup).filled(:symbol, included_in?: WAKEUPS)
           optional(:hooks).filled(:hash)
         end
 
@@ -114,7 +128,7 @@ module Mankai
         # @since 0.2.0
         def with_process_defaults(values)
           values.merge(
-            workers: values[:workers].map { |worker| WORKER_DEFAULTS.merge(worker) },
+            workers: values[:workers].map { |worker| with_fallback(WORKER_DEFAULTS.merge(worker)) },
             dispatchers: values[:dispatchers].map { |dispatcher| DISPATCHER_DEFAULTS.merge(dispatcher) }
           )
         end
@@ -137,6 +151,22 @@ module Mankai
           end
         end
 
+        # A worker whose wake-ups work polls every fallback_polling_interval, so that interval can't be
+        # the shorter one. Left out, it is FALLBACK_POLLING_INTERVAL or the polling_interval, whichever
+        # is longer, so 0.1 configs with long polling intervals keep working.
+        #
+        # @api private
+        # @since 0.2.0
+        def with_fallback(worker)
+          polling, fallback = worker.values_at(:polling_interval, :fallback_polling_interval)
+          return worker.merge(fallback_polling_interval: [FALLBACK_POLLING_INTERVAL, polling].max) if fallback.nil?
+          return worker if fallback >= polling
+
+          raise ConfigurationError,
+            "fallback_polling_interval (#{fallback}) must be at least polling_interval (#{polling}) " \
+            "for workers #{worker[:queues].inspect}"
+        end
+
         # Polling intervals are often written as integers; accept them.
         #
         # @api private
@@ -148,7 +178,9 @@ module Mankai
 
             options[kind] = options[kind].map do |process|
               process = process.to_h.transform_keys(&:to_sym)
-              process[:polling_interval] = process[:polling_interval].to_f if process[:polling_interval].is_a?(Integer)
+              %i[polling_interval fallback_polling_interval].each do |key|
+                process[key] = process[key].to_f if process[key].is_a?(Integer)
+              end
               process
             end
           end
