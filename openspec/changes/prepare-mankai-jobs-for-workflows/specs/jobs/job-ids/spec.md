@@ -1,0 +1,43 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Job id format
+By default, every enqueued job SHALL receive a new id made of the prefix `job`, the delimiter `_`,
+and a lowercase ULID, when its envelope is built. The id SHALL be returned in the envelope that the
+enqueue returns.
+
+#### Scenario: Enqueuing a job
+- **WHEN** an app enqueues `jobs.send_welcome` with default settings
+- **THEN** the returned envelope's id matches `job_` followed by 26 lowercase Crockford base32
+  characters
+
+## ADDED Requirements
+
+### Requirement: Job ids sort by enqueue time
+Default job ids from one process SHALL sort in the order the jobs were enqueued.
+
+#### Scenario: Enqueuing several jobs in a row
+- **WHEN** one process enqueues three jobs one after another
+- **THEN** sorting their ids as strings gives the enqueue order
+
+### Requirement: Configurable generator
+The jobs provider SHALL accept an `id_generator` setting: a callable that returns a new id string
+of at most 36 characters. Ids longer than that SHALL raise a configuration error when the job is
+enqueued.
+
+#### Scenario: Plain ULIDs without a prefix
+- **WHEN** an app sets `id_generator` to a callable that returns lowercase ULIDs
+- **THEN** enqueued jobs get unprefixed lowercase ULID ids
+
+#### Scenario: An id that is too long
+- **WHEN** the generator returns a 40-character string
+- **THEN** enqueuing raises a configuration error stating the 36-character limit
+
+### Requirement: Earlier ids remain valid
+Jobs stored with UUID ids before this change SHALL keep working: they're claimed, run, retried,
+discarded and looked up by id exactly as before.
+
+#### Scenario: Retrying an old failed job
+- **WHEN** a failed job with a UUID id is retried through the admin API
+- **THEN** the retry succeeds and the job keeps its UUID id
