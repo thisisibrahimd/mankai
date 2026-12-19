@@ -19,7 +19,7 @@ group :development, :test do
   gem "rom-sql", "~> 3.6"
   gem "dry-monitor", "~> 1.0"
   gem "dry-operation", ">= 1.0"
-  gem "dry-logger", "~> 1.0"
+  gem "dry-logger", "~> 1.4"
 end
 
 group :tools do
