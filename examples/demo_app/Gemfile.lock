@@ -73,7 +73,7 @@ GEM
     database_cleaner-sequel (2.0.2)
       database_cleaner-core (~> 2.0.0)
       sequel
-    date (3.6.0)
+    date (3.7.1)
     debug_inspector (1.2.0)
     diff-lcs (1.6.2)
     dotenv (3.2.0)
@@ -81,7 +81,7 @@ GEM
       dry-core (~> 1.1)
       zeitwerk (~> 2.6)
     dry-cli (1.4.1)
-    dry-configurable (1.4.0)
+    dry-configurable (1.4.1)
       dry-core (~> 1.0)
       zeitwerk (~> 2.6)
     dry-core (1.2.0)
@@ -213,9 +213,9 @@ GEM
       rom (~> 5.4, >= 5.4.1)
       rom-sql (~> 3.7)
       zeitwerk (~> 2.6)
-    hanami-mailer (3.0.0)
+    hanami-mailer (3.1.0)
       dry-configurable (~> 1.0)
-      mail (~> 2.7)
+      mail (~> 2.9)
       zeitwerk
     hanami-reloader (3.0.0)
       guard (~> 2.19)
@@ -274,7 +274,7 @@ GEM
     mini_portile2 (2.8.9)
     mustermann (3.1.1)
     nenv (0.3.0)
-    net-imap (0.6.8)
+    net-imap (0.7.0)
       date
       net-protocol
     net-pop (0.1.2)
@@ -443,7 +443,7 @@ DEPENDENCIES
   hanami (~> 3.0.0)
   hanami-action (~> 3.0.0)
   hanami-db (~> 3.0.0)
-  hanami-mailer (~> 3.0.0)
+  hanami-mailer (~> 3.1.0)
   hanami-reloader (~> 3.0.0)
   hanami-router (~> 3.0.2)
   hanami-rspec (~> 3.0.0)
@@ -474,13 +474,13 @@ CHECKSUMS
   csv (3.3.7) sha256=15a3f16f6628da8664d455eb634e7f22031bcf53044923caf56975109e71b9f8
   database_cleaner-core (2.0.1) sha256=8646574c32162e59ed7b5258a97a208d3c44551b854e510994f24683865d846c
   database_cleaner-sequel (2.0.2) sha256=f1e6566a1a34d7425ff94b447e2c16181bc215555aff3dfe463b7977b621d4bf
-  date (3.6.0) sha256=18ac945c4e24ebd93534f8eab8c2fd8c5604b3e977105b3798d62a1e8d27b580
+  date (3.7.1) sha256=43ee12d968755d823e88b146f226e4d82895988d213aeb3bba7b2583b5e9ded7
   debug_inspector (1.2.0) sha256=9bdfa02eebc3da163833e6a89b154084232f5766087e59573b70521c77ea68a2
   diff-lcs (1.6.2) sha256=9ae0d2cba7d4df3075fe8cd8602a8604993efc0dfa934cff568969efb1909962
   dotenv (3.2.0) sha256=e375b83121ea7ca4ce20f214740076129ab8514cd81378161f11c03853fe619d
   dry-auto_inject (1.2.2) sha256=e548b45177c12768a1cb7b18563da21252420cbfce8e415ae8bafa97ca12d152
   dry-cli (1.4.1) sha256=b8015bb76c708aa8705a36faf694973e75eeeffca39b89c8e172dc6f66a7d874
-  dry-configurable (1.4.0) sha256=e35d1b5f3c081753ef361f564919db79000f32cfa6f20ee3a3ba5921b41b73ce
+  dry-configurable (1.4.1) sha256=c33edcf23b471ae4281f41e4ac62eefd5d1146e86b985b25eb32b9d86488409e
   dry-core (1.2.0) sha256=0cc5a7da88df397f153947eeeae42e876e999c1e30900f3c536fb173854e96a1
   dry-events (1.1.0) sha256=53f13960daf02cc06c2ea6cdf3209e29b0dd400f8977a8020834a68c044a78de
   dry-files (1.2.0) sha256=3cc17a445337498e4e6e24ef7ec2c637575a3971fb3ff7c609b51b25a9704948
@@ -520,7 +520,7 @@ CHECKSUMS
   hanami-action (3.0.3) sha256=c389d5831ecbd6cacdb63c57772df06cf0dda827c309813c65f3ce4fa740be18
   hanami-cli (3.0.0) sha256=9d51bb7b0f0b4eaf67ea1dc8b27774428ee831647b107d2e9f6ad3317b1598ec
   hanami-db (3.0.0) sha256=01d25fd514896b355c9677730e2a45bc3a0b847e2d569a67cb50954c17b1d499
-  hanami-mailer (3.0.0) sha256=ebda1b0d2ca52910ef1de915227753d5ab8405dc97b6b32efbd79658d31943c6
+  hanami-mailer (3.1.0) sha256=ac48ac301745a4c78f680067b7fa5092becd07b458efda48822c8f8ff8ed41b3
   hanami-reloader (3.0.0) sha256=83ec74452e29dbae1670f515fb697795461d643dbcc4404ad0e319214e4fd37b
   hanami-router (3.0.2) sha256=f12c4eda18ba32cc4c711ea1238c23f8739a5d7d1da060ddd07ddb4b1acc3f65
   hanami-rspec (3.0.0) sha256=14d3ffb2dd4b5a028007ddf5442028c3d05ea8126c95def1cd83c23fd3c82ee7
@@ -547,7 +547,7 @@ CHECKSUMS
   mini_portile2 (2.8.9) sha256=0cd7c7f824e010c072e33f68bc02d85a00aeb6fce05bb4819c03dfd3c140c289
   mustermann (3.1.1) sha256=4c6170c7234d5499c345562ba7c7dfe73e1754286dcc1abb053064d66a127198
   nenv (0.3.0) sha256=d9de6d8fb7072228463bf61843159419c969edb34b3cef51832b516ae7972765
-  net-imap (0.6.8) sha256=eb30bb62227b64a3af6b518b04b2375113d69f68f15de59b0193b07d98acf6d9
+  net-imap (0.7.0) sha256=9ae3951a7a293678b7270496024354c8aae77e1040a2bc78f7245439fe35c5f7
   net-pop (0.1.2) sha256=848b4e982013c15b2f0382792268763b748cce91c9e91e36b0f27ed26420dff3
   net-protocol (0.4.0) sha256=f9f90c8c6f64794a45160bf422177a336db12809de3beeeaa26b88fcd2e8c853
   net-smtp (0.5.2) sha256=35103cc04d6b2d94632f9928ede07483c24b70b9c0db1f231fea43909b678f3c
