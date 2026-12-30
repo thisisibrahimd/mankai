@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+#
+# Run deterministic PRINCIPLES.md checks (custom Mankai/* RuboCop cops and
+# cross-file structural checks).
+#
+# Set PRINCIPLES_STRICT=1 to ignore baselines and print every open violation.
+set -uo pipefail
+
+status=0
+
+if [[ "${PRINCIPLES_STRICT:-0}" == "1" ]]; then
+  echo "== principles (rubocop strict)"
+  if ! bundle exec rubocop --config tools/principles/rubocop/rules.yml "$@"; then
+    status=1
+  fi
+
+  echo "== principles (cross-file strict)"
+  if ! bundle exec ruby scripts/principles-check.rb --strict; then
+    status=1
+  fi
+else
+  echo "== principles (rubocop)"
+  if ! bundle exec rubocop --config .rubocop.mankai.yml "$@"; then
+    status=1
+  fi
+
+  echo "== principles (cross-file)"
+  if ! bundle exec ruby scripts/principles-check.rb; then
+    status=1
+  fi
+fi
+
+exit "${status}"
