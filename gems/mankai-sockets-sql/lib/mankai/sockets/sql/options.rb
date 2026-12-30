@@ -10,6 +10,12 @@ module Mankai
       # @api private
       # @since 0.1.0
       module Options
+        # Strict SQL table identifier pattern (lowercase ASCII letters, digits, underscores).
+        #
+        # @api private
+        # @since 0.1.0
+        VALID_TABLE = /\A[a-z_][a-z0-9_]*\z/
+
         # @api private
         # @since 0.1.0
         DEFAULTS = {
@@ -43,7 +49,24 @@ module Mankai
 
         module_function
 
-        # @return [Hash] options with defaults
+        # Validates that a SQL table identifier is safe for queries and ERB migration templates.
+        #
+        # @param table [Symbol, String]
+        # @return [Symbol]
+        # @raise [ConfigurationError]
+        #
+        # @api private
+        # @since 0.1.0
+        def validate_table!(table)
+          unless (table.is_a?(String) || table.is_a?(Symbol)) && table.to_s.match?(VALID_TABLE)
+            raise ConfigurationError,
+              "mankai-sockets-sql table must match #{VALID_TABLE.inspect}, got #{table.inspect}"
+          end
+
+          table.to_sym
+        end
+
+        # @return [Hash] frozen options with defaults
         # @raise [ConfigurationError] for unknown or invalid options
         #
         # @api private
@@ -53,16 +76,14 @@ module Mankai
           %i[polling_interval late_commit_window].each do |key|
             options[key] = options[key].to_f if options[key].is_a?(Integer)
           end
-          if options.key?(:table) && !(options[:table].is_a?(String) || options[:table].is_a?(Symbol))
-            raise ConfigurationError, "mankai-sockets-sql table must be a String or Symbol"
-          end
+          options[:table] = validate_table!(options[:table]) if options.key?(:table)
 
           result = Schema.call(options)
           if result.failure?
             raise ConfigurationError, "invalid mankai-sockets-sql options: #{result.errors.to_h}"
           end
 
-          DEFAULTS.merge(result.to_h)
+          DEFAULTS.merge(result.to_h).freeze
         end
       end
     end

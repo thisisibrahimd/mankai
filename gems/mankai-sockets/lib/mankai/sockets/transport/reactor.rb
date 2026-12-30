@@ -90,6 +90,9 @@ module Mankai
           monitor = @selector.register(socket.io, :r)
           monitor.value = socket
           @monitors[socket] = monitor
+          socket.drain_outbound
+          socket.settle(monotonic)
+          update(socket, monitor)
         rescue StandardError => exception
           @on_error.call(exception)
         end
@@ -100,6 +103,7 @@ module Mankai
           monitor = @monitors[socket]
           return unless monitor
 
+          socket.drain_outbound
           socket.settle(monotonic)
           update(socket, monitor)
         end

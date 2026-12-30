@@ -90,4 +90,23 @@ RSpec.describe Mankai::Sockets::Hub do
       ))
     end.not_to raise_error
   end
+
+  it "logs and instruments invalid control JSON instead of calling Kernel#warn" do
+    warnings = []
+    logger = Object.new
+    logger.define_singleton_method(:warn) { |msg, **kwargs| warnings << [msg, kwargs] }
+    instrumenter = SocketsSpecHelpers::Fakes::Instrumenter.new
+    observed_hub = described_class.new(backend: backend, sessions: sessions, logger: logger, instrumenter: instrumenter)
+    observed_hub.start
+    listener = backend.subscriptions.last[1]
+
+    expect(observed_hub).not_to receive(:warn)
+    listener.call(Mankai::Sockets::Broadcast.new(
+      stream: described_class::CONTROL_STREAM, id: 1, payload: "{not-json"
+    ))
+
+    expect(warnings.length).to eq(1)
+    expect(warnings.first.first).to include("invalid control message")
+    expect(instrumenter.events.map(&:first)).to include(:error)
+  end
 end

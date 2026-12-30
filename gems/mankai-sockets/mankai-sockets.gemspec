@@ -21,7 +21,7 @@ Gem::Specification.new do |spec|
     are validated frames; backends carry broadcasts between processes (an in-process one is built in,
     and mankai-sockets-sql adds a database-backed one).
   TEXT
-  spec.files         = Dir["CHANGELOG.md", "LICENSE", "PROTOCOL.md", "README.md", "js/**/*",
+  spec.files         = Dir["CHANGELOG.md", "LICENSE", "PROTOCOL.md", "README.md", "js/mankai-sockets.js",
     "mankai-sockets.gemspec", "lib/**/*"]
   spec.require_paths = ["lib"]
 

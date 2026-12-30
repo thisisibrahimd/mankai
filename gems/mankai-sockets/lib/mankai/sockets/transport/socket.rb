@@ -5,8 +5,8 @@ require "websocket/driver"
 module Mankai
   module Sockets
     module Transport
-      # One connection's I/O and frame driver. Any thread may queue bytes with #write; only the
-      # reactor reads, flushes and closes the IO.
+      # One connection's I/O and frame driver. Any thread may queue outbound commands (`send_text`,
+      # `ping`, `close`); only the reactor thread touches `@driver`, flushes, and closes the IO.
       #
       # Closing goes through three steps. Once the socket is closing (either side closed, or the
       # client is too slow), the app writes nothing more. When the buffer has been flushed, the
@@ -46,6 +46,7 @@ module Mankai
           @reactor = reactor
           @limits = limits
           @buffer = +"".b
+          @outbound = []
           @mutex = Mutex.new
           @closed = false
           @closing = false
@@ -65,11 +66,11 @@ module Mankai
         # @since 0.1.0
         def start(handler)
           @handler = handler
+          @mutex.synchronize { @outbound << [:start] }
           @reactor.register(self)
-          @driver.start
         end
 
-        # Called by the frame driver on any thread.
+        # Called by the frame driver on the reactor thread.
         #
         # @api private
         # @since 0.1.0
@@ -93,11 +94,29 @@ module Mankai
           @reactor.want_write(self)
         end
 
+        # Drains queued outbound commands into `@driver`. Called only on the reactor thread.
+        #
+        # @api private
+        # @since 0.1.0
+        def drain_outbound
+          loop do
+            commands = @mutex.synchronize do
+              break [] if @outbound.empty?
+
+              @outbound.shift(@outbound.size)
+            end
+            break if commands.empty?
+
+            commands.each { |command| apply_outbound(command) }
+          end
+        end
+
         # Called by the reactor.
         #
         # @api private
         # @since 0.1.0
         def read_ready
+          drain_outbound
           chunk = @io.read_nonblock(READ_SIZE, exception: false)
           return if chunk == :wait_readable
           return lost if chunk.nil?
@@ -112,6 +131,7 @@ module Mankai
         # @api private
         # @since 0.1.0
         def flush
+          drain_outbound
           @mutex.synchronize do
             next if @buffer.empty?
 
@@ -131,7 +151,8 @@ module Mankai
         # @api private
         # @since 0.1.0
         def settle(now)
-          return if @closed || !closing? || buffered?
+          drain_outbound
+          return if closed? || !closing? || buffered?
 
           if @draining_since.nil?
             @draining_since = now
@@ -144,36 +165,64 @@ module Mankai
         # @api private
         # @since 0.1.0
         def buffered?
-          @mutex.synchronize { !@buffer.empty? }
+          @mutex.synchronize { !@buffer.empty? || !@outbound.empty? }
         end
 
         # @api private
         # @since 0.1.0
         def send_text(json)
-          @driver.text(json)
+          enqueue_outbound(:text, json)
         end
 
         # @api private
         # @since 0.1.0
         def close(close_code)
-          @mutex.synchronize { @closing = true }
-          @driver.close(close_code.reason, close_code.code)
-          @reactor.want_write(self)
+          queued = @mutex.synchronize do
+            next false if @closed
+
+            @closing = true
+            @outbound << [:close, close_code.reason, close_code.code]
+            true
+          end
+          @reactor.want_write(self) if queued
         end
 
         # @api private
         # @since 0.1.0
         def ping
-          @driver.ping
+          enqueue_outbound(:ping)
         end
 
         # @api private
         # @since 0.1.0
         def closed?
-          @closed
+          @mutex.synchronize { @closed }
         end
 
         private
+
+        # @api private
+        # @since 0.1.0
+        def enqueue_outbound(*command)
+          queued = @mutex.synchronize do
+            next false if @closed || @closing
+
+            @outbound << command
+            true
+          end
+          @reactor.want_write(self) if queued
+        end
+
+        # @api private
+        # @since 0.1.0
+        def apply_outbound(command)
+          case command[0]
+          when :start then @driver.start
+          when :text then @driver.text(command[1])
+          when :ping then @driver.ping
+          when :close then @driver.close(command[1], command[2])
+          end
+        end
 
         # @api private
         # @since 0.1.0
@@ -224,9 +273,13 @@ module Mankai
         # @api private
         # @since 0.1.0
         def close_io
-          return if @closed
+          should_close = @mutex.synchronize do
+            next false if @closed
 
-          @closed = true
+            @closed = true
+          end
+          return unless should_close
+
           @io.close unless @io.closed?
         rescue IOError, SystemCallError
           nil

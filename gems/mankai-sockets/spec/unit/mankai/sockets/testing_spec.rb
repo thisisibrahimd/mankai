@@ -52,10 +52,25 @@ RSpec.describe Mankai::Sockets::Testing do
     end
   end
 
-  it "builds subscriptions and messages" do
+  it "builds subscriptions and messages without freezing caller hashes" do
     helper = Object.new.extend(described_class::Channels)
-    subscription = helper.subscription_for(params: {room: 1})
+    params = {room: 1}
+    data = {body: "hi"}
+    subscription = helper.subscription_for(params: params)
+    message = helper.message("speak", data)
+
     expect(subscription.params).to eq(room: 1)
-    expect(helper.message("speak", body: "hi").data).to eq(body: "hi")
+    expect(subscription.params).to be_frozen
+    expect(params).not_to be_frozen
+    expect(message.data).to eq(body: "hi")
+    expect(message.data).to be_frozen
+    expect(data).not_to be_frozen
+  end
+
+  it "returns a defensive copy from RecordingBroadcaster#broadcasts" do
+    broadcaster.call(stream, body: "hi")
+    copy = broadcaster.broadcasts
+    copy.clear
+    expect(broadcaster.broadcasts).to eq([[stream, {body: "hi"}]])
   end
 end

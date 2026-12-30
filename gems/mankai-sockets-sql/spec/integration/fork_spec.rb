@@ -65,4 +65,40 @@ RSpec.describe "forking a SQL backend" do
   ensure
     trimmer&.stop
   end
+
+  it "builds a fresh quiet_db in the child when Factory.call ran before the fork" do
+    context = Mankai::Sockets::Context.new(
+      container: nil, clock: -> { Time.now.utc }, logger: nil,
+      instrumenter: Mankai::Sockets::Instrumenter::NULL, executor_threads: 1
+    )
+    backend = Mankai::Sockets::SQL::Factory.call(context, gateway: DB, silence_polling: true)
+    expect(backend.instance_variable_get(:@quiet_db)).to be_nil
+
+    backend.start
+    parent_quiet_id = backend.instance_variable_get(:@quiet_db).object_id
+    backend.stop
+    DB.disconnect
+
+    reader, writer = IO.pipe
+    pid = fork do
+      reader.close
+      begin
+        backend.start
+        child_quiet = backend.instance_variable_get(:@quiet_db)
+        rebuilt = child_quiet.object_id != parent_quiet_id
+        writer.write(rebuilt ? "rebuilt" : "reused")
+        backend.stop
+      rescue StandardError => exception
+        writer.write("error: #{exception.class}: #{exception.message}")
+      ensure
+        writer.close
+      end
+      exit!(0)
+    end
+    writer.close
+    result = reader.read
+    _, status = Process.waitpid2(pid)
+    expect(status.success?).to be(true)
+    expect(result).to eq("rebuilt")
+  end
 end

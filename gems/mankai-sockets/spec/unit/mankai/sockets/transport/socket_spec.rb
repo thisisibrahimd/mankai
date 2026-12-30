@@ -199,6 +199,7 @@ RSpec.describe Mankai::Sockets::Transport::Socket do
     server = open_socket(small)
     server.send_text("x" * 400)
     server.send_text("y" * 4000)
+    server.drain_outbound
     expect(handler.closed).to eq([4008])
     expect(server).to be_buffered
     server.flush
@@ -221,5 +222,44 @@ RSpec.describe Mankai::Sockets::Transport::Socket do
     expect(handler.closed).to include(4008)
   ensure
     io.close
+  end
+
+  it "confines @driver access to reactor operations so send_text never races with read_ready" do
+    overlap = false
+    in_driver = false
+    check_mutex = Mutex.new
+    entered = Queue.new
+    release = Queue.new
+
+    fake_driver = Object.new
+    fake_driver.define_singleton_method(:parse) do |_chunk|
+      check_mutex.synchronize { in_driver = true }
+      entered << :in_parse
+      release.pop
+      check_mutex.synchronize { in_driver = false }
+    end
+    fake_driver.define_singleton_method(:text) do |_json|
+      check_mutex.synchronize { overlap = true if in_driver }
+    end
+
+    r_io, w_io = IO.pipe
+    sock = described_class.new(io: r_io, env: env, reactor: reactor, limits: limits)
+    sock.instance_variable_set(:@driver, fake_driver)
+
+    w_io.write("hello")
+    reactor_thread = Thread.new { sock.read_ready }
+    entered.pop
+    executor_thread = Thread.new { sock.send_text('{"type":"ping"}') }
+    executor_thread.join
+    release << :go
+    reactor_thread.join
+
+    expect(overlap).to be(false)
+    expect(reactor.writes).to include(sock)
+  ensure
+    r_io&.close
+    w_io&.close
+    io.close
+    peer.close
   end
 end

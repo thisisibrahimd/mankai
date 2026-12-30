@@ -16,9 +16,11 @@ module Mankai
 
       # @api private
       # @since 0.1.0
-      def initialize(backend:, sessions:)
+      def initialize(backend:, sessions:, logger: nil, instrumenter: Instrumenter::NULL)
         @backend = backend
         @sessions = sessions
+        @logger = logger
+        @instrumenter = instrumenter
         @streams = {}
         @mutex = Mutex.new
         @listener = ->(broadcast) { receive(broadcast) }
@@ -79,8 +81,9 @@ module Mankai
         @sessions.for_identity(key).each do |session|
           session.close_requested(CloseCode::UNAUTHORIZED)
         end
-      rescue JSON::ParserError
-        warn "[mankai-sockets] ignored an invalid control message"
+      rescue JSON::ParserError => exception
+        Logging.warn(@logger, "ignored an invalid control message", error: exception.message)
+        @instrumenter.instrument(:error, exception: exception)
       end
     end
   end

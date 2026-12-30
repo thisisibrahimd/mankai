@@ -33,6 +33,7 @@ export function createConsumer(url, options = {}) {
   let stopped = false;
   let connecting = false;
   let attempts = 0;
+  let reconnectTimer = null;
   let subscriptionNumber = 0;
   let refNumber = 0;
   const subscriptions = [];
@@ -142,7 +143,9 @@ export function createConsumer(url, options = {}) {
     const wait = delayFor(attempts, reconnect.minDelay, reconnect.maxDelay);
     attempts += 1;
     log("info", `reconnecting in ${Math.round(wait)}ms`);
-    setTimeout(() => {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
       if (!stopped) connect();
     }, wait);
   }
@@ -234,6 +237,8 @@ export function createConsumer(url, options = {}) {
     close() {
       stopped = true;
       connecting = false;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
       settlePending("closed");
       if (socket) socket.close(1000, "closed");
       socket = null;

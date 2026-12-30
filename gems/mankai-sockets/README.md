@@ -25,10 +25,11 @@ testing helpers, and the backend contract.
 mankai-sockets needs the following:
 
 - Ruby 3.3 or later.
-- Hanami 3.0 or later.
 - Rack 3.
 - A web server that supports Rack full hijack, which lets the app take over the client's TCP
   socket. Puma, Hanami's default server, supports it.
+- Hanami 3.0 or later (optional: the provider and CLI integrate with Hanami, while the Rack endpoint
+  and server work standalone in any Rack 3 app).
 
 ## Installation
 

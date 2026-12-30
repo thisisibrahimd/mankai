@@ -1,0 +1,10 @@
+kind: Fixed
+body: >-
+  Fixed `Mailbox#drain` wedging on raised tasks, confined `Transport::Socket` `@driver` calls to the
+  reactor thread, enforced `max_payload_size` in `Session#reply_ack`, rejected `false`/`null` frame
+  `params`/`data`/`token`/`ref`, stopped `@backend` in `Server#stop` on publisher-only processes,
+  hardened `ProviderSource` boot validation and added `#prepare` event registration, synchronized
+  `Instrumenter#register` and `RecordingBroadcaster#broadcasts`, avoided in-place parameter freezing,
+  cleared reconnect timers on `close()` in the browser client, switched internal logs to structured
+  logging, and excluded `js/test/` from the packaged gem.
+time: 2026-12-30T23:20:00.000000000Z

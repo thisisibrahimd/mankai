@@ -28,17 +28,8 @@ module Mankai
             table: options[:table],
             clock: context.clock,
             instrumenter: context.instrumenter,
-            options: options,
-            quiet_db: options[:silence_polling] ? quiet_copy(db) : db
+            options: options
           )
-        end
-
-        # Backs `hanami sockets install --backend=sql`.
-        #
-        # @api private
-        # @since 0.1.0
-        def install(root:, out:, table: :sockets_messages)
-          Migration.install(root: root, out: out, table: table)
         end
 
         # @api private
@@ -63,7 +54,7 @@ module Mankai
 
           options = db.opts.except(:loggers, :logger, :orig_opts).merge(logger: nil, test: false)
           options[:after_connect] ||= SQLITE_BUSY_HANDLER if db.database_type == :sqlite
-          Sequel.connect(options)
+          Sequel.connect(options, keep_reference: false)
         end
 
         # @api private
@@ -81,9 +72,11 @@ module Mankai
           size = db.pool.respond_to?(:max_size) ? db.pool.max_size : nil
           return unless size && size < needed
 
-          logger&.warn(
-            "[mankai-sockets] database pool size #{size} is smaller than the #{needed} connections " \
-            "this process may need (executor threads + polling). Raise max_connections on the database URL."
+          Sockets::Logging.warn(
+            logger,
+            "database pool size is smaller than needed (executor threads + polling); raise max_connections",
+            pool_size: size,
+            needed: needed
           )
         end
 
@@ -92,9 +85,9 @@ module Mankai
         def warn_about_time_precision(db, logger)
           return unless db.database_type == :mysql && !db.supports_timestamp_usecs?
 
-          logger&.warn(
-            "[mankai-sockets] this connection stores times in whole seconds. Add " \
-            "fractional_seconds=true to the database URL."
+          Sockets::Logging.warn(
+            logger,
+            "database connection stores times in whole seconds; add fractional_seconds=true to the database URL"
           )
         end
 
@@ -103,10 +96,10 @@ module Mankai
         def warn_about_sqlite_locking(db, logger)
           return unless db.database_type == :sqlite && db.opts[:after_connect].nil?
 
-          logger&.warn(
-            "[mankai-sockets] SQLite connections hold Ruby's global lock while waiting for a " \
-            "database lock. Add after_connect: ->(conn) { conn.busy_handler_timeout = 5000 } to the " \
-            "database's connection options."
+          Sockets::Logging.warn(
+            logger,
+            "SQLite connections hold Ruby's global lock while waiting for a database lock; " \
+            "add after_connect: ->(conn) { conn.busy_handler_timeout = 5000 }"
           )
         end
       end

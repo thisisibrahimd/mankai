@@ -38,19 +38,25 @@ module Mankai
 
         # @api public
         # @since 0.1.0
-        attr_reader :broadcasts
-
-        # @api public
-        # @since 0.1.0
         def initialize
+          @mutex = Mutex.new
           @broadcasts = []
         end
 
         # @api public
         # @since 0.1.0
+        def broadcasts
+          @mutex.synchronize { @broadcasts.dup }
+        end
+
+        # @api public
+        # @since 0.1.0
         def call(stream, data)
-          @broadcasts << [stream, data]
-          Success(@broadcasts.length)
+          count = @mutex.synchronize do
+            @broadcasts << [stream, data]
+            @broadcasts.length
+          end
+          Success(count)
         end
       end
 

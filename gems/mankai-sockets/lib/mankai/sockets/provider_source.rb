@@ -85,11 +85,19 @@ module Mankai
       # @since 0.1.0
       setting :clock, default: -> { Time.now.utc }
 
+      # Registers notification events before `start` so subscribers can attach during boot.
+      #
+      # @api private
+      # @since 0.1.0
+      def prepare
+        @instrumenter = build_instrumenter
+      end
+
       # @api private
       # @since 0.1.0
       def start
         validate!
-        instrumenter = build_instrumenter
+        instrumenter = @instrumenter || build_instrumenter
         tokens = build_tokens
         backend = build_backend(instrumenter)
         server = build_server(instrumenter, tokens, backend)
@@ -146,6 +154,14 @@ module Mankai
       # @api private
       # @since 0.1.0
       def validate!
+        validate_auth_and_origins!
+        validate_channels_and_secret!
+        validate_runtime_options!
+      end
+
+      # @api private
+      # @since 0.1.0
+      def validate_auth_and_origins!
         if config.allowed_origins.nil?
           raise ConfigurationError,
             "config.allowed_origins is required: use :same_origin or an Array of origin patterns"
@@ -154,12 +170,30 @@ module Mankai
           raise ConfigurationError,
             "config.authenticator is required unless config.allow_anonymous is true"
         end
-        raise ConfigurationError, "config.channels is required and cannot be empty" if config.channels.empty?
+        return if config.authenticator.nil? || config.authenticator.respond_to?(:call)
 
-        return unless config.token_secret && config.token_secret.bytesize < Tokens::MIN_SECRET_BYTES
+        raise ConfigurationError, "config.authenticator must respond to #call"
+      end
+
+      # @api private
+      # @since 0.1.0
+      def validate_channels_and_secret!
+        unless config.channels.is_a?(Hash) && !config.channels.empty?
+          raise ConfigurationError, "config.channels is required and must be a non-empty Hash"
+        end
+        return if config.token_secret.nil?
+        return if config.token_secret.is_a?(String) && config.token_secret.bytesize >= Tokens::MIN_SECRET_BYTES
 
         raise ConfigurationError,
-          "config.token_secret must be at least #{Tokens::MIN_SECRET_BYTES} bytes"
+          "config.token_secret must be a String of at least #{Tokens::MIN_SECRET_BYTES} bytes"
+      end
+
+      # @api private
+      # @since 0.1.0
+      def validate_runtime_options!
+        return if config.executor_threads.is_a?(Integer) && config.executor_threads.positive?
+
+        raise ConfigurationError, "config.executor_threads must be a positive Integer"
       end
 
       # @api private
@@ -194,6 +228,8 @@ module Mankai
           hello_timeout: config.hello_timeout,
           heartbeat_interval: config.heartbeat_interval
         )
+      rescue ArgumentError => exception
+        raise ConfigurationError, exception.message
       end
 
       # @api private

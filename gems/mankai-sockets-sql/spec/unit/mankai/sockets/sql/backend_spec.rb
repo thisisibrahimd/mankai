@@ -191,4 +191,57 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
     backend.stop
     expect(thread).not_to be_alive
   end
+
+  it "releases @mutex before running inline trim so subscribe is not blocked" do
+    inline_backend = described_class.new(
+      db: DB, table: table, clock: -> { Time.now.utc },
+      instrumenter: Mankai::Sockets::Instrumenter::NULL,
+      options: Mankai::Sockets::SQL::Options.call(trim: :inline, trim_every: 1, retention: 60)
+    )
+    in_trim = Queue.new
+    release_trim = Queue.new
+    trimmer = inline_backend.instance_variable_get(:@trimmer)
+    trimmer.define_singleton_method(:delete_old) do
+      in_trim << :trimming
+      release_trim.pop
+      0
+    end
+
+    pub_thread = Thread.new { inline_backend.publish("chat:1", "{}") }
+    in_trim.pop
+
+    subscribed = Queue.new
+    sub_thread = Thread.new do
+      inline_backend.subscribe("chat:2", ->(_msg) {})
+      subscribed << :ok
+    end
+    expect(subscribed.pop).to eq(:ok)
+
+    release_trim << :go
+    pub_thread.join
+    sub_thread.join
+  end
+
+  it "defers quiet_copy until start and never disconnects the app database on stop" do
+    Dir.mktmpdir do |dir|
+      app_db = Sequel.sqlite(File.join(dir, "sockets_test.sqlite3"))
+      Mankai::Sockets::SQL::Migration.apply(app_db)
+      context = Mankai::Sockets::Context.new(
+        container: nil, clock: -> { Time.now.utc }, logger: nil,
+        instrumenter: Mankai::Sockets::Instrumenter::NULL, executor_threads: 1
+      )
+
+      lazy_backend = Mankai::Sockets::SQL::Factory.call(context, gateway: app_db, silence_polling: true)
+      expect(lazy_backend.instance_variable_get(:@quiet_db)).to be_nil
+
+      app_db.test_connection
+      size_before = app_db.pool.size
+      shared_backend = Mankai::Sockets::SQL::Factory.call(context, gateway: app_db, silence_polling: false)
+      shared_backend.start
+      shared_backend.stop
+      expect(app_db.pool.size).to eq(size_before)
+    ensure
+      app_db&.disconnect
+    end
+  end
 end

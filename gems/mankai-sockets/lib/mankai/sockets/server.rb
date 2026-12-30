@@ -55,13 +55,15 @@ module Mankai
       # @since 0.1.0
       def stop
         @mutex.synchronize do
-          return if @pid.nil? || @pid != Process.pid
+          return if !@pid.nil? && @pid != Process.pid
 
-          @sessions.each { |session| session.close_requested(CloseCode::GOING_AWAY) }
-          @executor.shutdown(SHUTDOWN_TIMEOUT)
-          @reactor.stop
+          if @pid == Process.pid
+            @sessions.each { |session| session.close_requested(CloseCode::GOING_AWAY) }
+            @executor.shutdown(SHUTDOWN_TIMEOUT)
+            @reactor.stop
+            @pid = nil
+          end
           @backend.stop
-          @pid = nil
         end
       end
 
@@ -75,7 +77,7 @@ module Mankai
 
           # Objects inherited from a parent process are dropped, never stopped.
           @sessions = Sessions.new
-          @hub = Hub.new(backend: @backend, sessions: @sessions)
+          @hub = Hub.new(backend: @backend, sessions: @sessions, logger: @logger, instrumenter: @instrumenter)
           @executor = Executor.new(threads: @executor_threads, on_error: ->(error) { report(error) })
           @reactor = Transport::Reactor.new(
             on_tick: ->(now) { @sessions.each { |session| session.clock_ticked(now) } },
@@ -92,7 +94,7 @@ module Mankai
           @backend.start
           @hub.start
           @pid = Process.pid
-          @logger&.info("[mankai-sockets] server started (pid #{@pid})")
+          Logging.info(@logger, "server started", pid: @pid)
         end
       end
 

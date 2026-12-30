@@ -49,13 +49,16 @@ function connectedConsumer(options = {}) {
 
 test("builds ws URLs from paths and rejects other schemes", () => {
   globalThis.location = {protocol: "https:", host: "example.test"};
-  const consumer = createConsumer("/sockets", {WebSocket: FakeSocket});
-  consumer.connect();
-  assert.equal(FakeSocket.instances.at(-1).url, "wss://example.test/sockets");
-  assert.equal(FakeSocket.instances.at(-1).protocol, "mankai.sockets.v1");
-  const bad = createConsumer("http://example.test", {WebSocket: FakeSocket});
-  bad.connect();
-  delete globalThis.location;
+  try {
+    const consumer = createConsumer("/sockets", {WebSocket: FakeSocket});
+    consumer.connect();
+    assert.equal(FakeSocket.instances.at(-1).url, "wss://example.test/sockets");
+    assert.equal(FakeSocket.instances.at(-1).protocol, "mankai.sockets.v1");
+    const bad = createConsumer("http://example.test", {WebSocket: FakeSocket});
+    bad.connect();
+  } finally {
+    delete globalThis.location;
+  }
 });
 
 test("opens nothing before connect and ignores a second connect", () => {

@@ -15,12 +15,15 @@ module Mankai
       # @api private
       # @since 0.1.0
       EVENTS = %i[connect disconnect reject subscribe unsubscribe action broadcast error].freeze
+      # @api private
+      # @since 0.1.0
       attr_reader :notifications
 
       # @api private
       # @since 0.1.0
       def initialize(notifications = nil)
         @notifications = notifications
+        @mutex = Mutex.new
         @registered = Set.new
         EVENTS.each { |event| register(event) } if notifications
       end
@@ -50,9 +53,11 @@ module Mankai
       # @since 0.1.0
       def register(event)
         id = :"#{PREFIX}.#{event}"
-        unless @registered.include?(id)
-          notifications.register_event(id)
-          @registered << id
+        @mutex.synchronize do
+          unless @registered.include?(id)
+            notifications.register_event(id)
+            @registered << id
+          end
         end
         id
       end

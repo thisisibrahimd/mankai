@@ -16,7 +16,7 @@ module Mankai
           raise ArgumentError, "message ref must be a non-empty String or nil"
         end
 
-        super(name: name, data: data.freeze, ref: ref)
+        super(name: name, data: data.dup.freeze, ref: ref)
         freeze
       end
     end

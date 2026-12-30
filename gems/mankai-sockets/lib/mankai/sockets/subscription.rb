@@ -25,9 +25,9 @@ module Mankai
         super(
           id: id,
           channel: channel,
-          params: params.freeze,
+          params: params.dup.freeze,
           identity: identity,
-          streams: streams.freeze,
+          streams: streams.dup.freeze,
           session_id: session_id
         )
         freeze

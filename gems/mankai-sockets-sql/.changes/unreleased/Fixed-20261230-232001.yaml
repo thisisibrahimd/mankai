@@ -1,0 +1,9 @@
+kind: Fixed
+body: >-
+  Released `@mutex` before inline trimming in `Backend#count_writes`, synchronized `Trimmer`
+  lifecycle, deferred `Factory.quiet_copy` until `Backend#start` with `keep_reference: false` and
+  post-fork rebuilds, avoided disconnecting the app DB in `Backend#stop`, validated SQL table
+  identifiers and removed `eval` from `Migration.apply`, added `gateway:` support to
+  `Migration.install`, added `Hanami::Diagnostics::MissingTables`, declared the `dry-schema`
+  runtime dependency, and switched factory warnings to structured logging.
+time: 2026-12-30T23:20:01.000000000Z

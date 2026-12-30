@@ -26,17 +26,20 @@ module Mankai
         # @api public
         # @since 0.1.0
         def render(table: :sockets_messages, migration_dsl: "ROM::SQL")
+          validated = Options.validate_table!(table)
           ERB.new(File.read(TEMPLATE), trim_mode: "-").result_with_hash(
-            table: table, migration_dsl: migration_dsl
+            table: validated, migration_dsl: migration_dsl
           )
         end
 
+        # @param gateway [Symbol, String, nil] a Hanami database gateway other than :default
         # @return [String] the migration's path
         #
         # @api public
         # @since 0.1.0
-        def install(root:, out: $stdout, table: :sockets_messages, now: Time.now.utc)
-          dir = File.join(root.to_s, "config", "db", "migrate")
+        def install(root:, out: $stdout, table: :sockets_messages, gateway: nil, now: Time.now.utc)
+          validated = Options.validate_table!(table)
+          dir = File.join(root.to_s, "config", "db", migrations_dir(gateway))
           existing = Dir.glob(File.join(dir, "*_#{NAME}.rb")).min
           if existing
             out.puts "Migration already exists: #{existing}"
@@ -45,10 +48,16 @@ module Mankai
 
           FileUtils.mkdir_p(dir)
           path = File.join(dir, "#{now.strftime("%Y%m%d%H%M%S")}_#{NAME}.rb")
-          File.write(path, render(table: table))
+          File.write(path, render(table: validated))
           out.puts "Created #{path}"
           out.puts "Run your app's database migration task to create the table."
           path
+        end
+
+        # @api private
+        # @since 0.1.0
+        def migrations_dir(gateway)
+          gateway.nil? || gateway.to_s == "default" ? "migrate" : "#{gateway}_migrate"
         end
 
         # Applies the migration to a Sequel database, for tests and non-Hanami use.
@@ -56,9 +65,31 @@ module Mankai
         # @api public
         # @since 0.1.0
         def apply(db, direction = :up, table: :sockets_messages)
+          validated = Options.validate_table!(table)
           Sequel.extension :migration
-          source = render(table: table, migration_dsl: "Sequel")
-          eval(source, TOPLEVEL_BINDING, TEMPLATE).apply(db, direction) # rubocop:disable Security/Eval
+          build_sequel_migration(validated).apply(db, direction)
+        end
+
+        # @api private
+        # @since 0.1.0
+        def build_sequel_migration(table)
+          Sequel.migration do
+            up do
+              create_table?(table) do
+                primary_key :id, type: :Bignum
+                Bignum :stream_hash, null: false
+                String :stream, size: 255, null: false
+                String :payload, text: true, null: false
+                Time :created_at, null: false
+
+                index [:stream_hash, :id]
+              end
+            end
+
+            down do
+              drop_table?(table)
+            end
+          end
         end
       end
     end
