@@ -2,6 +2,16 @@
 
 Seven gems under `gems/` (`mankai-id`, `mankai-jobs`, `mankai-jobs-sql`, `mankai-cache`, `mankai-cache-sql`, `mankai-sockets`, `mankai-sockets-sql`) plus a separate Hanami demo at `examples/demo_app`. The root `Gemfile` path-depends on all seven; there are no per-gem Gemfiles. `pkg/*.gem` are ignored, locally built artifacts — `make build` rewrites them.
 
+## Design principles
+
+Read `PRINCIPLES.md` before designing or changing code, docs, or OpenSpec proposals. Every principle states its **Rule**, **Must / Must not**, **Allowed exceptions**, and **Verify** checks. Do not silently bend a rule or undo an allowed exception; call out any tension explicitly in the PR or proposal. High-signal invariants agents most often trip over:
+
+- **Thread safety (#3):** Hanami 3 memoizes components by default and supports JRuby (no GVL). Guard every post-`initialize` ivar (including booleans and `attr_reader`s) with a `Mutex`/`Monitor`; return `.dup` for mutable collections; never hold a lock across SQL/IO/callbacks; guard drain loops with `ensure`; use `Process.clock_gettime(Process::CLOCK_MONOTONIC)` for timeouts/durations.
+- **Errors & Results (#5):** Expected outcomes return `Dry::Monads::Result` (`Success`/`Failure`); custom gem/config/runtime errors inherit from `Mankai::<Gem>::Error` with actionable fix text; invalid Ruby method arguments raise `ArgumentError` (matching Hanami/Dry/ROM); never raise bare `RuntimeError` or let `NoMethodError`/unguarded `ArgumentError` escape provider `start` or `Result`-returning APIs.
+- **Lazy boot & fork safety (#9):** `prepare` registers `notifications` events; `start` spawns 0 threads and allocates 0 extra `Sequel.connect` pools (and is retry-safe); threads and polling pools start lazily on first use and rebuild when `@pid != Process.pid`; `stop` cleans up owned resources only (`!pool.equal?(app_db)`), including on publisher-only processes.
+- **Input & SQL security (#17):** Validate external input with `dry-schema` checking key presence (`hash.key?`) so `false`/`null` cannot bypass validation; enforce limits on all outbound frames (including `ack`); use 100% Sequel DSL/bound params (zero `Sequel.lit` interpolation); validate ERB/migration identifiers against `/\A[a-z_][a-z0-9_]*\z/`; `mankai-cache` defaults to `:json` (from `0.2.0`) and bounds `Zlib::Inflate`.
+- **Public API, testing & packaging (#15, #16, #18):** Every class, method, and `attr_reader` has accurate `@api` and `@since` (never `@api public` on `private` methods); add a regression spec for every bug fix (forking an already-constructed backend for fork bugs); declare every directly required runtime dep in `.gemspec` and never package `spec/` or `js/test/`.
+
 ## Toolchain and commands
 
 - Ruby 4.0.10, Python 3.14.10, changie 1.26.0, shellcheck 0.11.0, OpenSpec 2.0.0 and worktrunk 0.83.0 via `mise.toml` (Bundler 4.0.18 in `Gemfile.lock`); Node runs the browser client tests; all gemspecs require Ruby >= 3.3.
