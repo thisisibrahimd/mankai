@@ -6,7 +6,8 @@ module Mankai
   module Sockets
     module SQL
       # The Backend contract over a messages table. Publishes happen on the app's connection, so
-      # they join the caller's transaction; polling uses a separate quiet pool.
+      # they join the caller's transaction; polling uses a separate quiet pool opened lazily on
+      # `#start` and rebuilt after a fork.
       #
       # @api public
       # @since 0.1.0
@@ -33,6 +34,7 @@ module Mankai
           @mutex = Mutex.new
           @writes = 0
           @pid = nil
+          @injected_quiet_db = quiet_db
           @quiet_db = quiet_db
           @trimmer = Trimmer.new(
             db: db, table: table, retention: options[:retention],
@@ -90,7 +92,7 @@ module Mankai
             next if @pid == Process.pid
 
             @pid = Process.pid
-            @quiet_db ||= Factory.quiet_copy(@db)
+            @quiet_db = build_quiet_db
             @listener = build_listener
             @trimmer.start
             @listener.start
@@ -100,15 +102,19 @@ module Mankai
         # @api public
         # @since 0.1.0
         def stop
-          listener = @mutex.synchronize do
+          listener, quiet_db = @mutex.synchronize do
             @pid = nil
-            @listener.tap { @listener = nil }
+            current_listener = @listener
+            @listener = nil
+            current_quiet = @quiet_db
+            @quiet_db = @injected_quiet_db
+            [current_listener, current_quiet]
           end
           # Stopped outside the lock: a poll in progress takes it to read the watched streams, so
           # joining the listener while holding it would wait forever.
           listener&.stop
           @trimmer.stop
-          @quiet_db&.disconnect
+          quiet_db.disconnect if quiet_db && !quiet_db.equal?(@db)
         end
 
         # Runs a trim now.
@@ -126,6 +132,15 @@ module Mankai
         end
 
         private
+
+        # @api private
+        # @since 0.1.0
+        def build_quiet_db
+          return @injected_quiet_db if @injected_quiet_db
+          return @db unless @options[:silence_polling]
+
+          Factory.quiet_copy(@db)
+        end
 
         # @api private
         # @since 0.1.0
@@ -168,13 +183,16 @@ module Mankai
         def count_writes
           return if @options[:trim_every] <= 0 || @options[:retention] <= 0
 
-          @mutex.synchronize do
+          should_trim = @mutex.synchronize do
             @writes += 1
             if @writes >= @options[:trim_every]
               @writes = 0
-              @trimmer.call
+              true
+            else
+              false
             end
           end
+          @trimmer.call if should_trim
         end
       end
     end

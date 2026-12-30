@@ -70,7 +70,7 @@ module Mankai
           return unless readme.exist?
 
           req_section = readme.read[/^## Requirements\s*\n(.*?)(?=^## |\z)/m, 1].to_s
-          hanami_line = req_section.lines.find { |line| line.match?(/Hanami/i) }
+          hanami_line = req_section.lines.find { |line| line.match?(/^\s*-\s*Hanami\b/i) }
           return unless hanami_line && !hanami_line.match?(/optional/i)
 
           violations << Violation.new(

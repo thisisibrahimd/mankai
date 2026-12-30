@@ -14,6 +14,7 @@ Gem::Specification.new do |spec|
   spec.metadata["source_code_uri"] = "https://github.com/thisisibrahimd/mankai/tree/main/gems/mankai-sockets-sql"
   spec.metadata["changelog_uri"] = "https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-sockets-sql/CHANGELOG.md"
   spec.metadata["rubygems_mfa_required"] = "true"
+  spec.metadata["hanami_diagnostics"] = "lib/mankai/sockets/sql/hanami_diagnostics.rb"
 
   spec.summary       = "Database-backed broadcasts for mankai-sockets"
   spec.description   = <<~TEXT
@@ -27,6 +28,7 @@ Gem::Specification.new do |spec|
 
   spec.required_ruby_version = ">= 3.3"
 
+  spec.add_runtime_dependency "dry-schema", "~> 1.13"
   spec.add_runtime_dependency "mankai-sockets", "~> 0.1.0"
   spec.add_runtime_dependency "sequel", "~> 5.70"
   spec.add_runtime_dependency "zeitwerk", "~> 2.6"

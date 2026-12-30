@@ -129,10 +129,13 @@ module Mankai
         attributes = parsed.except("type")
         hashes = {}
         HASH_FIELDS.each do |field|
-          value = attributes.delete(field.to_s)
-          raise ArgumentError, "#{field} must be an object" if value && !value.is_a?(Hash)
+          key = field.to_s
+          next unless attributes.key?(key)
 
-          hashes[field] = value.transform_keys(&:to_sym) if value
+          value = attributes.delete(key)
+          raise ArgumentError, "#{field} must be an object" unless value.is_a?(Hash)
+
+          hashes[field] = value.transform_keys(&:to_sym)
         end
         [attributes, hashes]
       end

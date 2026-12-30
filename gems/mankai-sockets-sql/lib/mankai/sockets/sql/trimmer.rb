@@ -19,6 +19,7 @@ module Mankai
           @clock = clock
           @instrumenter = instrumenter
           @mode = mode
+          @mutex = Mutex.new
           @queue = Queue.new
           @thread = nil
           @pid = nil
@@ -31,23 +32,9 @@ module Mankai
         # @since 0.1.0
         def start
           return unless @mode == :thread
-          return if @thread&.alive? && @pid == Process.pid
 
-          # Trims queued in a parent process are its own to run.
-          @queue = Queue.new unless @pid == Process.pid
-          @pid = Process.pid
-          @thread = Thread.new do
-            loop do
-              job = @queue.pop
-              break if job.nil?
-
-              begin
-                job.call
-              rescue StandardError => exception
-                @instrumenter.instrument(:error, exception: exception)
-              end
-            end
-          end
+          ensure_started
+          nil
         end
 
         # @api private
@@ -56,9 +43,9 @@ module Mankai
           if @mode == :inline
             delete_old
           else
-            start
+            queue = ensure_started
             # One waiting trim is enough: it deletes everything that is old when it runs.
-            @queue << -> { delete_old } if @queue.empty?
+            queue << -> { delete_old } if queue.empty?
           end
         end
 
@@ -78,11 +65,51 @@ module Mankai
         # @api private
         # @since 0.1.0
         def stop
-          return unless @thread
+          thread, queue = @mutex.synchronize do
+            next [nil, nil] unless @thread && @pid == Process.pid
 
-          @queue << nil
-          @thread.join
-          @thread = nil
+            current_thread = @thread
+            current_queue = @queue
+            @thread = nil
+            @pid = nil
+            [current_thread, current_queue]
+          end
+          return unless thread
+
+          queue << nil
+          thread.join
+        end
+
+        private
+
+        # @api private
+        # @since 0.1.0
+        def ensure_started
+          @mutex.synchronize do
+            return @queue if @thread&.alive? && @pid == Process.pid
+
+            # Trims queued in a parent process are its own to run.
+            @queue = Queue.new unless @pid == Process.pid
+            @pid = Process.pid
+            queue = @queue
+            @thread = Thread.new { run(queue) }
+            queue
+          end
+        end
+
+        # @api private
+        # @since 0.1.0
+        def run(queue)
+          loop do
+            job = queue.pop
+            break if job.nil?
+
+            begin
+              job.call
+            rescue StandardError => exception
+              @instrumenter.instrument(:error, exception: exception)
+            end
+          end
         end
       end
     end

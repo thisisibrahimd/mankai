@@ -72,16 +72,28 @@ RSpec.describe Mankai::Sockets::Server do
     expect(backend.published).to eq([["mankai.sockets.control", JSON.generate(disconnect: "user:1")]])
   end
 
-  it "stops idempotently" do
-    server.stop
-    expect(backend.stops).to eq(0)
-    server.instance_variable_set(:@pid, Process.pid)
-    server.instance_variable_set(:@sessions, Mankai::Sockets::Sessions.new)
-    server.instance_variable_set(:@executor, instance_double(Mankai::Sockets::Executor, shutdown: nil))
-    server.instance_variable_set(:@reactor, instance_double(Mankai::Sockets::Transport::Reactor, stop: nil))
-    server.stop
+  it "stops the backend even on publisher-only processes that never adopted a socket" do
     server.stop
     expect(backend.stops).to eq(1)
     expect(server.running?).to be(false)
+  end
+
+  it "stops a running server cleanly and does not stop parent objects after a fork" do
+    executor = instance_double(Mankai::Sockets::Executor, shutdown: nil)
+    reactor = instance_double(Mankai::Sockets::Transport::Reactor, stop: nil)
+    server.instance_variable_set(:@pid, Process.pid)
+    server.instance_variable_set(:@sessions, Mankai::Sockets::Sessions.new)
+    server.instance_variable_set(:@executor, executor)
+    server.instance_variable_set(:@reactor, reactor)
+
+    server.stop
+    expect(executor).to have_received(:shutdown).once
+    expect(reactor).to have_received(:stop).once
+    expect(backend.stops).to eq(1)
+    expect(server.running?).to be(false)
+
+    server.instance_variable_set(:@pid, Process.pid + 99_999)
+    server.stop
+    expect(backend.stops).to eq(1)
   end
 end

@@ -42,6 +42,18 @@ module Mankai
 
           task.call
         end
+      ensure
+        reschedule = @mutex.synchronize do
+          next false unless @running
+
+          if @queue.empty?
+            @running = false
+            false
+          else
+            true
+          end
+        end
+        @executor.post { drain } if reschedule
       end
 
       # @api private

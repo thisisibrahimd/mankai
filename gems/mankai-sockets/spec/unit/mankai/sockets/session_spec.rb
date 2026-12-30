@@ -211,6 +211,17 @@ RSpec.describe Mankai::Sockets::Session do
     expect(frames.last).to eq("type" => "error", "ref" => "r3", "reason" => "invalid")
   end
 
+  it "rejects oversized ack data exceeding max_payload_size" do
+    channel.define_singleton_method(:receive) do |_subscription, _message|
+      Dry::Monads::Success(data: {big: "x" * (limits.max_payload_size + 50)})
+    end
+    send_frame(type: "hello")
+    send_frame(type: "subscribe", id: "s1", channel: "chat", params: {room: 1})
+    send_frame(type: "action", id: "s1", name: "speak", data: {}, ref: "r-big")
+    expect(frames.last).to eq("type" => "error", "ref" => "r-big", "reason" => "internal")
+    expect(instrumenter.events.map(&:first)).to include(:error)
+  end
+
   it "instruments each action with its outcome" do
     send_frame(type: "hello")
     send_frame(type: "subscribe", id: "s1", channel: "chat", params: {room: 1})

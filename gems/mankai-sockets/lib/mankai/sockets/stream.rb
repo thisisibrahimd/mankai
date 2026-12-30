@@ -9,7 +9,7 @@ module Mankai
     # @since 0.1.0
     Stream = Data.define(:name)
 
-    # @api private
+    # @api public
     # @since 0.1.0
     class Stream
       # @api private

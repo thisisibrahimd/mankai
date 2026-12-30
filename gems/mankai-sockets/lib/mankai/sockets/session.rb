@@ -356,7 +356,13 @@ module Mankai
         return unless frame.ref
 
         fields = {ref: frame.ref}
-        fields[:data] = value[:data] if value.is_a?(Hash) && value[:data]
+        if value.is_a?(Hash) && !value[:data].nil?
+          if JSON.generate(value[:data]).bytesize > @limits.max_payload_size
+            report(ArgumentError.new("ack data is too large"))
+            return reply_error(frame, "internal")
+          end
+          fields[:data] = value[:data]
+        end
         send_frame("ack", **fields)
       end
 

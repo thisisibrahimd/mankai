@@ -21,7 +21,8 @@ module Mankai
           loader.push_dir(root)
           loader.ignore(
             "#{root}/mankai-sockets-sql.rb",
-            "#{root}/mankai/sockets/sql/{version}.rb",
+            # Loaded by Hanami's webconsole, before this gem may be.
+            "#{root}/mankai/sockets/sql/{hanami_diagnostics,version}.rb",
             "#{root}/mankai/sockets/sql/templates"
           )
           loader.inflector.inflect("sql" => "SQL")

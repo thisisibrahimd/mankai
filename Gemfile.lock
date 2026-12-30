@@ -43,6 +43,7 @@ PATH
   remote: gems/mankai-sockets-sql
   specs:
     mankai-sockets-sql (0.1.0)
+      dry-schema (~> 1.13)
       mankai-sockets (~> 0.1.0)
       sequel (~> 5.70)
       zeitwerk (~> 2.6)

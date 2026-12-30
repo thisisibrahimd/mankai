@@ -35,10 +35,16 @@ RSpec.describe Mankai::Sockets::SQL::Trimmer do
     after { trimmer.stop }
 
     it "restarts a trim thread that died" do
+      done = Queue.new
+      allow(trimmer).to receive(:delete_old).and_wrap_original do |orig|
+        result = orig.call
+        done << result
+        result
+      end
       trimmer.start
       trimmer.instance_variable_get(:@thread).kill.join
       trimmer.call
-      sleep 0.1
+      done.pop
       expect(DB[table].count).to eq(3)
     end
 
@@ -49,6 +55,15 @@ RSpec.describe Mankai::Sockets::SQL::Trimmer do
       expect(trimmer.instance_variable_get(:@queue).size).to be <= 1
       3.times { gate << true }
     end
+
+    it "synchronizes concurrent call and stop safely" do
+      trimmer.start
+      threads = Array.new(4) { Thread.new { 5.times { trimmer.call } } }
+      stopper = Thread.new { 3.times { trimmer.stop } }
+      (threads + [stopper]).each(&:join)
+      trimmer.stop
+      expect(trimmer.instance_variable_get(:@thread)).to be_nil
+    end
   end
 
   it "works in thread mode" do
@@ -56,9 +71,15 @@ RSpec.describe Mankai::Sockets::SQL::Trimmer do
       db: DB, table: table, retention: 60, batch_size: 5, clock: clock,
       instrumenter: Mankai::Sockets::Instrumenter::NULL, mode: :thread
     )
+    done = Queue.new
+    allow(threaded).to receive(:delete_old).and_wrap_original do |orig|
+      result = orig.call
+      done << result
+      result
+    end
     threaded.start
     threaded.call
-    sleep 0.1
+    done.pop
     expect(DB[table].count).to eq(2)
   ensure
     threaded&.stop

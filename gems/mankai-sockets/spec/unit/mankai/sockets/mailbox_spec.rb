@@ -30,4 +30,21 @@ RSpec.describe Mankai::Sockets::Mailbox do
     end
     expect(2.times.map { queue.pop }).to eq(%i[first second])
   end
+
+  it "continues draining queued and future tasks after a task raises" do
+    errors = []
+    safe_executor = Mankai::Sockets::Executor.new(threads: 1, on_error: ->(error) { errors << error })
+    mailbox = described_class.new(executor: safe_executor)
+    queue = Queue.new
+
+    mailbox.post { raise "boom" }
+    mailbox.post { queue << :second }
+    expect(queue.pop).to eq(:second)
+
+    mailbox.post { queue << :third }
+    expect(queue.pop).to eq(:third)
+    expect(errors.map(&:message)).to eq(["boom"])
+  ensure
+    safe_executor&.shutdown(1)
+  end
 end

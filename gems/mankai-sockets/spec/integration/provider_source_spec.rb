@@ -96,10 +96,32 @@ RSpec.describe Mankai::Sockets::ProviderSource do
   it "validates configuration at boot" do
     [lambda { |c| c.allowed_origins = nil },
      lambda { |c| c.authenticator = nil; c.allow_anonymous = false },
+     lambda { |c| c.authenticator = "not-callable" },
      lambda { |c| c.channels = {} },
-     lambda { |c| c.token_secret = "short" }].each do |change|
-      cfg = container { |config| change.call(config) }
+     lambda { |c| c.channels = nil },
+     lambda { |c| c.token_secret = "short" },
+     lambda { |c| c.token_secret = 123 },
+     lambda { |c| c.executor_threads = 0 },
+     lambda { |c| c.max_frame_size = -1 }].each do |change|
+      cfg = container do |config|
+        valid_config.call(config)
+        change.call(config)
+      end
       expect { cfg.start(:sockets) }.to raise_error(Mankai::Sockets::ConfigurationError)
     end
+  end
+
+  it "registers notification events during prepare before start" do
+    registered = []
+    bus = Object.new
+    bus.define_singleton_method(:register_event) { |id| registered << id }
+    bus.define_singleton_method(:instrument) { |_id, _payload = {}, &block| block&.call }
+
+    app = container(&valid_config)
+    app.register("notifications", bus)
+    app.register("channels.chat", TestChannel.new)
+    app.prepare(:sockets)
+
+    expect(registered).to include(:"mankai.sockets.connect", :"mankai.sockets.broadcast")
   end
 end

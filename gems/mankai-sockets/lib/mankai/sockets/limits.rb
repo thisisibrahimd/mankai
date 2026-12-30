@@ -12,7 +12,7 @@ module Mankai
       :max_connections_per_identity, :hello_timeout, :heartbeat_interval
     )
 
-    # @api private
+    # @api public
     # @since 0.1.0
     class Limits
       # @api private

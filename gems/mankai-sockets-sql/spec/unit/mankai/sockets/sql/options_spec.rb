@@ -19,8 +19,14 @@ RSpec.describe Mankai::Sockets::SQL::Options do
     expect(described_class.call(late_commit_window: 0.5)[:late_commit_window]).to eq(0.5)
   end
 
+  it "returns a frozen options hash" do
+    expect(described_class.call({})).to be_frozen
+  end
+
   it "rejects unknown and invalid options" do
-    [{nope: 1}, {trim: :later}, {batch_size: 0}, {table: 42}, {late_commit_window: 0}].each do |options|
+    [{nope: 1}, {trim: :later}, {batch_size: 0}, {table: 42},
+     {table: "bad;table"}, {table: "BadName"}, {table: "1bad"},
+     {late_commit_window: 0}].each do |options|
       expect { described_class.call(options) }.to raise_error(Mankai::Sockets::ConfigurationError)
     end
   end
