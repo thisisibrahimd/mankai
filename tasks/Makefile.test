@@ -7,10 +7,10 @@ DATABASE_URL ?=
 DEMO_DATABASE_URL ?= postgres:///demo_app_test
 RSPEC_ARGS ?=
 
-.PHONY: test/all test/id test/jobs test/jobs-sql test/core test/sql test/cache test/cache-sql test/sockets test/sockets-sql test/sql-all test/js test/demo test/matrix
+.PHONY: test/all test/id test/jobs test/jobs-sql test/core test/sql test/cache test/cache-sql test/sockets test/sockets-sql test/sql-all test/js test/principles test/demo test/matrix
 
 ## Run every gem's specs (SQL on SQLite unless DATABASE_URL is set)
-test/all: test/id test/jobs test/jobs-sql test/cache test/cache-sql test/sockets test/sockets-sql test/js
+test/all: test/id test/jobs test/jobs-sql test/cache test/cache-sql test/sockets test/sockets-sql test/js test/principles
 
 ## Run the mankai-id specs
 test/id:
@@ -52,6 +52,10 @@ test/sql: test/jobs-sql
 ## Run the browser client's node tests
 test/js:
 	@cd gems/mankai-sockets && node --test js/test
+
+## Run the principles linter unit specs
+test/principles:
+	@$(BUNDLE) exec rspec tools/principles/spec $(RSPEC_ARGS)
 
 ## Run the demo app's specs (needs PostgreSQL at DEMO_DATABASE_URL)
 test/demo:

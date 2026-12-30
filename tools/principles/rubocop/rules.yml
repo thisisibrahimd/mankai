@@ -1,0 +1,196 @@
+# Deterministic enforcement of Mankai's design principles (PRINCIPLES.md).
+#
+# Run from the repository root:
+#   bundle exec rubocop --config .rubocop.mankai.yml
+#
+# Never edit any gem's synced .rubocop.yml (those stay verbatim copies of
+# Hanakai's shared style config). Pre-existing violations live in
+# .rubocop_mankai_todo.yml and are burned down as alignment PRs land.
+
+require:
+  - ./mankai.rb
+
+AllCops:
+  TargetRubyVersion: 3.3
+  DisabledByDefault: true
+  DisplayCopNames: true
+  DisplayStyleGuide: false
+  ExtraDetails: false
+  SuggestExtensions: false
+  NewCops: disable
+  Include:
+    - "gems/*/lib/**/*.rb"
+    - "gems/*/spec/**/*.rb"
+    - "examples/demo_app/**/*.rb"
+  Exclude:
+    - "**/vendor/**/*"
+    - "**/tmp/**/*"
+
+Mankai/NoDynamicDispatch:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+  Exclude:
+    # Job callbacks (`before_perform :method_name`) legitimately invoke private methods on the job instance.
+    - "gems/mankai-jobs/lib/mankai/jobs/performable.rb"
+
+Mankai/NoClassState:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+  Exclude:
+    # Mutex-protected monotonic ULID state (explicitly permitted by PRINCIPLES.md #2).
+    - "gems/mankai-id/lib/mankai/id/ulid.rb"
+    # Class-load declarative `params` schema DSL, not runtime mutable state.
+    - "gems/mankai-sockets/lib/mankai/sockets/channel.rb"
+
+Mankai/NoDirectHanamiApp:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+  Exclude:
+    - "gems/*/lib/**/cli.rb"
+    - "gems/*/lib/**/cli/**/*.rb"
+    - "gems/*/lib/**/testing.rb"
+    - "gems/*/lib/**/testing/**/*.rb"
+
+Mankai/FrozenConstantCollections:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/NoWallClockDuration:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/NoMutableAttrReader:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/NoStructNew:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/NoInPlaceFreeze:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/NoBareRaise:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+  Exclude:
+    # RSpec shared-example helpers raise failure messages when specs omit required `let` hooks or time out.
+    - "gems/*/lib/**/testing/*_examples.rb"
+
+Mankai/ErrorInheritance:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/ThinDemoJobsAndChannels:
+  Enabled: true
+  Include:
+    - "examples/demo_app/**/jobs/**/*.rb"
+    - "examples/demo_app/**/channels/**/*.rb"
+
+Mankai/NoEnvInProviders:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/provider_source.rb"
+    - "examples/demo_app/**/providers/**/*.rb"
+
+Mankai/ProviderLifecycle:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/provider_source.rb"
+    - "gems/*/lib/**/backends/**/*.rb"
+
+Mankai/SequelConnectSafety:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/HanamiReloadingConfig:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+    - "examples/demo_app/**/*.rb"
+
+Mankai/NoHanamiInCore:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+  Exclude:
+    - "gems/*/lib/**/cli.rb"
+    - "gems/*/lib/**/cli/**/*.rb"
+    - "gems/*/lib/**/hanami_diagnostics.rb"
+    - "gems/*/lib/**/provider_source.rb"
+    - "gems/*/lib/**/channel_map.rb"
+    - "gems/*/lib/**/reloader.rb"
+    - "gems/*/lib/**/testing.rb"
+    - "gems/*/lib/**/testing/**/*.rb"
+    - "gems/*/lib/mankai/cache.rb"
+    - "gems/*/lib/mankai/jobs.rb"
+    - "gems/*/lib/mankai/sockets.rb"
+
+Mankai/ExactLoadErrorGuard:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/NoKernelWarn:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/StructuredLogging:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/NoMonkeyPatching:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/YardApiAndSince:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/NoSleepInUnitSpecs:
+  Enabled: true
+  Include:
+    - "gems/*/spec/unit/**/*.rb"
+    - "examples/demo_app/spec/unit/**/*.rb"
+
+Mankai/NoSkippedSpecs:
+  Enabled: true
+  Include:
+    - "gems/*/spec/**/*.rb"
+    - "examples/demo_app/spec/**/*.rb"
+
+Mankai/NoSequelLit:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/NoUnboundedInflate:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/NoUnsafeEval:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"
+
+Mankai/KeyPresenceCheck:
+  Enabled: true
+  Include:
+    - "gems/*/lib/**/*.rb"

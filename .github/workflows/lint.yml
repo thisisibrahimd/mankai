@@ -34,7 +34,9 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
         run: >-
           scripts/ci-changes "$BASE" --
-          gems examples/demo_app scripts tasks Makefile Gemfile Gemfile.lock
+          gems examples/demo_app scripts tasks tools
+          .rubocop.mankai.yml .rubocop_mankai_todo.yml
+          Makefile Gemfile Gemfile.lock
           .github/workflows/lint.yml
           ':(exclude,glob)**/*.md' ':(exclude,glob)**/.changes/**'
           >> "$GITHUB_OUTPUT"

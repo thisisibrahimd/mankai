@@ -1,0 +1,18 @@
+# Deterministic enforcement of Mankai's design principles (PRINCIPLES.md).
+#
+# Normal (baseline-ratcheted) run:
+#   bundle exec rubocop --config .rubocop.mankai.yml
+#
+# Strict burndown run (ignores .rubocop_mankai_todo.yml):
+#   bundle exec rubocop --config tools/principles/rubocop/rules.yml
+#
+# Never edit any gem's synced .rubocop.yml (those stay verbatim copies of
+# Hanakai's shared style config).
+
+inherit_mode:
+  merge:
+    - Exclude
+
+inherit_from:
+  - tools/principles/rubocop/rules.yml
+  - .rubocop_mankai_todo.yml
