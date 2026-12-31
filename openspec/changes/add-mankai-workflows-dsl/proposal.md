@@ -25,15 +25,20 @@ needs, so a separate gem can run DSL documents with no YAML-specific code in the
 - **Calls:** HTTP, OpenAPI, gRPC, AsyncAPI, A2A and MCP. Custom functions map explicitly to app
   activities.
 - **Authentication:** basic, bearer, digest, OAuth2 and OIDC.
-- **Secrets** from Hanami settings, resolved only inside activities.
+- **Secrets:** resolved via an explicit plain-Ruby secrets map/resolver (wired to `Hanami::Settings`
+  by the Hanami provider), resolved only inside call/process activities, with plaintext inline YAML
+  credentials rejected at boot.
 - **Processes:** `run: workflow` (subflows); `run: container`, `script` and `shell` only when
-  allowed per document.
+  allowed per document, isolated with `unsetenv_others: true`, explicit argv arrays, output caps,
+  and process-group cleanup.
 - **Events and schedules:** `listen`, `emit` and `schedule` on the phase 3 event engine.
 - **Lifecycle CloudEvents** under both `io.serverlessworkflow.*` and
-  `org.open-workflow-specification.*`.
+  `org.open-workflow-specification.*`, published through pre-registered
+  `mankai.workflows_dsl.lifecycle_event` notifications (intake delivery opt-in, default `false`).
 - **The conformance test kit** (Gherkin features) runs in CI.
-- **Documented deviations:** `$secrets` is limited to expressions evaluated inside calls and
-  processes; remote catalogs are opt-in.
+- **Documented deviations:** `$secrets` is limited to call/process request expressions (excluding
+  `output.as`/`export.as`); inline literal credentials are rejected; remote catalogs are opt-in;
+  HTTP calls enforce SSRF, redirect, TLS, and body-size defaults.
 
 ## Capabilities
 

@@ -54,13 +54,21 @@ state SHALL exist only in storage.
 - **THEN** the timer fires on time
 - **AND** the run continues with its local variables rebuilt by replay
 
-### Requirement: Fresh workflow object per task
-Each workflow task SHALL build a new workflow object from the container. Instance state SHALL be
-rebuilt only by replay, so reloaded code is used from the next task on.
+### Requirement: Thread-safe isolated workflow replay per task
+Each workflow task SHALL resolve the workflow component fresh from the container (never caching
+component instances across tasks, so reloaded code is used from the next task on) and SHALL execute
+each replay in an isolated per-task instance (`workflow.dup` with engine context stored in
+Fiber-local storage rather than shared `Workflow` instance variables), because Hanami 3 memoizes
+container components across concurrent worker threads.
 
 #### Scenario: Code reloaded in development
 - **WHEN** a workflow class is edited and reloaded between two tasks
 - **THEN** the next task replays the history with the new class
+
+#### Scenario: Concurrent runs of the same workflow type
+- **WHEN** two worker threads replay two different runs of the same memoized workflow component at
+  the same time
+- **THEN** neither run observes the other's instance state, queries, or execution context
 
 ### Requirement: History size limits
 The engine SHALL publish a warning notification when a run's history passes 10,000 events, and

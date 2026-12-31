@@ -8,16 +8,18 @@ auditing, who publishes each one, and what their payloads may contain.
 ## ADDED Requirements
 
 ### Requirement: Event registration
-The provider SHALL register every event in design.md's event table, under `mankai.auth.`, at
-start, so apps can subscribe before any fires.
+The provider SHALL register every event in design.md's event table, under `mankai.auth.`, in
+`prepare` (using a thread-safe `Instrumenter#register`), so apps and other providers can subscribe
+before any fires. Every registered event SHALL be documented 1:1 in `gems/mankai-auth/README.md`.
 
 #### Scenario: Subscribing at boot
-- **WHEN** an app subscribes to `mankai.auth.locked` in a provider that starts after auth
+- **WHEN** an app subscribes to `mankai.auth.locked` in a provider that starts after auth is prepared
 - **THEN** the subscription succeeds before any account is locked
 
 ### Requirement: Publishers and triggers
 Each event SHALL be published only by the components and on the triggers listed in design.md's
-event table, with exactly the payload fields listed there.
+event table, with exactly the payload fields listed there. Every `duration` payload field SHALL be
+measured using `Process.clock_gettime(Process::CLOCK_MONOTONIC)`.
 
 #### Scenario: Disabling publishes
 - **WHEN** an admin disables an account with two active sessions
@@ -56,8 +58,8 @@ Payload fields SHALL come only from this list: `account_id`, `session_id`, `reas
 - **THEN** `mankai.auth.authentication_failed` carries `reason: :invalid_credentials`, the `account_id` and `duration`
 
 ### Requirement: No secrets or personal data
-Payloads SHALL NOT contain emails, passwords, password hashes, tokens, token digests, IP
-addresses or user agents.
+Event payloads and structured logs SHALL NOT contain emails, passwords, password hashes, tokens,
+token digests, IP addresses or user agents.
 
 #### Scenario: Unknown email failure
 - **WHEN** a sign-in fails for an unknown email
@@ -67,9 +69,19 @@ addresses or user agents.
 - **WHEN** an admin issues a recovery token
 - **THEN** `mankai.auth.recovery_token_issued` is published with the `account_id` and no token
 
+### Requirement: Structured logging
+Diagnostic warnings and errors (such as `:none` opt-outs, insecure session cookie warnings,
+rate-limiter errors, and breach-check errors) SHALL log via `logger.tagged("mankai-auth")` using
+structured keyword arguments (compatible with `Hanami::UniversalLogger` with stdlib `Logger`
+fallback), and SHALL NEVER call `Kernel#warn`.
+
+#### Scenario: Logging with a stdlib Logger
+- **WHEN** `logger` is a plain Ruby `Logger` without `#tagged`
+- **THEN** warnings are formatted cleanly without raising `NoMethodError` or calling `Kernel#warn`
+
 ### Requirement: Free without a bus
-When no component is registered under `notifications_key`, publishing SHALL do nothing and
-allocate no payloads.
+When no component is registered under `notifications_key`, the provider SHALL wire
+`Instrumenter::NULL` so publishing does nothing and allocates no payloads.
 
 #### Scenario: No notifications component
 - **WHEN** the app has no `"notifications"` component

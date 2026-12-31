@@ -18,7 +18,7 @@ a dot, and at most 254 characters.
 
 #### Scenario: An invalid email
 - **WHEN** sign-up receives `ada@localhost`
-- **THEN** it returns `Failure(:invalid_input, {email: [...]})`
+- **THEN** it returns `Failure([:invalid_input, {email: [...]}])`
 
 ### Requirement: Sign-up
 With `:registration` on, `auth.sign_up.call(email:, password:, client:)` SHALL do the following:
@@ -70,29 +70,30 @@ With `:confirmation` on, a created account SHALL be unconfirmed and SHALL receiv
 
 ### Requirement: Sign-up guard
 When `sign_up_guard` names a container key, sign-up SHALL resolve that component on each call and
-call it with the normalized email and the client. `Failure(reason)` SHALL stop the sign-up with
-`Failure(:sign_up_denied, reason)`, and nothing SHALL be created or sent.
+invoke `#call(email:, client:)` with the normalized email and `Client`, expecting `Success(...)`
+or `Failure(reason)`. `Failure(reason)` SHALL stop the sign-up with
+`Failure([:sign_up_denied, reason])`, and nothing SHALL be created or sent.
 
 #### Scenario: Invite-only app
 - **WHEN** the guard returns `Failure(:not_invited)` for an email
-- **THEN** sign-up returns `Failure(:sign_up_denied, :not_invited)`, and no account or delivery exists
+- **THEN** sign-up returns `Failure([:sign_up_denied, :not_invited])`, and no account or delivery exists
 
 #### Scenario: Same answer for existing emails
 - **WHEN** the guard denies an email that already has an account
-- **THEN** sign-up returns the same `Failure(:sign_up_denied, ...)` it gives for a new email
+- **THEN** sign-up returns the same `Failure([:sign_up_denied, ...])` it gives for a new email
 
 ### Requirement: Sign-up rate limits
-Sign-up SHALL return `Failure(:rate_limited, retry_after)` when `sign_up_ip` or `sign_up_email` is
-exceeded, right after input validation.
+Sign-up SHALL return `Failure([:rate_limited, retry_after])` when `sign_up_ip` or `sign_up_email`
+is exceeded, right after input validation.
 
 #### Scenario: Too many sign-ups from one IP
 - **WHEN** one IP signs up 11 times within an hour with defaults
-- **THEN** the 11th returns `Failure(:rate_limited, retry_after)`
+- **THEN** the 11th returns `Failure([:rate_limited, retry_after])`
 
 ### Requirement: Email change
 `auth.change_email.call(principal:, new_email:, client:)` SHALL require a recent sign-in and
 check `change_email_account`. A `new_email` equal to the current email SHALL return
-`Failure(:invalid_input, {new_email: [...]})`.
+`Failure([:invalid_input, {new_email: [...]}])`.
 
 #### Scenario: Not recent
 - **WHEN** the principal signed in 30 minutes ago with a 10-minute window
@@ -100,7 +101,7 @@ check `change_email_account`. A `new_email` equal to the current email SHALL ret
 
 #### Scenario: Same address
 - **WHEN** a user changes their email to the address they already have
-- **THEN** it returns `Failure(:invalid_input, {new_email: ["is your current email"]})`
+- **THEN** it returns `Failure([:invalid_input, {new_email: ["is your current email"]}])`
 
 ### Requirement: Email change with confirmation
 With `:confirmation` on and a free `new_email`, change_email SHALL set `pending_email`, send

@@ -21,8 +21,9 @@ This change is phase 1 of four, covering the durable core:
   - an in-memory store
   - the Hanami provider and CLI
   - a test kit
-- **New gem `mankai-workflows-sql`:** the durable store, with tables, an installer and a migration
-  template. It runs on PostgreSQL, MySQL, MariaDB and SQLite.
+- **New gem `mankai-workflows-sql`:** the durable store, with tables, an installer, a migration
+  template, and `Hanami::Diagnostics` for missing workflow tables. It runs on PostgreSQL, MySQL,
+  MariaDB and SQLite.
 - **Workflow features:**
   - activities with retries and timeouts
   - durable timers
@@ -35,7 +36,9 @@ This change is phase 1 of four, covering the durable core:
 - **Statuses and errors follow the CNCF Serverless Workflow DSL,** so the later
   `mankai-workflows-dsl` maps onto them directly:
   - statuses: `pending`, `running`, `waiting`, `suspended`, `cancelled`, `faulted`, `completed`
-  - errors with `type`, `status`, `title`, `detail` and `instance`
+  - problem values (`Mankai::Workflows::Problem`, `Data.define`) with `type`, `status`, `title`,
+    `detail` and `instance`, distinct from the `Mankai::Workflows::Error < StandardError` Ruby
+    exception hierarchy
 - **Ids** are prefixed lowercase ULIDs from `mankai-id`, such as `run_01jf…`.
 - **The default queue is `mankai-workflows`.** No Procfile change is needed:
   `hanami jobs start` runs everything.
@@ -65,9 +68,10 @@ The phases after this one:
   errors, cancel, terminate, execution timeout and retention.
 - `workflows/client`: the client's API for describing, listing and reading history.
 - `workflows/notifications`: lifecycle notifications on the app's bus.
-- `workflows/hanami-integration`: the provider, boot checks, queues and CLI.
-- `workflows/testing`: the test environment, time skipping, stubs and replay testing.
-- `workflows-sql/store`: durable storage on the jobs database.
+- `workflows/hanami-integration`: the provider, boot checks, slices, queues and CLI.
+- `workflows/testing`: the test environment, time skipping, stubs, replay testing, and dual
+  RSpec/Minitest contracts.
+- `workflows-sql/store`: durable storage on the jobs database and `Hanami::Diagnostics`.
 
 ### Modified Capabilities
 
@@ -76,9 +80,9 @@ None.
 ## Impact
 
 - New gems `gems/mankai-workflows` and `gems/mankai-workflows-sql`, with make targets
-  (`test/workflows`, `test/workflows-sql`), the database matrix, CI jobs, release setup (two
-  trusted publishers) and AGENTS.md updates.
-- Depends on the changes `add-mankai-id` and `prepare-mankai-jobs-for-workflows`.
+  (`test/workflows`, `test/workflows-sql`), the database matrix, CI jobs, principles linter
+  registrations (`tools/principles/`), release setup (two trusted publishers) and AGENTS.md updates.
+- Depends on `prepare-mankai-jobs-for-workflows` (`add-mankai-id` is already merged and archived).
 - Docs:
   - a tutorial ("Run your first workflow")
   - guides under `docs/guides/workflows/`

@@ -32,16 +32,20 @@ The test environment SHALL let a spec replace an activity by key with a block or
 
 ### Requirement: Replay testing
 The test kit SHALL replay an exported history against current workflow code. It SHALL return
-`Success`, or `Failure` describing the first mismatch, and SHALL offer an RSpec matcher.
+`Success`, or `Failure` describing the first mismatch, and SHALL offer both an RSpec matcher
+(`be_replayable_by`) and a Minitest assertion helper (`assert_replayable_by`).
 
 #### Scenario: Catching a breaking change before deploy
 - **WHEN** a spec replays a production history against code that swapped two activities
 - **THEN** the replay returns `Failure` naming the expected and actual commands at that position
 - **AND** `expect(history).to be_replayable_by(Workflow)` fails
 
-### Requirement: Shared store examples
-The core gem SHALL ship shared RSpec examples for the store contract. Every store, including the
-memory and SQL stores, SHALL pass them.
+### Requirement: Dual RSpec and Minitest store contracts and eager-loading specs
+The core gem SHALL ship both shared RSpec examples (`lib/mankai/workflows/testing/store_examples.rb`)
+and a Minitest contract module (`lib/mankai/workflows/testing/store_contract.rb`) for the store
+contract. Every store, including the memory and SQL stores, SHALL pass them. Both `mankai-workflows`
+and `mankai-workflows-sql` SHALL ship `spec/integration/loading_spec.rb` verifying Zeitwerk eager
+loading, and unit specs SHALL use injectable clocks/synchronization with zero `sleep`.
 
 #### Scenario: Running the contract against the SQL store
 - **WHEN** the mankai-workflows-sql suite runs

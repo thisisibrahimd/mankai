@@ -47,10 +47,13 @@ truncated to 255 characters. `created_at` SHALL never change.
 - **THEN** the row's `expires_at` is 09:00 the next day
 
 ### Requirement: Resolving the current principal
-`auth.current.call(request)` SHALL return `Success(Principal)` for an active session: one with
-no `revoked_at` and an `expires_at` in the future. It SHALL return
+`auth.current.call(request, response = nil)` SHALL return `Success(Principal)` for an active
+session: one with no `revoked_at` and an `expires_at` in the future. It SHALL return
 `Failure(:unauthenticated)` when there is no token or no matching row, and `Failure(:expired)`
-when the row has expired.
+when the row has expired. Actions, `before` callbacks, and middleware SHALL pass `response` so
+remember-cookie refresh and invalid-cookie deletion write to the response under Rack 3; read-only
+callers such as views MAY omit `response` and read from the per-request cache without mutating
+cookies.
 
 #### Scenario: No session
 - **WHEN** a request has no token under `session_key` and no remember cookie
@@ -66,11 +69,11 @@ the same result to later calls in that request. `sign_in` SHALL replace the cach
 `sign_out` SHALL clear it.
 
 #### Scenario: Calling twice
-- **WHEN** an action and its view both call `auth.current` in one request
+- **WHEN** an action calls `auth.current.call(request, response)` and its view calls `auth.current.call(request)` in one request
 - **THEN** the store is queried once
 
 #### Scenario: Signing in mid-request
-- **WHEN** an action signs a user in and its view then calls `auth.current`
+- **WHEN** an action signs a user in and its view then calls `auth.current.call(request)`
 - **THEN** the view gets `Success(Principal)` for the new session
 
 ### Requirement: Account checks on resolve
@@ -90,14 +93,14 @@ stored value.
 - **THEN** `last_seen_at` is written at most once
 
 ### Requirement: Extending sessions
-With `extend_sessions` true, `auth.current` SHALL extend a session when
+With `extend_sessions` true, `auth.current.call(request, response)` SHALL extend a session when
 `now - (expires_at - lifetime) >= extend_after`. Lifetime is `remember_for` for remembered
-sessions and `session_lifetime` otherwise. `expires_at` SHALL become now plus lifetime, and the
-remember cookie's expiry SHALL be refreshed.
+sessions and `session_lifetime` otherwise. `expires_at` SHALL become now plus lifetime, and when
+`response` is provided the remember cookie's expiry SHALL be refreshed on `response`.
 
 #### Scenario: A daily user stays signed in
 - **WHEN** `extend_sessions` is true and a remembered user returns every day
-- **THEN** their session keeps moving 30 days ahead, written at most once a day
+- **THEN** their session keeps moving 30 days ahead, written at most once a day, and the remember cookie expiry is refreshed on `response`
 
 ### Requirement: Absolute session age
 No extension SHALL move `expires_at` beyond `created_at` plus `max_session_age` (default 90 d).
@@ -138,12 +141,13 @@ SHALL append an entry rather than replace the list.
 ### Requirement: Reauthentication
 `auth.session.reauthenticate(request, principal, password:, client:)` SHALL check the password
 under the `reauthenticate_account` limit. On success it SHALL set `authenticated_at` to now,
-append an `AuthMethod`, and return the updated `Principal`. A wrong password SHALL return
-`Failure(:invalid_credentials)`.
+append an `AuthMethod`, and return `Success(Principal)`. A wrong password SHALL return
+`Failure(:invalid_credentials)`, and an exceeded limit SHALL return
+`Failure([:rate_limited, retry_after])`.
 
 #### Scenario: Re-entering the password
 - **WHEN** a user whose sign-in is 2 hours old reauthenticates with the correct password
-- **THEN** their principal's `authenticated_at` is now, and a password change succeeds
+- **THEN** it returns `Success(Principal)` with `authenticated_at` set to now, and a password change succeeds
 
 ### Requirement: Reauthentication failures and lockout
 With `:lockout` on, a wrong password during reauthentication SHALL count as a failed attempt. A
@@ -156,12 +160,12 @@ the password.
 
 ### Requirement: Signing out
 `auth.session.sign_out(request, response)` SHALL revoke the current session with reason
-`:signed_out`, remove the token from the Rack session, and clear the remember cookie when
-`:remember` is on.
+`:signed_out`, remove the token from the Rack session, clear the remember cookie when `:remember`
+is on, and return `Success()`.
 
 #### Scenario: Sign out
 - **WHEN** a signed-in user signs out
-- **THEN** the session's `revoked_at` is set, the row is kept, and the next request is unauthenticated
+- **THEN** it returns `Success()`, the session's `revoked_at` is set, the row is kept, and the next request is unauthenticated
 
 ### Requirement: Clearing browser data on sign-out
 With `clear_site_data` true (the default), sign-out over HTTPS SHALL set the response header
@@ -178,13 +182,13 @@ browsers ignore it there.
 
 ### Requirement: Listing and revoking sessions
 `auth.session.list(principal)` SHALL return the account's active sessions, newest first.
-`revoke(principal, session_id)` SHALL load the session by id and revoke it with reason
-`:revoked`. A missing session, or one of another account, SHALL return `Failure(:not_found)`.
-Revoking SHALL NOT require a recent sign-in.
+`revoke(principal, session_id)` SHALL load the session by id, revoke it with reason `:revoked`, and
+return `Success()`. A missing session, or one of another account, SHALL return
+`Failure(:not_found)`. Revoking SHALL NOT require a recent sign-in.
 
 #### Scenario: Revoking a lost phone
 - **WHEN** a recently signed-in user revokes their phone's session
-- **THEN** the phone's next request is unauthenticated
+- **THEN** it returns `Success()`, and the phone's next request is unauthenticated
 
 #### Scenario: Another account's session
 - **WHEN** a user tries to revoke a session id that belongs to someone else
@@ -193,11 +197,11 @@ Revoking SHALL NOT require a recent sign-in.
 ### Requirement: Signing out everywhere
 `auth.session.sign_out_everywhere(principal, keep_current: true)` SHALL revoke every active
 session of the account with reason `:signed_out_everywhere`, except the current one when
-`keep_current` is true. It SHALL NOT require a recent sign-in.
+`keep_current` is true, and return `Success(count)`. It SHALL NOT require a recent sign-in.
 
 #### Scenario: Keeping the current device
 - **WHEN** a user with 4 sessions signs out everywhere else
-- **THEN** only the current session is still active
+- **THEN** it returns `Success(3)`, and only the current session is still active
 
 ### Requirement: Revoked sessions are kept
 Ending a session (sign-out, revoke, expiry detected on use, disable, lock, password change or
@@ -239,18 +243,20 @@ be required, and cleanup SHALL never run on its own.
 - **THEN** no session row is ever deleted except through `delete_account`
 
 ### Requirement: Insecure session cookie warning
-The first time `auth.session` handles an HTTPS request whose Rack session options lack
-`secure: true`, it SHALL log one warning per process explaining how to configure the app's session
+The first time a `Session` instance handles an HTTPS request whose Rack session options lack
+`secure: true`, it SHALL log one structured warning per `Session` instance (tracked via an
+instance mutex, never class or module mutable state) explaining how to configure the session
 cookie. It SHALL change nothing.
 
 #### Scenario: Missing secure flag
-- **WHEN** an HTTPS request is signed in and the Rack session options have no `secure`
-- **THEN** one warning is logged through the configured logger
+- **WHEN** an HTTPS request is signed in twice on the same `Session` instance and the Rack session options have no `secure`
+- **THEN** one structured warning is logged through the configured logger (and a separate `Session` instance in another slice logs independently)
 
 ### Requirement: Missing session middleware
 When a request has no Rack session, `auth.session` and `auth.current` SHALL raise
-`ConfigurationError` explaining how to enable sessions in Hanami.
+`ConfigurationError` with a Rack-agnostic message explaining how to enable Rack session middleware
+(and noting Hanami's `config.actions.sessions` as an example).
 
 #### Scenario: Sessions disabled
-- **WHEN** `auth.current` is called in an app without `config.actions.sessions`
-- **THEN** it raises `ConfigurationError` naming `config.actions.sessions`
+- **WHEN** `auth.current` is called on a request without Rack session middleware
+- **THEN** it raises `ConfigurationError` explaining how to enable Rack session middleware (including `config.actions.sessions`)

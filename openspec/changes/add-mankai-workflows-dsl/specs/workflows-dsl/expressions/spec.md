@@ -49,3 +49,15 @@ string that fails to evaluate SHALL be returned as is.
 #### Scenario: Loose mode with plain text
 - **WHEN** a document sets `evaluate.mode: loose` and has a `set` value of `hello world`
 - **THEN** the value is the string `hello world`
+
+### Requirement: Thread-safe, fork-safe, and bounded jq evaluation
+Compiled `libjq` programs SHALL be stored in thread-local or mutex-pooled per-thread states inside
+the injected `Expressions` component (never sharing a `jq_state` across concurrent threads), reset
+after `fork`, freed on provider `stop`, and bounded by configurable execution time/step and
+output-size limits so hostile or infinite jq expressions cannot hang workers or intake transactions.
+
+#### Scenario: Concurrent expression evaluation across threads
+- **WHEN** multiple worker threads evaluate compiled jq programs from the same document digest
+  concurrently
+- **THEN** each thread uses an isolated `jq_state` and returns deterministic results without
+  corruption or crashes

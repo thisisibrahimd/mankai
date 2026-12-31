@@ -33,3 +33,16 @@ Replaying history SHALL publish no notifications for events that were already pu
 #### Scenario: A long workflow's tenth task
 - **WHEN** the tenth task of a run replays nine earlier activity completions
 - **THEN** no notification is published for those nine activities
+
+### Requirement: Upfront registration, zero-cost null bus, and structured logging
+All `mankai.workflows.*` events SHALL be registered up front in `ProviderSource#prepare` and
+thread-safely in `Instrumenter#register`, and documented 1:1 in `gems/mankai-workflows/README.md`.
+When no `notifications` bus is configured, `Instrumenter::NULL` SHALL skip payload construction.
+Payloads and logs SHALL NOT include raw workflow inputs, activity inputs/results, signal data, or
+secrets. Runtime logging SHALL use structured `Hanami::UniversalLogger` keyword fields and
+`logger.tagged("mankai-workflows")` (with stdlib `Logger` fallback and zero bare `Kernel#warn`), and
+elapsed durations SHALL use `Process::CLOCK_MONOTONIC`.
+
+#### Scenario: Subscribing after prepare and before start
+- **WHEN** an app subscribes to `mankai.workflows.workflow.started` after `prepare` and before `start`
+- **THEN** the event is already registered and the subscriber receives notifications once runs start

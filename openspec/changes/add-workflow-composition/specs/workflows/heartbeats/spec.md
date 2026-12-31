@@ -8,8 +8,9 @@ cooperative cancellation of running activities, and completing activities later 
 ## ADDED Requirements
 
 ### Requirement: Heartbeats with details
-An activity SHALL be able to call `heartbeat(details)` to report liveness and JSON progress. A
-retried attempt SHALL be able to read the last details it reported.
+An activity SHALL be able to call `heartbeat(details)` to report liveness and size-capped JSON
+progress, throttled via `Process::CLOCK_MONOTONIC` (never holding a mutex across DB I/O). A retried
+attempt SHALL be able to read the last details it reported.
 
 #### Scenario: Resuming from progress
 - **WHEN** an import activity heartbeats `{"row" => 5000}`, and its worker crashes
@@ -25,23 +26,26 @@ with an error of type `timeout`, and retried if its policy allows.
 
 ### Requirement: Cancelling running activities
 When a running activity's workflow or scope is cancelled, the activity's next `heartbeat` SHALL
-raise a cancellation inside the activity.
+raise `Mankai::Workflows::CancelledError` (`< Mankai::Workflows::Error`) inside the activity.
 
 #### Scenario: Stopping a long export
 - **WHEN** a workflow is cancelled while its export activity heartbeats every 10 seconds
-- **THEN** within about 10 seconds, the activity's `heartbeat` raises a cancellation, and the
+- **THEN** within about 10 seconds, the activity's `heartbeat` raises `CancelledError`, and the
   activity stops
 
 ### Requirement: Async completion
 An activity SHALL be able to finish without returning a result, and hand out a completion token.
-`complete_activity(token, result)` SHALL complete it later. Tokens SHALL be at least 256 random
-bits, stored only as digests, and valid for one completion.
+`complete_activity(token, result)` and `fail_activity(token, problem)` SHALL resolve it later.
+Tokens SHALL be at least 256 random bits, stored only as SHA-256 digests under a unique index,
+compared timing-safely where compared in Ruby, invalidated when the activity times out or the run
+closes, and valid for one completion. Non-String or malformed tokens SHALL return
+`Failure(:invalid_token)` rather than raising `NoMethodError`.
 
 #### Scenario: Completing from a webhook
 - **WHEN** an activity hands its token to a payment provider, and the provider's webhook calls
   `complete_activity(token, {"paid" => true})`
 - **THEN** the workflow receives `Success({"paid" => true})`
 
-#### Scenario: Reusing a token
-- **WHEN** a token that has already been used is presented again
-- **THEN** `complete_activity` returns `Failure(:invalid_token)`
+#### Scenario: Reusing or presenting a malformed token
+- **WHEN** a token that has already been used, timed out, or is non-String/malformed is presented
+- **THEN** `complete_activity` and `fail_activity` return `Failure(:invalid_token)`

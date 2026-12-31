@@ -37,11 +37,11 @@ registered, unregistered and disabled emails.
 
 ### Requirement: Reset rate limits
 `request_reset` SHALL check `reset_ip` and `reset_email`. When either is exceeded, it SHALL return
-`Failure(:rate_limited, retry_after)` for registered and unregistered emails alike.
+`Failure([:rate_limited, retry_after])` for registered and unregistered emails alike.
 
 #### Scenario: Flooding one inbox
 - **WHEN** a sixth reset is requested for one email within an hour with defaults
-- **THEN** it returns `Failure(:rate_limited, retry_after)`, and no sixth delivery is sent
+- **THEN** it returns `Failure([:rate_limited, retry_after])`, and no sixth delivery is sent
 
 ### Requirement: Resetting the password
 `auth.reset_password.call(token:, password:, client:, purpose: :reset_password)` SHALL accept
@@ -70,8 +70,8 @@ the account's email. The account can then sign in without a separate confirmatio
 
 ### Requirement: Reset failures
 `reset_password` SHALL return `Failure(:invalid)`, `Failure(:expired)` or `Failure(:stale)` from
-the token, `Failure(:disabled)` for a disabled account, or `Failure(:invalid_input, errors)` for a
-policy failure. In every failure case it SHALL change nothing.
+the token, `Failure(:disabled)` for a disabled account, or `Failure([:invalid_input, errors])` for
+a policy failure. In every failure case it SHALL change nothing.
 
 #### Scenario: Reused link
 - **WHEN** a reset token is submitted a second time

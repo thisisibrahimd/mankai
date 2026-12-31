@@ -7,22 +7,29 @@ once, and routes them to subscribed runs.
 
 ## ADDED Requirements
 
-### Requirement: CloudEvent values
-Events SHALL be CloudEvents 1.0 values with `id`, `source`, `type`, `time`, `subject`,
-`datacontenttype`, `dataschema`, `data` and extension attributes. `type` and `source` SHALL be
-required.
+### Requirement: CloudEvent values & size bounds
+Events SHALL be immutable `Data.define` CloudEvents 1.0 values (`data` and `extensions` copied via
+`dup.freeze`) with `id`, `source`, `type`, `time`, `subject`, `datacontenttype`, `dataschema`,
+`data` and extension attributes. `type` and `source` SHALL be required and validated with
+`dry-schema` key-presence checks (`hash.key?`). Non-Hash/non-CloudEvent inputs, oversized payloads
+(configurable `max_event_bytes`), or excess extension attributes SHALL return
+`Failure[:invalid_event, errors]` rather than raising `NoMethodError`.
 
-#### Scenario: An event missing its type
-- **WHEN** a caller emits an event without `type`
+#### Scenario: An event missing its type or malformed
+- **WHEN** a caller emits an event without `type`, passes a non-Hash, or exceeds `max_event_bytes`
 - **THEN** `emit` returns `Failure[:invalid_event, errors]`
 
-### Requirement: Durable intake
-`emit(event)` SHALL store the event and, in the same transaction, record `EventReceived` in every
-run whose subscription it matches and enqueue their workflow tasks.
+### Requirement: Durable intake & notifications
+`emit(event)` SHALL store the event (bounded by a configurable per-event candidate fan-out cap)
+and, in the same transaction, record `EventReceived` in every run whose subscription it matches and
+enqueue their workflow tasks. After commit, the engine SHALL publish pre-registered
+`mankai.workflows.event.received` (and `mankai.workflows.event.emitted` for workflow-emitted
+events) carrying `id`, `source`, `type`, and matched count—never raw `data` secrets.
 
 #### Scenario: Delivering to a waiting run
 - **WHEN** a run waits for `com.shop.order.paid` with `data.order_id` 7, and that event is emitted
 - **THEN** the run's history gets `EventReceived` with the full event, and the run continues
+- **AND** `mankai.workflows.event.received` is published after commit
 
 ### Requirement: Deduplication by source and id
 Emitting an event whose `source` and `id` match an event stored within the retention period SHALL

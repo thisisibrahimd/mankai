@@ -9,14 +9,19 @@ See proposal.md for the motivation. These two gems follow the patterns already i
   that only builds objects, an optional `logger` and `notifications` found by container key, and
   `register` calls under a namespace.
 - **Store split.** The core gem defines the store interface and a memory store. The SQL gem
-  supplies a factory. This follows mankai-cache and mankai-cache-sql, including the shared store
-  examples in `lib/mankai/cache/testing/store_examples.rb`.
+  supplies a factory. This follows mankai-cache and mankai-cache-sql, including both shared RSpec
+  store examples (`lib/mankai/auth/testing/store_examples.rb`) and a Minitest store contract module
+  (`lib/mankai/auth/testing/store_contract.rb`).
 - **Signed tokens.** The format is copied from `gems/mankai-sockets/lib/mankai/sockets/tokens.rb`
   (base64url payload, HMAC-SHA256, `Rack::Utils.secure_compare`) and extended with a version,
   per-purpose keys and key rotation. It's copied, not shared (principle 18).
 - **Migrations.** `Migration.render`, `.install` and `.apply` work like
   `gems/mankai-cache-sql/lib/mankai/cache/sql/migration.rb`, with an ERB template that uses
-  `create_table?`.
+  `create_table?`, strict `table_prefix` (`/^[a-z_][a-z0-9_]*$/`) and `migration_dsl`
+  (`%w[ROM::SQL Sequel]`) validation, and `Migration.apply` building `Sequel.migration` directly in
+  Ruby (never `eval`). `mankai-auth-sql` also exposes `Hanami::Diagnostics`
+  (`spec.metadata["hanami_diagnostics"] = "lib/mankai/auth/sql/hanami_diagnostics.rb"`, Zeitwerk-ignored)
+  with `Mankai::Auth::SQL::Diagnostics::MissingTables`.
 - **CLI.** It loads only when `Hanami::CLI::Commands::App::Command` is defined. The SQL gem
   registers an installer for `sql`, as the jobs gems do with `CLI.installers[:sql]`.
 - **IDs.** These are mankai-id `IdType`s: `acct` gives `acct_<ulid>` (31 characters), `idn` gives
@@ -76,16 +81,23 @@ end
 
 The provider lifecycle:
 
-- **`prepare`** validates every setting and requires the hasher gem. Every configuration error,
-  including a missing gem, is raised here.
-- **`start`** only builds objects and registers them.
-- **`stop`** releases anything acquired later.
+- **`prepare`** validates every setting (required keys, types, numeric bounds, allowed enums,
+  `table_prefix` syntax), requires the configured hasher gem(s) with an exact `LoadError#path`
+  guard, and registers every `mankai.auth.*` event up front on the notifications bus when present.
+  Every configuration error, including a missing gem, is raised here before any component is
+  registered.
+- **`start`** only builds objects and registers them. It runs 0 DB queries, makes 0 network calls,
+  spawns 0 threads (`Thread.list.size` unchanged), opens 0 extra DB pools, and is retry-safe if a
+  factory raises partway through.
+- **`stop`** releases only provider-owned resources (such as clearing internal caches) and is
+  idempotent. It never closes or disconnects caller-owned or shared app/slice DB pools or stores.
 
 Neither `prepare` nor `start` touches the database or the network.
 
-A slice builds its own limiter, store and so on in its own provider file. Internal objects are
-never shared between providers. Slices share data only through the stores and caches the app
-points them at.
+A slice builds its own limiter, store and so on in its own provider file (reading slice-prefixed
+settings such as `ADMIN__AUTH_SECRET` via `target["settings"]`). Internal objects are never shared
+between providers. Slices share data only through the stores and caches the app points them at, and
+booting under `HANAMI_SLICES=<slice>` works without loading other slices' providers.
 
 ### Settings
 
@@ -162,7 +174,7 @@ These are registered under `auth.`:
 | `auth.change_email` | operation | always |
 | `auth.delete_account` | operation | always |
 | `auth.session` | session manager: `sign_in`, `sign_out`, `sign_out_everywhere`, `revoke`, `list`, `history`, `reauthenticate` | always |
-| `auth.current` | `call(request)` returns `Success(Principal)` or a `Failure` | always |
+| `auth.current` | `call(request, response = nil)` returns `Success(Principal)` or a `Failure` | always |
 | `auth.cleanup` | deletes, in batches, sessions that ended more than `older_than` ago (required argument) | always |
 | `auth.admin.create_account`, `.disable`, `.enable`, `.unlock`, `.revoke_sessions`, `.force_reset`, `.issue_recovery_token`, `.import_account` | operations | always |
 | `auth.sign_up` | operation | `:registration` |
@@ -182,8 +194,9 @@ Internal objects are built once in `start` and passed to the constructors above:
 - the hasher;
 - the key ring (derived keys);
 - the rate limiter;
-- the instrumenter, a no-op when the app has no `notifications`;
-- the clock;
+- the instrumenter, a no-op (`Instrumenter::NULL`) when the app has no `notifications`;
+- the wall clock (`clock`, default `-> { Time.now.utc }`) and injectable monotonic clock
+  (`Process.clock_gettime(Process::CLOCK_MONOTONIC)`);
 - the id types;
 - a `Policy` value holding every limit and lifetime.
 
@@ -192,8 +205,19 @@ Operations take plain keyword arguments plus `client:`, a `Mankai::Auth::Client`
 `Mankai::Auth::Client.from_rack(request)`. This keeps operations free of Rack (principles 6 and
 12).
 
-Lazily computed shared values are each guarded by a mutex: the dummy hash, the once-per-process
-warnings, and the breach-check cache (principle 3).
+**Concurrency, locks, and clocks (principle 3):**
+- Lazily computed per-instance shared state is each guarded by an instance `Mutex` (never
+  class/module mutable state): the dummy hash on the hasher, the once-per-`Session`-instance
+  insecure-cookie warning flag on `Session`, and the breach-check LRU cache on the HIBP checker.
+- Locks are **never** held across slow I/O, password hashing, or user callbacks: dummy hash
+  computation runs outside the lock (or via lock-free compute + compare-and-set under mutex), HIBP
+  `net/http` requests run outside the LRU mutex, and `Stores::Memory#transaction` releases or
+  scopes locking so user notifier callbacks cannot deadlock or block unrelated threads.
+- **Clocks:** Persisted timestamps, session expiry/idle windows, and token `exp` claims use the
+  configured UTC wall clock (`clock`). Elapsed durations (`duration` event payloads),
+  `RateLimiters::Memory` sliding/fixed windows, and in-process HIBP LRU TTLs use
+  `Process.clock_gettime(Process::CLOCK_MONOTONIC)` (injectable for sleep-free unit specs).
+- Stateful stores, limiters, and caches reset or re-initialize safely after `Process.fork`.
 
 ### Value objects (all `Data.define`, frozen)
 
@@ -207,15 +231,24 @@ warnings, and the breach-check cache (principle 3).
 | `Delivery` | `kind`, `account_id`, `email` (the address to send to). Never a token |
 | `Registration` | `status` (`:created` or `:already_registered`), `account` (`nil` when already registered) |
 | `Client` | `ip`, `user_agent` |
+| `Policy` | Frozen `Data.define` holding validated password, session, remember-me, lockout, confirmation, token-lifetime, redirect, and rate-limit settings |
 
 Stores return these values, never hashes (principle 4). Enumerated values, such as revoke reasons
-and delivery kinds, are Symbols in Ruby and Strings in storage.
+and delivery kinds, are Symbols in Ruby and Strings in storage. Constructors defensively
+`dup.freeze` caller-supplied collections (`methods`, `allowed_return_urls`, `clear_session_keys`,
+`secret_keys`) without mutating caller objects in place, and components holding secrets (`KeyRing`,
+`Hasher`, `ProviderSource`) redact `secret_keys`, `pepper`, `legacy_pepper`, and raw tokens in
+`#inspect`.
 
 ### Schema
 
-All tables use the prefix `mankai_auth_`, configurable per slice. IDs are `String` columns. Times
-are `Time` columns, with microseconds on MySQL and MariaDB as in jobs-sql. There's no tokens
-table, because tokens are stateless.
+All tables use the prefix `mankai_auth_`, configurable per slice and validated against
+`/\A[a-z_][a-z0-9_]*\z/` (principle 17). IDs are `String` columns. Times are `Time` columns, with
+microseconds on MySQL and MariaDB as in jobs-sql. There's no tokens table, because tokens are
+stateless. On SQLite connections without `busy_handler_timeout` configured, `mankai-auth-sql` logs
+a structured advisory warning once per store instance. `mankai-auth-sql` also ships
+`Mankai::Auth::SQL::Diagnostics::MissingTables` matching `*_accounts`, `*_passwords`,
+`*_identities`, and `*_sessions` across SQLite, PostgreSQL, MySQL, and MariaDB.
 
 **`mankai_auth_accounts`**
 
@@ -314,24 +347,33 @@ admin action, and expiry or idle timeout detected on use.
 *Alternative considered:* deleting rows when a session ends, which was the earlier design. It
 keeps the table small, but it loses the history.
 
-**Current principal.** `auth.current.call(request)` does the following:
+**Current principal.** `auth.current.call(request, response = nil)` does the following:
 
-1. It reads the token from the Rack session. If there's none, it tries `auth.remember.restore`.
-   That accepts only an active, remembered row, and renews the Rack session ID.
+1. It reads the token from the Rack session. If there's none, it tries `auth.remember.restore`
+   (passing `response` so an invalid remember cookie can be deleted when `response` is given).
+   Restore accepts only an active, remembered row, and renews the Rack session ID.
 2. It looks up the row by digest, and fails if the row is missing, revoked or expired.
 3. It checks the idle timeout against `last_seen_at`: `idle_timeout` for normal sessions,
    `remember_idle_timeout` for remembered ones.
 4. It checks that the account is neither disabled nor locked.
 5. It updates `last_seen_at` at most once per `touch_interval` (60 s by default).
-6. With `extend_sessions`, it extends the session (see below).
+6. With `extend_sessions`, it extends the session (see below), refreshing the remember cookie on
+   `response` when `response` is provided.
 7. It caches the `Principal` in `request.env["mankai.auth.principal.<session_key>"]` for the rest
    of the request. That's per-request state stored on the request, which principle 3 allows.
    `sign_in` and `sign_out` replace or clear the cached value.
 
+Actions, `before` callbacks, and optional middleware pass `(request, response)` so remember-cookie
+refresh and invalid-cookie deletion work cleanly under Rack 3 (via `response.cookies` on
+`Hanami::Action::Response` or `Rack::Utils.set_cookie_header!` / `delete_cookie_header!` on
+`response.headers`). Read-only callers such as views may call `auth.current.call(request)` without
+`response`, hitting the per-request cache without mutating cookies.
+
 **Extension.** A session's lifetime is `remember_for` when remembered, and `session_lifetime`
 otherwise. The last extension time is derived, so no extra column is needed: it's
 `expires_at - lifetime`. When `now - (expires_at - lifetime) >= extend_after`, `expires_at` becomes
-`min(now + lifetime, created_at + max_session_age)`. The remember cookie is refreshed with it.
+`min(now + lifetime, created_at + max_session_age)`. When `response` is provided, the remember
+cookie is refreshed with the new expiry.
 
 *Alternative considered:* keeping only the account ID and an epoch counter in the cookie. It was
 rejected because sessions couldn't be listed or revoked one by one, and stolen cookies couldn't
@@ -367,19 +409,23 @@ by `reauthenticate_account`. With `:lockout`, a wrong password counts as a faile
 success it sets `authenticated_at` to now and appends an `AuthMethod`. A locked or disabled
 account gets `Failure(:locked)` or `Failure(:disabled)`.
 
-**Cookie safety warning.** The first time `auth.session` handles an HTTPS request whose
-`rack.session.options` lack `secure: true`, it logs a warning once per process saying how to fix
-the app's session configuration. It changes nothing (principles 1 and 17).
+**Cookie safety warning.** The first time a `Session` instance handles an HTTPS request whose
+`rack.session.options` lack `secure: true`, it logs a structured warning once per `Session`
+instance (guarded by an instance mutex, never class/module mutable state, using
+`logger.tagged("mankai-auth")` with stdlib fallback and never `Kernel#warn`) saying how to fix
+the app's session configuration. It changes nothing (principles 1, 2, 7, 13, and 17).
 
 ### Stateless tokens: format, keys and fingerprints
 
-- **Format.** `v1.<payload>.<mac>`. The payload is base64url JSON:
+- **Format.** `v1.<payload>.<mac>`. Tokens longer than 2,048 bytes are rejected immediately with
+  `Failure(:invalid)` before Base64 or JSON decoding. The payload is base64url JSON:
   `{"p": purpose, "a": account_id, "e": exp_unix, "f": fingerprint}`. The MAC is base64url
   `HMAC-SHA256(key(purpose, i), "v1." + payload)`.
 - **Keys.** `key(purpose, i) = HKDF-SHA256(ikm: secret_keys[i], salt: "mankai-auth",
   info: "mankai-auth:v1:" + purpose, length: 32)`, using `OpenSSL::KDF.hkdf`. Tokens are signed
   with `i = 0` and verified with every key in the ring, which is how keys rotate. The fingerprint
-  key is derived the same way, with purpose `fingerprint`.
+  key is derived the same way, with purpose `fingerprint`. Both MAC and fingerprint comparisons use
+  `Rack::Utils.secure_compare`.
 - **Fingerprint.** The first 16 bytes of `HMAC-SHA256(fingerprint_key, state)`, encoded base64url.
   The state for each purpose:
 
@@ -416,7 +462,9 @@ the app's session configuration. It changes nothing (principles 1 and 17).
 ### The notifier never sees a token
 
 Operations call `container[config.notifier].call(delivery)` after their writes, inside the
-operation's transaction. Each kind has a recipient and, if it needs one, a token purpose:
+operation's transaction (with `Stores::Memory` committing or rolling back copy-on-write state
+without holding a global monitor across the user notifier callback). Each kind has a recipient and,
+if it needs one, a token purpose:
 
 | Kind | Sent to | Token purpose the job issues |
 |---|---|---|
@@ -447,21 +495,26 @@ mail. Tokens therefore never sit in the jobs table. With jobs-sql's default
   set, it first appends it as `password + legacy_pepper`, which is Devise's scheme. When a legacy
   hash verifies, the password is rehashed with the main hasher in the same request.
 - **Gem dependencies.** The hasher gems aren't gem dependencies. When the configured gem can't be
-  required, `prepare` fails with `ConfigurationError` naming the line to add to the Gemfile.
-- **Equal timing.** A dummy hash is computed once, at first use, under a mutex. It's verified for
-  unknown emails, accounts without a password, and locked or disabled accounts, so timing is equal
-  (principle 9: not computed at boot). Sign-up also hashes the password before checking whether
-  the email exists, so a taken email takes as long as a new one.
+  required (checked with an exact `LoadError#path` guard so transitive load errors aren't masked),
+  `prepare` fails with `ConfigurationError` naming the line to add to the Gemfile.
+- **Equal timing.** A dummy hash is computed once, at first use, outside the lock (storing the
+  result under an instance mutex). It's verified for unknown emails, accounts without a password,
+  and locked or disabled accounts, so timing is equal (principle 9: not computed at boot). Sign-up
+  also hashes the password before checking whether the email exists, so a taken email takes as long
+  as a new one.
 - **Policy.** Length must be between `password_min_length` (15) and `password_max_length` (128)
   characters, after Unicode NFKC normalization. There are no composition rules. The password must
   not contain the email's local part, and must not be within Levenshtein distance 3 of it. The
   bcrypt hasher also rejects passwords over 72 bytes instead of truncating them.
 - **Breach check.** It's required, and runs last:
   - `:hibp` uses the k-anonymity range API: SHA-1, a 5-character prefix, `Add-Padding: true`,
-    `net/http`, `breach_check_timeout`, and `max_breaches`. By default it fails open on network
-    errors, with an event. `breach_check_fail_closed` changes that.
-  - A container key is resolved on each call.
-  - `:none` logs a warning at boot.
+    `net/http` (executed outside the LRU mutex), `breach_check_timeout`, bounded response size
+    (1 MiB max, plus bounded `Zlib::Inflate` if compressed), `CLOCK_MONOTONIC` LRU TTL, and
+    `max_breaches`. By default it fails open on network errors, with an event.
+    `breach_check_fail_closed` changes that.
+  - A container key is resolved on each call; the resolved component implements
+    `#call(password)` returning `true` when breached and `false` otherwise.
+  - `:none` logs a structured warning at start.
 
   The network is never called at boot.
 
@@ -471,19 +524,21 @@ mail. Tokens therefore never sit in the jobs table. With jobs-sql's default
 the container, or `:none`.
 
 - **Limiter contract.** `call(bucket, key, limit:, period:, cost: 1)` returns
-  `Success(remaining)` or `Failure(:rate_limited, retry_after)`. With `cost: 0` it only checks,
-  without counting.
+  `Success(remaining)` or `Failure([:rate_limited, retry_after])` (single-argument tuple, matched
+  as `in Failure[:rate_limited, retry_after]`). With `cost: 0` it only checks, without counting.
 - **Keys.** These are hex SHA-256 digests of the IP, the normalized email or the account ID, so
   limiter stores never hold raw personal data.
 - **Built-in limiters.**
-  - `RateLimiters::Memory.new`: per process, guarded by a mutex, for development and tests.
+  - `RateLimiters::Memory.new(monotonic_clock: ...)`: per process, guarded by a mutex, using
+    `CLOCK_MONOTONIC` windows (injectable for sleep-free unit tests) and fork-safe reset, for
+    development and tests.
   - `RateLimiters::Cache.factory(cache_key:)`: a factory that resolves the cache component from
     the container at first use. It counts with mankai-cache's `increment(key, amount, expires_in:)`
     in fixed windows.
   - `RateLimiters::Cache.new(cache:)` does the same in plain Ruby.
-- **Opting out.** `:none` logs one warning at boot.
+- **Opting out.** `:none` logs one structured warning at start.
 - **Limiter errors.** These fail open with an event, unless `rate_limiter_fail_closed` is true. In
-  that case the operation returns `Failure(:rate_limited, nil)`.
+  that case the operation returns `Failure([:rate_limited, nil])`.
 - **Buckets and defaults.** Each can be overridden in `rate_limits`:
 
 | Bucket | Key | Limit | Counted |
@@ -555,37 +610,49 @@ inherent to per-account lockout. The docs explain it and recommend `:both`, a pa
 `store.transaction { … }` is public. The SQL store uses the configured gateway's
 `Sequel::Database#transaction`. That joins an outer transaction already open on the same database,
 which is the app's ROM transaction when the gateway is the app's default. Every operation that
-writes more than one row runs inside `store.transaction`. Generated sign-up code wraps
-`auth.sign_up` and the app's `user_repo.create` in one transaction.
+writes more than one row runs inside `store.transaction`. Generated sign-up puts the transaction
+wrapping `auth.sign_up` and the app's `user_repo.create` inside an app `Dry::Operation` (for
+example `app/operations/auth/sign_up.rb`), keeping the generated HTTP action thin (principle 6).
 
 ### Slices
 
 A slice registers its own `:auth` provider. Keys are prefixed with the slice
-(`admin:auth.current`). `hanami auth install --slice admin` generates code for that slice and
-prints a provider with these values for it:
+(`admin:auth.current`). `hanami auth install --slice admin` generates code for that slice (reading
+slice-prefixed settings such as `ADMIN__AUTH_SECRET` via `target["settings"]`) and prints a
+provider with these values for it:
 
 - `session_key` `mankai.auth.admin`;
 - `remember_cookie` `admin_auth_remember`;
 - store `table_prefix` `admin_auth_`;
 - its own notifier key.
 
-Sessions in different slices are independent.
+Sessions in different slices are independent. If a slice shares a DB gateway or store instance
+with the app or another slice, `ProviderSource#stop` never closes or disconnects that shared
+pool/store. Partial slice booting via `HANAMI_SLICES=<slice>` works without starting other slices'
+providers.
 
 ### Installer
 
-`hanami auth install [--slice NAME] [--backend sql|memory] [--skip-views]` writes these files and
-skips any that already exist:
+`hanami auth install [--slice NAME] [--backend sql|memory] [--skip-views]` validates `--slice NAME`
+against `/\A[a-z_][a-z0-9_]*\z/` (principle 17), writes these files, and skips any that already
+exist:
 
 - **Actions:** sign in and out, sign up, password reset, confirmation, unlock, and account
   settings (change password, change email, sessions and history, revoke, reauthenticate, delete).
 - **Views and templates.**
-- **A base-action module:** `app/actions/auth/authentication.rb`, providing `require_account`
-  and `current_principal`. `require_account` stores the return path through `auth.return_to`.
-- **A notifier:** `app/operations/auth/deliver.rb`. If mankai-jobs is bundled, it also writes a
-  delivery job and enqueues it with `kind`, `account_id` and `email`. Otherwise it delivers inline.
-- **A mailer and its templates**, if hanami-mailer is bundled.
+- **A base-action module:** `app/actions/auth/authentication.rb` (with `# auto_register: false` so
+  Zeitwerk/Hanami container registration skips the mixin module), providing `require_account` and
+  `current_principal` (calling `auth.current.call(request, response)`). `require_account` stores
+  the return path through `auth.return_to`.
+- **A sign-up operation:** `app/operations/auth/sign_up.rb` (`Dry::Operation`) wrapping
+  `auth.sign_up` and app-level user creation in one transaction so the sign-up action remains thin.
+- **A notifier:** `app/operations/auth/deliver.rb`. If mankai-jobs is bundled (checked via exact
+  `LoadError#path`), it also writes a delivery job and enqueues it with `kind`, `account_id` and
+  `email`. Otherwise it delivers inline.
+- **A mailer and its templates**, if `hanami-mailer` is bundled (exact `LoadError#path` guard).
 - **A locale file:** `config/i18n/en/auth.yml`.
-- **The SQL migration**, through `CLI.installers[:sql]`, named after the table prefix.
+- **The SQL migration**, through `CLI.installers[:sql]`, named after the table prefix, with an
+  editable header comment explaining that the app owns the file.
 
 It then prints the routes, the `auth_secret` setting, the provider file and the Gemfile additions
 (the hasher gem). It never edits existing files (principle 8).
@@ -604,8 +671,13 @@ It then prints the routes, the `auth_secret` setting, the provider file and the 
 
 ### Events
 
-Every event is registered at start. The payload fields come only from the allow-list in
-`specs/auth/events`.
+Every event is registered up front in `ProviderSource#prepare` (using a thread-safe
+`Instrumenter#register`, and `Instrumenter::NULL` when no notifications bus is present). The
+payload fields come only from the allow-list in `specs/auth/events`, and every `duration` field is
+measured with `Process.clock_gettime(Process::CLOCK_MONOTONIC)`. All diagnostic warnings and error
+logs use structured keyword arguments via `Hanami::UniversalLogger` (`logger.tagged("mankai-auth")`
+with stdlib `Logger` fallback, zero `Kernel#warn`, zero secrets/tokens/PII). Every event is
+documented 1:1 in `gems/mankai-auth/README.md`.
 
 | Event | Published by | When | Payload |
 |---|---|---|---|
@@ -638,12 +710,20 @@ Every event is registered at start. The payload fields come only from the allow-
 
 ### Errors and failure reasons
 
-- **Errors.** `Mankai::Auth::Error` is the base class. It has these subclasses:
-  - `ConfigurationError`, for boot and use mistakes, with a fix in the message;
-  - `StoreError`.
-- **Expected outcomes** are `Failure(reason)` or `Failure(reason, details)`. Each operation's
-  reasons are listed in its spec. `Failure(:invalid_input, errors)` carries dry-schema errors
-  keyed by field.
+- **Errors.** `Mankai::Auth::Error < StandardError` is the base class. It has these subclasses:
+  - `ConfigurationError`, for boot and use mistakes (including invalid `gateway`, `table_prefix`,
+    or setting types/bounds), with a fix in the message;
+  - `StoreError`, wrapping unexpected database or adapter exceptions while preserving the original
+    exception as `cause`.
+  - Unknown keyword arguments passed directly to `Mankai::Auth::SQL.store(...)` raise Ruby's
+    `ArgumentError` immediately at the call site; invalid option values raise `ConfigurationError`
+    during `prepare`/`start` (or at direct construction).
+- **Expected outcomes** are `Failure(reason)` or single-argument tuple `Failure([reason, details])`
+  (pattern-matched as `in Failure[:invalid_input, errors]`, `in Failure[:rate_limited, retry_after]`,
+  `in Failure[:sign_up_denied, reason]`). `dry-monads` `Failure(...)` accepts one positional
+  argument, so two-argument `Failure(a, b)` is never used. `Failure([:invalid_input, errors])`
+  carries dry-schema errors keyed by field (with `dry-schema` rules checking `hash.key?` rather
+  than truthiness on optional fields).
 
 ### Additional hardening
 
@@ -655,14 +735,16 @@ Each of these is small, and each is turned on or off by a written setting.
   It refuses Argon2 above 1 GiB memory, 10 iterations or parallelism 16, and bcrypt above cost 16.
   A hostile or corrupted imported hash then can't exhaust memory or CPU.
 - **Breach-check cache.** Range-API responses are cached per 5-character prefix for
-  `breach_check_cache_ttl`. The in-process cache is an LRU of 10,000 entries behind a mutex, or
-  the app's cache component via `breach_check_cache_key`.
+  `breach_check_cache_ttl` (monotonic TTL). The in-process cache is an LRU of 10,000 entries
+  behind a mutex (with HTTP calls running outside the lock and response bodies capped at 1 MiB
+  plus bounded `Zlib::Inflate`), or the app's cache component via `breach_check_cache_key`.
 - **Admin recovery token.** `auth.admin.issue_recovery_token` returns a token for support staff to
   hand over by another channel. It returns the token to the caller and never puts it in events or
   logs.
 - **Account import.** `auth.admin.import_account` accepts an existing hash, but only one that the
   main or a legacy hasher recognizes within the bounds.
-- **Sign-up guard.** One explicit container key, `sign_up_guard`, resolved on each call. It's
+- **Sign-up guard.** One explicit container key, `sign_up_guard`, resolved on each call. The
+  component implements `#call(email:, client:)` returning `Success(...)` or `Failure(reason)`. It's
   called before the existence check, so a denial looks the same for registered and new emails.
 - **Session extension.** Optional, and capped at `created_at` plus `max_session_age`.
 - **Remember-cookie domain and path.** The default is host-only, because a shared domain widens
@@ -729,8 +811,33 @@ The finished gems must show each of these properties. Task 11.1 checks them.
   `RateLimiters::Cache` with a shared store.
 - **A memory-hard hash on every sign-in, at about 19 MiB.** The rate limits bound it. Parameters
   can be changed with `hasher_options`, and the docs list the cost of each setting.
-- **Lockout can be abused to keep an account locked.** See "Lockout is temporary". The trade-off
-  is documented, and the settings that soften it are listed.
+- **Lockout can be abused to keep an account locked and permanently revokes active sessions on next
+  use (intentional P17 trade-off).** See "Lockout is temporary". Revoking an active session when
+  the account becomes locked stops a compromised session quickly, at the cost of DoS amplification
+  when an attacker knows a user's email. The trade-off is documented, and the settings that soften
+  it (`unlock_strategy: :both`, lowering `sign_in_email` below `maximum_attempts`) are listed.
+- **Fail-open defaults for external rate-limiter and breach-check failures (intentional P17
+  tension).** `rate_limiter_fail_closed` and `breach_check_fail_closed` default to `false` so a
+  transient Redis/SQL cache hiccup or HIBP outage does not lock all users out of signing in or
+  signing up; every failure emits an observable event (`rate_limiter_error` / `breach_check_error`)
+  and structured warning, and security-sensitive apps can opt in to `true`.
+- **UTC wall clock vs `CLOCK_MONOTONIC` boundary (intentional P3 distinction).** Persisted database
+  timestamps (`expires_at`, `last_seen_at`, `locked_until`), session windows, and stateless token
+  `exp` claims must be comparable across processes and restarts and therefore use the UTC wall
+  clock (`clock`). Elapsed event `duration`, in-process `RateLimiters::Memory` windows, and
+  in-process HIBP LRU TTLs use `CLOCK_MONOTONIC`.
+- **Bare return values on read/inspection queries (intentional P5 pragmatic boundary).** Store read
+  methods (`find_*`, `list_sessions`), `auth.session.list`, `auth.session.history`, and
+  `auth.cleanup.call` return frozen values, arrays, `nil`, or integer counts directly rather than
+  wrapping in `Success(...)`, while all state-changing and fallible operations return `Dry::Monads::Result`.
+- **Remember-me non-rotation on restore & `cookie_secure: :auto` behind reverse proxies.**
+  Restoring a session renews the Rack session ID while keeping the same remember token (so
+  concurrent browser tabs don't race and invalidate each other). `cookie_secure: :auto` relies on
+  Rack's `request.ssl?`; apps behind TLS-terminating reverse proxies must configure trusted
+  `X-Forwarded-Proto` handling or set `cookie_secure: true` in production.
+- **`rack` runtime dependency in `mankai-auth` (intentional P12 trade-off).** `mankai-auth` depends
+  on `rack` (never `hanami`) for `Rack::Utils.secure_compare` and Rack 3 cookie header helpers.
+  Core operations remain Rack-free and work in plain Ruby without Hanami.
 - **Fingerprint tokens can't be revoked one at a time.** Changing the underlying state (setting a
   password, confirming, changing the email) or rotating `secret_keys` revokes them in bulk.
   Requesting a new reset doesn't revoke earlier ones. The docs say so.
@@ -739,7 +846,7 @@ The finished gems must show each of these properties. Task 11.1 checks them.
 
 ## Migration Plan
 
-These are new gems; no existing app breaks. Release order: mankai-id (already planned), then
+These are new gems; no existing app breaks. Release order: mankai-id (already shipped), then
 mankai-auth 0.1.0, then mankai-auth-sql 0.1.0. A guide covers migrating from Devise:
 
 1. Import each user with `auth.admin.import_account(email:, password_hash:, confirmed_at:,
