@@ -16,6 +16,8 @@ module Mankai
       # @api private
       # @since 0.1.0
       class Container
+        # @api private
+        # @since 0.1.0
         attr_reader :container, :namespace
 
         # @api private

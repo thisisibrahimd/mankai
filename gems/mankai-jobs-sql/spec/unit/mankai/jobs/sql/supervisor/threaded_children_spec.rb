@@ -41,13 +41,10 @@ RSpec.describe Mankai::Jobs::SQL::Supervisor::ThreadedChildren do
     expect(built.map(&:last)).to eq([7])
 
     built.first.first.stop
-    deadline = Time.now + 2
-    until built.size == 2 || Time.now > deadline
-      children.replace_dead(supervisor_id: 7)
-      sleep 0.01
-    end
+    children.instance_variable_get(:@children).each_key { |thread| thread.join(2) }
+    children.replace_dead(supervisor_id: 7)
     expect(runs.pop).to eq(:worker)
-    expect(log.string).to include("worker thread exited; restarting")
+    expect(log.string).to include("thread exited; restarting kind=worker")
 
     children.stop(timeout: 1)
     expect(children).to be_empty

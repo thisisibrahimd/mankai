@@ -123,7 +123,7 @@ module Mankai
         # @return [Time, nil] nil without a period
         #
         # @api public
-        # @since 0.1.0
+        # @since 0.2.0
         def expires_at(enqueued_at)
           return unless period
 
@@ -214,7 +214,7 @@ module Mankai
         # How many keys are held, including keys kept after success until their period ends.
         #
         # @api public
-        # @since 0.1.0
+        # @since 0.2.0
         def size
           @mutex.synchronize do
             drop_expired

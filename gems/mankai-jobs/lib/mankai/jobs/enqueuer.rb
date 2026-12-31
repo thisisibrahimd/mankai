@@ -23,6 +23,8 @@ module Mankai
     class Enqueuer
       include Dry::Monads[:result]
 
+      # @api private
+      # @since 0.1.0
       attr_reader :builder, :backend, :middleware, :instrumenter, :error_reporter, :logger
 
       # @param middleware [Array<#call>] objects called with an Envelope, returning an Envelope,
@@ -138,10 +140,13 @@ module Mankai
       # @api private
       # @since 0.1.0
       def report_after_enqueue(envelope, error)
-        logger&.error("[mankai-jobs] after_enqueue for #{envelope.job} failed: #{error.class}: #{error.message}")
+        Logging.error(
+          logger, "after_enqueue failed",
+          job: envelope.job, id: envelope.id, error: error.class.name, message: error.message
+        )
         error_reporter&.call(error, job: envelope.job, id: envelope.id, attempts: 0, status: :enqueued)
       rescue StandardError => exception
-        logger&.error("[mankai-jobs] error reporter failed: #{exception.class}: #{exception.message}")
+        Logging.error(logger, "error reporter failed", error: exception.class.name, message: exception.message)
       end
 
       # @api private

@@ -25,12 +25,20 @@ module Mankai
         NAMES = %i[records ready scheduled claimed blocked failed processes semaphores pauses recurring_tasks
                    recurring_runs].freeze
 
+        # Strict SQL identifier pattern for table prefixes (also enforced by Options).
+        #
+        # @api private
+        # @since 0.2.0
+        PREFIX_PATTERN = /\A[a-z_][a-z0-9_]*\z/
+
+        # @api private
+        # @since 0.1.0
         attr_reader :prefix
 
         # @api private
         # @since 0.1.0
         def initialize(prefix = "jobs_")
-          @prefix = prefix.to_s
+          @prefix = validate_prefix!(prefix)
           @names = NAMES.to_h { |name| [name, :"#{@prefix}#{name}"] }.freeze
         end
 
@@ -44,6 +52,18 @@ module Mankai
         # @since 0.1.0
         def to_h
           @names
+        end
+
+        private
+
+        # @api private
+        # @since 0.2.0
+        def validate_prefix!(prefix)
+          value = prefix.to_s
+          return value if PREFIX_PATTERN.match?(value)
+
+          raise ConfigurationError,
+            "invalid table_prefix #{prefix.inspect}; must match #{PREFIX_PATTERN.inspect}"
         end
       end
     end

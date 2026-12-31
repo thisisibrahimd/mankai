@@ -26,14 +26,12 @@ module Mankai
         # @since 0.1.0
         IN_TRANSACTION_MODES = %i[join after_commit raise].freeze
 
+        # @api private
+        # @since 0.1.0
         attr_reader :database, :semaphores, :processes, :admin, :recurring_tasks
 
         def_delegators :database, :db, :tables, :clock, :instrumenter, :table, :transaction
 
-        # @param instrumenter [Mankai::Jobs::Instrumenter] receives "mankai.jobs.sql.*" events
-        #
-        # @api private
-        # @since 0.1.0
         # Decides what happens to a job whose process died while running it: called with the
         # envelope and the error to record, returns the Outcome to apply. This default fails the
         # job; the backend factory passes Runner#recover, which applies the job's retry rules.
@@ -42,6 +40,7 @@ module Mankai
         # @since 0.1.0
         FAIL_LOST = ->(envelope, error) { Outcome.failed(envelope, ErrorInfo.from_exception(error)) }
 
+        # @param instrumenter [Mankai::Jobs::Instrumenter] receives "mankai.jobs.sql.*" events
         # @param rescuer [#call] see FAIL_LOST
         # @param wakeup [Wakeup::Mechanism] signalled whenever jobs become ready
         #
@@ -58,6 +57,8 @@ module Mankai
           @preserve_finished = preserve_finished
           @rescuer = rescuer
           @wakeup = wakeup
+          @unique_keys_mutex = Mutex.new
+          @unique_keys = false
           @in_transaction = in_transaction
           @semaphores = Semaphores.new(db: db, table: tables[:semaphores], clock: clock)
           @processes = ProcessRegistry.new(database: database, store: self)
@@ -365,9 +366,11 @@ module Mankai
         # @since 0.1.0
         def unique_keys?
           # Only a positive answer is kept, so a migration run after boot is noticed.
-          return true if @unique_keys
+          return true if @unique_keys_mutex.synchronize { @unique_keys }
 
-          @unique_keys = db.schema(tables[:records], reload: true).any? { |column, _| column == :unique_key }
+          present = db.schema(tables[:records], reload: true).any? { |column, _| column == :unique_key }
+          @unique_keys_mutex.synchronize { @unique_keys = true } if present
+          present
         end
 
         # Queues whose jobs are not claimed.

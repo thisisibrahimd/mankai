@@ -11,13 +11,61 @@ module Mankai
     # @api private
     # @since 0.1.0
     module CLI
+      # Thread-safe registry of backend CLI installers registered by adapter gems at load time.
+      #
+      # @api private
+      # @since 0.2.0
+      class InstallerRegistry
+        # @api private
+        # @since 0.2.0
+        def initialize
+          @mutex = Mutex.new
+          @entries = {}
+        end
+
+        # @api private
+        # @since 0.2.0
+        def [](key)
+          @mutex.synchronize { @entries[key] }
+        end
+
+        # @api private
+        # @since 0.2.0
+        def []=(key, installer)
+          @mutex.synchronize { @entries[key] = installer }
+        end
+
+        # @api private
+        # @since 0.2.0
+        def fetch(key, &block)
+          @mutex.synchronize { @entries.fetch(key, &block) }
+        end
+
+        # @api private
+        # @since 0.2.0
+        def keys
+          @mutex.synchronize { @entries.keys }
+        end
+
+        # @api private
+        # @since 0.2.0
+        def delete(key)
+          @mutex.synchronize { @entries.delete(key) }
+        end
+      end
+
+      # @api private
+      # @since 0.2.0
+      INSTALLERS = InstallerRegistry.new
+      private_constant :INSTALLERS
+
       # Installers for `hanami jobs install --backend=NAME`, added by adapter gems:
       # objects with `call(root:, out:, **options)`.
       #
       # @api private
       # @since 0.1.0
       def self.installers
-        (@installers ||= {})
+        INSTALLERS
       end
 
       # Raises UnsupportedError unless the backend defines an optional method a command needs.
@@ -85,7 +133,7 @@ module Mankai
             Hanami.app["#{provider}.backend"], :run, "has no worker processes; jobs run inside this process"
           )
           options = {mode: mode.to_sym, only: kinds}
-          # Reload changed code between jobs where Hanami supports it (3.1+, code_reloading on).
+          # Reload changed code between jobs where Hanami supports it (3.1+, config.reloading.enabled).
           reloader = Reloader.for(Hanami.app, logger: (Hanami.app["logger"] if Hanami.app.key?("logger")))
           options[:reloader] = reloader if reloader && backend.method(:run).parameters.any? { |_, name|
             name == :reloader

@@ -80,6 +80,48 @@ RSpec.describe Mankai::Jobs::ProviderSource do
     expect(container["queue.enqueuer"].call("queue.enqueuer").failure.first).to eq(:unknown_job)
   end
 
+  it "registers every job event during prepare before start" do
+    require "dry/monitor"
+    notifications = Dry::Monitor::Notifications.new(:test)
+    container.register("notifications", notifications)
+    container.prepare(:queue)
+
+    %w[enqueue enqueue_many perform retry snooze discard fail hung].each do |name|
+      expect { notifications.subscribe(:"mankai.jobs.#{name}") { nil } }.not_to raise_error
+    end
+  end
+
+  it "spawns zero threads when starting with the :async backend" do
+    job = greeter.new
+    app = Class.new(Dry::System::Container) do
+      register "jobs.greet", job
+      register "logger", Logger.new(StringIO.new)
+
+      register_provider(:queue, namespace: true, from: :mankai_jobs, source: :jobs) do
+        configure { |config| config.backend = :async }
+      end
+    end
+
+    before_threads = Thread.list.size
+    app.start(:queue)
+    expect(Thread.list.size).to eq(before_threads)
+    app.stop(:queue)
+  end
+
+  it "returns UnknownJobError for unloaded slices (partial HANAMI_SLICES loading)" do
+    loaded_slice = Class.new(Dry::System::Container)
+    loaded_slice.register("jobs.ping", greeter.new)
+    slices = Class.new do
+      def initialize(map) = @map = map
+      def [](name) = @map.fetch(name)
+    end.new(billing: loaded_slice)
+    fake_app = Struct.new(:slices).new(slices)
+    registry = Mankai::Jobs::Registry::Slices.new(fake_app)
+
+    expect(registry.fetch("billing:jobs.ping")).to be_a(greeter)
+    expect { registry.fetch("admin:jobs.import") }.to raise_error(Mankai::Jobs::UnknownJobError, /no slice "admin"/)
+  end
+
   describe Mankai::Jobs::Testing do
     include Mankai::Jobs::Testing
 

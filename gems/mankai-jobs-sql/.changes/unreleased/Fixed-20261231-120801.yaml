@@ -1,0 +1,10 @@
+kind: Fixed
+body: >-
+  Validated `table_prefix` against `/\A[a-z_][a-z0-9_]*\z/` across `Tables`, `Options`, and
+  `Migration`, removed `eval` from `Migration.apply` in favor of static `Sequel.migration`
+  builders, deferred `Factory.quiet_copy` until worker processes need it and passed
+  `keep_reference: false` to `Sequel.connect`, synchronized `Store#unique_keys?` and
+  `Wakeup::Listener` flags for non-GVL thread safety, froze `Record` without mutating caller rows,
+  raised `Mankai::Jobs::Error` in `Diagnostics::MissingTables#run_fix`, switched internal logs to
+  structured logging, declared `dry-schema` in the gemspec, and fixed YARD visibility tags.
+time: 2026-12-31T12:08:01.000000000Z

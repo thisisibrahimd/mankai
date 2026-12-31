@@ -130,7 +130,7 @@ RSpec.describe Mankai::Jobs::SQL::Wakeup do
       fake_remote.healthy = true
       @worker = worker(described_class::Mechanism.new(remote: fake_remote))
       thread = Thread.new { @worker.send(:work) }
-      sleep 0.1
+      Thread.pass until thread.status == "sleep"
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       stack.enqueuer.call("jobs.echo")
       fake_remote.receiver.call(["default"])
@@ -158,15 +158,26 @@ RSpec.describe Mankai::Jobs::SQL::Wakeup do
       Class.new(described_class::Listener) do
         const_set(:MECHANISM, :fake)
 
-        def drop! = @drop = true
+        def initialize(**)
+          super
+          @signals = Queue.new
+        end
+
+        def drop!
+          @signals << :drop
+        end
+
+        def stop
+          @signals << :stop
+          super
+        end
 
         private
 
         def listen(_db, ready)
           ready.call
-          sleep 0.005 until @drop || stopping?
-          @drop = false
-          raise Sequel::DatabaseDisconnectError, "dropped" unless stopping?
+          signal = @signals.pop
+          raise Sequel::DatabaseDisconnectError, "dropped" if signal == :drop && !stopping?
         end
       end
     end
@@ -201,13 +212,21 @@ RSpec.describe Mankai::Jobs::SQL::Wakeup do
     end
 
     it "stops within its stop timeout while a connect hangs" do
-      @listener = listener_class.new(connect: -> { sleep 30 }, process_id: 1, events: recorder,
-        stop_timeout: 0.1).start(->(_) {})
-      sleep 0.05
+      entered = Queue.new
+      blocker = Queue.new
+      @listener = listener_class.new(
+        connect: lambda {
+          entered << true
+          blocker.pop
+        },
+        process_id: 1, events: recorder, stop_timeout: 0.1
+      ).start(->(_) {})
+      entered.pop
 
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       @listener.stop
       @listener = nil
+      blocker.close
 
       expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
     end

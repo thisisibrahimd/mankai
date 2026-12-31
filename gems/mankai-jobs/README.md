@@ -204,12 +204,10 @@ module Bookshelf
       retry_on :rate_limited, attempts: :unlimited, wait: ->(attempt, _error) { 60 * attempt }
       discard_on :user_missing, report: true
 
-      include Deps["repos.user_repo", "mailers.welcome"]
+      include Deps["operations.send_welcome_email"]
 
       def call(user_id:)
-        user = user_repo.find(user_id) or return Failure(:user_missing)
-        welcome.deliver(user:)
-        Success()
+        send_welcome_email.call(user_id: user_id)
       end
     end
   end
@@ -648,8 +646,9 @@ the following events:
 
 Backends publish their own events, such as `mankai.jobs.sql.claim`.
 
-The events are registered when the `queue` provider starts, and dry-monitor raises an error if you
-subscribe to an event that isn't registered yet. Subscribe from the provider itself, after it starts:
+The events are registered when the `queue` provider prepares (before `start`), and dry-monitor
+raises an error if you subscribe to an event that isn't registered yet. Subscribe from the provider
+itself, after it starts:
 
 ```ruby
 # config/providers/queue.rb
@@ -660,15 +659,19 @@ Hanami.app.register_provider(:queue, namespace: true, from: :mankai_jobs, source
 
   after(:start) do
     target["notifications"].subscribe(:"mankai.jobs.fail") do |event|
-      target["logger"].error("Job #{event[:envelope].job} failed: #{event[:outcome].error&.message}")
+      target["logger"].error("job failed", job: event[:envelope].job, error: event[:outcome].error&.message)
     end
   end
 end
 ```
 
+> **Note:** `mankai.jobs.*` event payloads carry `Envelope` (including `args`) and `Outcome`
+> objects so subscribers can inspect job metadata and retry status. Don't log `envelope.args` or
+> `outcome.value` verbatim without filtering sensitive fields.
+
 The `after(:start)` block runs wherever the provider starts: in the web process, in the console when
 you first use a `queue.` component, and in `hanami jobs start`, including with `--prepare`. To
-subscribe from another provider, call `target.start(:queue)` in that provider's `start` step first.
+subscribe from another provider, call `target.prepare(:queue)` (or `target.start(:queue)`) first.
 
 ## Recurring tasks
 
@@ -874,7 +877,8 @@ follow these steps:
       def self.backend(**options) = ->(context) { Backend.new(context, **options) }
     end
 
-    config.backend = Mankai::Jobs::Redis.backend(url: ENV["REDIS_URL"])
+    # config/providers/queue.rb
+    config.backend = Mankai::Jobs::Redis.backend(url: target["settings"].redis_url)
     ```
 
 1. Optional: To publish your own events, call `context.instrumenter.register(:"redis.claim")` when
@@ -886,3 +890,4 @@ follow these steps:
 - `ThreadPool`
 - `Timer`
 - `Sleeper`: An interruptible sleep that is safe to wake from signal handlers.
+- `RunMonitor`: Watches active worker runs and reports hung jobs (`mankai.jobs.hung` and `JobHungError`).

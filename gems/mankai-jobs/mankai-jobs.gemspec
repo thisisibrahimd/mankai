@@ -6,7 +6,7 @@ require "mankai/jobs/version"
 
 Gem::Specification.new do |spec|
   spec.name          = "mankai-jobs"
-  spec.authors       = ["Ibrahim Diallo"]
+  spec.authors       = ["Mankai contributors"]
   spec.email         = ["thisis@ibrahimd.com"]
   spec.license       = "MIT"
   spec.version       = Mankai::Jobs::VERSION.dup
@@ -29,6 +29,7 @@ Gem::Specification.new do |spec|
 
   spec.required_ruby_version = ">= 3.3"
 
+  spec.add_runtime_dependency "bigdecimal", ">= 3.1"
   spec.add_runtime_dependency "dry-configurable", "~> 1.2"
   spec.add_runtime_dependency "dry-monads", "~> 1.6"
   spec.add_runtime_dependency "dry-schema", "~> 1.13"

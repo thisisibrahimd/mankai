@@ -48,7 +48,7 @@ module Mankai
           def replace_dead(supervisor_id:)
             @children.each_key.reject(&:alive?).each do |thread|
               spec, = @children.delete(thread)
-              @logger.warn("[mankai-jobs] #{spec.kind} thread exited; restarting")
+              Jobs::Logging.warn(@logger, "thread exited; restarting", kind: spec.kind)
               start(spec, supervisor_id: supervisor_id)
             end
           end

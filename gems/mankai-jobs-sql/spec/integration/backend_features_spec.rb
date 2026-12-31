@@ -209,6 +209,20 @@ RSpec.describe "SQL backend features" do
   end
 
   describe "quiet polling" do
+    it "defers allocating the quiet polling pool until worker processes need it" do
+      io = StringIO.new
+      app_db = Sequel.connect(DATABASE_URL, max_connections: 10, logger: Logger.new(io))
+      context = Mankai::Jobs::Context.new(
+        builder: nil, runner: nil, clock: clock, logger: null_logger
+      )
+
+      expect(Mankai::Jobs::SQL::Factory).not_to receive(:quiet_copy)
+      backend = Mankai::Jobs::SQL::Factory.call(context, gateway: app_db)
+      backend.close
+    ensure
+      app_db&.disconnect
+    end
+
     it "gives worker processes their own connection pool, without the app's loggers" do
       io = StringIO.new
       app_db = Sequel.connect(DATABASE_URL, max_connections: 10, logger: Logger.new(io))

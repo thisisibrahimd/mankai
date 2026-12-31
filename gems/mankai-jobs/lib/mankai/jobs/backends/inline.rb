@@ -49,7 +49,10 @@ module Mankai
 
           raise JobFailedError, outcome if @raise_on_failure
 
-          @logger&.error("[mankai-jobs] inline job #{envelope.job} #{outcome.status}: #{outcome.error&.message}")
+          Logging.error(
+            @logger, "inline job failed",
+            job: envelope.job, id: envelope.id, status: outcome.status, message: outcome.error&.message
+          )
           envelope
         end
       end

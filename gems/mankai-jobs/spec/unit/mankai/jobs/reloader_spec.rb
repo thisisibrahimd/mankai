@@ -4,24 +4,28 @@ require "tmpdir"
 require "fileutils"
 
 RSpec.describe Mankai::Jobs::Reloader do
+  let(:reloading_config_class) { Struct.new(:enabled, :watch_dirs) }
+
   let(:app_class) do
-    Struct.new(:root, :reloads, :code_reloading) do
+    reloading_cls = reloading_config_class
+    Struct.new(:root, :reloads, :reloading_enabled, :watch_dirs) do
       def reload
         self.reloads += 1
       end
 
-      def config
-        Struct.new(:code_reloading).new(code_reloading)
+      define_method(:config) do
+        reloading = reloading_cls.new(reloading_enabled, watch_dirs)
+        Struct.new(:reloading).new(reloading)
       end
     end
   end
 
-  it "reloads only when watched files change" do
+  it "reloads only when watched files change using Hanami 3.1 config.reloading.enabled" do
     Dir.mktmpdir do |root|
       FileUtils.mkdir_p(File.join(root, "app/jobs"))
       file = File.join(root, "app/jobs/a.rb")
       File.write(file, "1")
-      app = app_class.new(root, 0, true)
+      app = app_class.new(root, 0, true, nil)
       reloader = described_class.for(app)
 
       expect(reloader.changed?).to be(false)
@@ -39,8 +43,79 @@ RSpec.describe Mankai::Jobs::Reloader do
     end
   end
 
-  it "is unavailable without code reloading or Hanami.app.reload" do
-    expect(described_class.for(app_class.new("/tmp", 0, false))).to be_nil
+  it "honors config.reloading.watch_dirs when configured" do
+    Dir.mktmpdir do |root|
+      FileUtils.mkdir_p(File.join(root, "custom"))
+      FileUtils.mkdir_p(File.join(root, "app"))
+      app = app_class.new(root, 0, true, ["custom"])
+      reloader = described_class.for(app)
+
+      File.write(File.join(root, "app/ignored.rb"), "1")
+      expect(reloader.changed?).to be(false)
+
+      File.write(File.join(root, "custom/watched.rb"), "2")
+      expect(reloader.changed?).to be(true)
+      expect(reloader.call).to be(true)
+      expect(app.reloads).to eq(1)
+    end
+  end
+
+  it "warns with structured fields when restart-required files change instead of silently reloading" do
+    Dir.mktmpdir do |root|
+      FileUtils.mkdir_p(File.join(root, "config/settings"))
+      File.write(File.join(root, "config/app.rb"), "1")
+      entries = []
+      structured_logger = Class.new do
+        define_method(:tagged) do |tag, &block|
+          @tag = tag
+          block.call
+        ensure
+          @tag = nil
+        end
+        define_method(:warn) { |msg, **kwargs| entries << [:warn, @tag, msg, kwargs] }
+        define_method(:info) { |msg, **kwargs| entries << [:info, @tag, msg, kwargs] }
+      end.new
+
+      app = app_class.new(root, 0, true, nil)
+      reloader = described_class.for(app, logger: structured_logger)
+
+      File.write(File.join(root, "config/app.rb"), "2")
+      File.utime(Time.now + 5, Time.now + 5, File.join(root, "config/app.rb"))
+      expect(reloader.changed?).to be(true)
+      expect(reloader.call).to be(false)
+      expect(app.reloads).to eq(0)
+      expect(entries).to eq([[:warn, "mankai-jobs", "restart required", {files: "config/app.rb"}]])
+      expect(reloader.changed?).to be(false)
+    end
+  end
+
+  it "emits structured reload logs when the logger supports kwargs and tagged" do
+    Dir.mktmpdir do |root|
+      FileUtils.mkdir_p(File.join(root, "app"))
+      entries = []
+      structured_logger = Class.new do
+        define_method(:tagged) do |tag, &block|
+          @tag = tag
+          block.call
+        ensure
+          @tag = nil
+        end
+        define_method(:info) { |msg, **kwargs| entries << [@tag, msg, kwargs] }
+      end.new
+
+      app = app_class.new(root, 0, true, nil)
+      reloader = described_class.for(app, logger: structured_logger)
+      File.write(File.join(root, "app/new.rb"), "1")
+
+      expect(reloader.call).to be(true)
+      expect(entries.size).to eq(1)
+      expect(entries.first[0..1]).to eq(["mankai-jobs", "reloaded code"])
+      expect(entries.first[2]).to include(:duration_ms)
+    end
+  end
+
+  it "is unavailable without reloading enabled or Hanami.app.reload" do
+    expect(described_class.for(app_class.new("/tmp", 0, false, nil))).to be_nil
     expect(described_class.for(Struct.new(:root).new("/tmp"))).to be_nil
   end
 end

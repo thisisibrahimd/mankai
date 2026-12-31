@@ -78,28 +78,28 @@ module Mankai
     # rules, so `retry_on WorkerLostError` (or one subclass) retries such jobs.
     #
     # @api public
-    # @since 0.1.0
+    # @since 0.2.0
     class WorkerLostError < Error
     end
 
     # Recorded for a job whose worker process exited while running it.
     #
     # @api public
-    # @since 0.1.0
+    # @since 0.2.0
     class ProcessExitError < WorkerLostError
     end
 
     # Recorded for a job whose process stopped sending heartbeats.
     #
     # @api public
-    # @since 0.1.0
+    # @since 0.2.0
     class ProcessPrunedError < WorkerLostError
     end
 
     # Recorded for a job claimed by a process that no longer exists.
     #
     # @api public
-    # @since 0.1.0
+    # @since 0.2.0
     class ProcessMissingError < WorkerLostError
     end
   end

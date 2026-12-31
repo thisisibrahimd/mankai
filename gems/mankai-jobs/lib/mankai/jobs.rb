@@ -20,7 +20,8 @@ module Mankai
         loader.ignore(
           "#{root}/mankai-jobs.rb",
           # Required below, or only when needed (the CLI by the hanami CLI, testing by test suites).
-          "#{root}/mankai/jobs/{cli,errors,testing,version}.rb"
+          "#{root}/mankai/jobs/{cli,errors,testing,version}.rb",
+          "#{root}/mankai/jobs/testing"
         )
         loader.inflector.inflect("cli" => "CLI")
       end

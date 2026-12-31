@@ -18,6 +18,8 @@ module Mankai
         # @api private
         # @since 0.1.0
         class Base
+          # @api private
+          # @since 0.1.0
           attr_reader :store, :logger, :id, :name, :supervisor_id
 
           # @param hooks [Hash{Symbol => Array<#call>}] called with the process on events such as
@@ -112,7 +114,7 @@ module Mankai
                 stop if supervisor_gone?
               end
             }.start
-            logger.info("[mankai-jobs] #{name} started (pid #{::Process.pid})")
+            Jobs::Logging.info(logger, "process started", process: name, pid: ::Process.pid)
             run_hooks(:start)
           end
 
@@ -128,7 +130,7 @@ module Mankai
             run_hooks(:stop) if @id
             @heartbeat&.stop
             store.processes.deregister(@id) if @id
-            logger.info("[mankai-jobs] #{name} stopped")
+            Jobs::Logging.info(logger, "process stopped", process: name)
           rescue StandardError => exception
             log_error(exception)
           end
@@ -148,7 +150,7 @@ module Mankai
           # @api private
           # @since 0.1.0
           def log_error(error)
-            logger.error("[mankai-jobs] #{name}: #{error.class}: #{error.message}")
+            Jobs::Logging.error(logger, "process error", process: name, error: error.class.name, message: error.message)
           end
         end
 
@@ -199,6 +201,8 @@ module Mankai
           # @since 0.1.0
           BUSY_SLEEP = 600
 
+          # @api private
+          # @since 0.1.0
           attr_reader :queues
 
           # @param reloader [Mankai::Jobs::Reloader, nil] reloads changed code between jobs
@@ -262,7 +266,7 @@ module Mankai
             timer_work do
               store.rescue_claims_of(id, JobHungError.new("hung in #{name}; restarting"), uuids: envelopes.map(&:id))
             end
-            logger.warn("[mankai-jobs] #{name} restarting: #{envelopes.size} hung job(s)")
+            Jobs::Logging.warn(logger, "worker restarting", process: name, hung_jobs: envelopes.size)
             stop
           end
 
@@ -483,7 +487,7 @@ module Mankai
             store.recurring_tasks.definitions.each_with_object({}) do |(key, definition), tasks|
               tasks[key] = Recurring.build(key => definition).first
             rescue ConfigurationError => exception
-              logger.error("[mankai-jobs] skipping recurring task #{key}: #{exception.message}")
+              Jobs::Logging.error(logger, "skipping recurring task", task: key, message: exception.message)
             end
           rescue StandardError => exception
             log_error(exception)
@@ -495,12 +499,15 @@ module Mankai
           def enqueue(task, run_at)
             built = @builder.call(task.job, task.args, **task.enqueue_options)
             if built.failure?
-              logger.error("[mankai-jobs] recurring task #{task.key} not enqueued: #{built.failure.inspect}")
+              Jobs::Logging.error(
+                logger, "recurring task not enqueued",
+                task: task.key, failure: built.failure.inspect
+              )
               return
             end
 
             if store.push_recurring(built.value!, task_key: task.key, run_at: run_at)
-              logger.info("[mankai-jobs] enqueued recurring task #{task.key} for #{run_at}")
+              Jobs::Logging.info(logger, "enqueued recurring task", task: task.key, run_at: run_at)
             end
           rescue StandardError => exception
             log_error(exception)

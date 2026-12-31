@@ -33,7 +33,8 @@ module Mankai
         # @api private
         # @since 0.1.0
         def initialize(row)
-          @row = row
+          @row = row.dup.freeze
+          freeze
         end
 
         # @api private

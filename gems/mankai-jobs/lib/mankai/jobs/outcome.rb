@@ -62,7 +62,29 @@ module Mankai
         super
       end
 
-      %i[succeeded discarded retry failed].each { |status| define_method(:"#{status}?") { self.status == status } }
+      # @api public
+      # @since 0.1.0
+      def succeeded?
+        status == :succeeded
+      end
+
+      # @api public
+      # @since 0.1.0
+      def discarded?
+        status == :discarded
+      end
+
+      # @api public
+      # @since 0.1.0
+      def retry?
+        status == :retry
+      end
+
+      # @api public
+      # @since 0.1.0
+      def failed?
+        status == :failed
+      end
 
       # Whether the next run uses up an attempt: false for interrupted and snoozed runs.
       #

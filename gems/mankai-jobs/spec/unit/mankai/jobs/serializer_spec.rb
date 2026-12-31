@@ -23,4 +23,12 @@ RSpec.describe Mankai::Jobs::Serializer do
   it "round-trips through JSON" do
     expect(described_class.decode(described_class.encode(a: [1, "x"]))).to eq("a" => [1, "x"])
   end
+
+  it "does not freeze the caller's serializers array in place" do
+    list = [Mankai::Jobs::Serializers::Date]
+    serializer = described_class.new(list)
+
+    expect(list).not_to be_frozen
+    expect(serializer.serializers).to be_frozen
+  end
 end

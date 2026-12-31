@@ -194,7 +194,10 @@ module Mankai
         # @api private
         # @since 0.2.0
         def log_error(exception)
-          @logger&.error("[mankai-jobs] hung-run check failed: #{exception.class}: #{exception.message}")
+          Logging.error(
+            @logger, "hung-run check failed",
+            error: exception.class.name, message: exception.message
+          )
         end
       end
     end

@@ -23,8 +23,6 @@ module Mankai
           ->(context) { new(runner: context.runner, clock: context.clock) }
         end
 
-        attr_reader :outcomes
-
         # @api public
         # @since 0.1.0
         def initialize(runner:, clock: -> { Time.now.utc })
@@ -34,6 +32,12 @@ module Mankai
           @outcomes = []
           @mutex = Mutex.new
           @unique = Unique::Locks.new(clock: clock)
+        end
+
+        # @api public
+        # @since 0.1.0
+        def outcomes
+          @mutex.synchronize { @outcomes.dup }
         end
 
         # @api public

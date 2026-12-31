@@ -28,6 +28,8 @@ module Mankai
       # @since 0.1.0
       SNOOZES = "snoozes"
 
+      # @api private
+      # @since 0.1.0
       attr_reader :registry, :retry_policy, :middleware, :serializer, :instrumenter, :error_reporter, :logger, :clock
 
       # @param error_reporter [#call, nil] called with (error, context Hash) when a job fails for
@@ -68,7 +70,7 @@ module Mankai
       # @param error [Exception] what to record, usually a WorkerLostError
       # @return [Outcome]
       # @api public
-      # @since 0.1.0
+      # @since 0.2.0
       def recover(envelope, error)
         Execution.new(runner: self, envelope: envelope, interrupted: NEVER).recover(error)
       end

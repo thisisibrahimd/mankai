@@ -54,12 +54,14 @@ module Mankai
         JSON.parse(json)
       end
 
+      # @api private
+      # @since 0.1.0
       attr_reader :serializers
 
       # @api private
       # @since 0.1.0
       def initialize(serializers = [])
-        @serializers = serializers.freeze
+        @serializers = serializers.dup.freeze
         @by_key = serializers.to_h { |serializer| [serializer.key.to_s, serializer] }.freeze
       end
 

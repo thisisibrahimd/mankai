@@ -41,4 +41,14 @@ RSpec.describe Mankai::Jobs::SQL::Record do
       unique: have_attributes(key: "jobs.x/1")
     )
   end
+
+  it "freezes itself without mutating the caller's row hash" do
+    source = row.dup
+    frozen_record = described_class.new(source)
+
+    expect(frozen_record).to be_frozen
+    expect(source).not_to be_frozen
+    source[:queue] = "mutated"
+    expect(frozen_record.queue).to eq("default")
+  end
 end
