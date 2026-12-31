@@ -1,0 +1,4 @@
+kind: Fixed
+body: |
+  Validate SQL table identifiers and migration DSL names, remove `eval` from `Migration.apply`, verify full key bytes on `Store#delete` and `Store#delete_multi`, report SQLite locking warnings and background expiry failures via structured logging and `mankai.cache.sql.error` notifications instead of `Kernel#warn`, and add `Hanami::Diagnostics` support for missing cache tables.
+time: 2026-12-31T12:25:00.000000Z

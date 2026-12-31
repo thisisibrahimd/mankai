@@ -24,6 +24,12 @@ module Mankai
       class Store
         include Cache::Store
 
+        # Strict SQL identifier pattern for cache table names.
+        #
+        # @api private
+        # @since 0.2.0
+        TABLE_PATTERN = /\A[a-z_][a-z0-9_]*\z/
+
         # @api public
         # @since 0.1.0
         DEFAULT_TABLE = :cache_entries
@@ -39,6 +45,20 @@ module Mankai
         # @since 0.1.0
         UPDATE_ATTEMPTS = 10
 
+        # Validates that a table name is a safe SQL identifier.
+        #
+        # @return [Symbol]
+        # @raise [ConfigurationError]
+        #
+        # @api private
+        # @since 0.2.0
+        def self.validate_table!(table)
+          name = table.to_s
+          return name.to_sym if TABLE_PATTERN.match?(name)
+
+          raise ConfigurationError, "invalid table #{table.inspect}; must match #{TABLE_PATTERN.inspect}"
+        end
+
         # @api public
         # @since 0.1.0
         attr_reader :db, :table, :expiry
@@ -52,7 +72,9 @@ module Mankai
         # @param expiry_batch_size [Integer] how many entries each expiry pass looks at
         # @param expiry [:thread, :inline] where expiry passes run
         # @param clock [#call] returns the current Time
-        # @param on_error [#call] called with errors raised by a background expiry pass
+        # @param logger [#error, nil] structured or stdlib logger for background expiry failures
+        # @param instrumenter [Instrumenter, nil] publishes `mankai.cache.sql.error` on expiry failure
+        # @param on_error [#call, nil] called with errors raised by a background expiry pass
         #
         # @api public
         # @since 0.1.0
@@ -65,14 +87,16 @@ module Mankai
           expiry_batch_size: 100,
           expiry: :thread,
           clock: -> { Time.now },
-          on_error: ->(error) { warn("[mankai-cache-sql] cache expiry failed: #{error.class}: #{error.message}") }
+          logger: nil,
+          instrumenter: nil,
+          on_error: nil
         )
           unless EXPIRY_MODES.include?(expiry)
             raise ConfigurationError, "expiry must be one of #{EXPIRY_MODES.inspect}, got #{expiry.inspect}"
           end
 
           @db = db
-          @table = table.to_sym
+          @table = self.class.validate_table!(table)
           @expiry = Expiry.new(
             dataset: dataset, max_age: max_age, max_entries: max_entries, max_size: max_size,
             batch_size: expiry_batch_size
@@ -80,6 +104,9 @@ module Mankai
           @expiry_mode = expiry
           @expire_every = [expiry_batch_size / 2, 1].max
           @clock = clock
+          @logger = logger
+          @instrumenter = instrumenter
+          @instrumenter&.register(:"sql.error")
           @on_error = on_error
           @writes = 0
           @lock = Mutex.new
@@ -123,13 +150,25 @@ module Mankai
         # @api public
         # @since 0.1.0
         def delete(key)
-          dataset.where(key_hash: key_hash(key)).delete.positive?
+          row = dataset.where(key_hash: key_hash(key)).select(:id, :key).first
+          return false unless row && same_key?(row, key)
+
+          dataset.where(id: row[:id]).delete.positive?
         end
 
         # @api public
         # @since 0.1.0
         def delete_multi(keys)
-          dataset.where(key_hash: keys.map { |key| key_hash(key) }).delete
+          return 0 if keys.empty?
+
+          by_hash = keys.to_h { |key| [key_hash(key), key] }
+          matching_ids = dataset.where(key_hash: by_hash.keys).select(:id, :key_hash, :key).filter_map do |row|
+            key = by_hash[row[:key_hash]]
+            row[:id] if key && same_key?(row, key)
+          end
+          return 0 if matching_ids.empty?
+
+          dataset.where(id: matching_ids).delete
         end
 
         # Locks the entry's row while the block runs. When there is no row yet and another process
@@ -289,8 +328,24 @@ module Mankai
             @expiring = Thread.new do
               cleanup
             rescue StandardError => exception
-              @on_error.call(exception)
+              report_expiry_error(exception)
             end
+          end
+        end
+
+        # @api private
+        # @since 0.2.0
+        def report_expiry_error(exception)
+          return @on_error.call(exception) if @on_error
+
+          @instrumenter&.instrument(:"sql.error", error: exception, operation: :expiry)
+          if @logger
+            Cache::Logging.error(
+              @logger, "cache expiry failed",
+              tag: "mankai-cache-sql", error: exception.class.name, message: exception.message
+            )
+          elsif @instrumenter.nil?
+            $stderr.write("[mankai-cache-sql] cache expiry failed: #{exception.class}: #{exception.message}\n")
           end
         end
       end

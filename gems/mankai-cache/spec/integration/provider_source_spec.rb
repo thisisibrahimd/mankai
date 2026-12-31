@@ -12,10 +12,11 @@ RSpec.describe Mankai::Cache::ProviderSource do
     end
   end
 
-  it "registers a memory cache by default" do
+  it "registers a memory cache with JSON serialization by default" do
     cache = container.then { |c| c["cache"] }
     expect(cache).to be_a(Mankai::Cache)
     expect(cache.store).to be_a(Mankai::Cache::Stores::Memory)
+    expect(cache.coder.serializer).to be(Mankai::Cache::Serializers::JSON)
     expect(cache.fetch("a") { |_key| 1 }).to eq(1)
   end
 
@@ -26,14 +27,16 @@ RSpec.describe Mankai::Cache::ProviderSource do
       config.store_options = {path: dir}
       config.namespace = "app"
       config.expires_in = 60
-      config.serializer = :json
+      config.serializer = :marshal
+      config.max_decompressed_size = 4096
     }["cache"]
 
     expect(cache.store).to be_a(Mankai::Cache::Stores::File)
     expect(cache.store.path).to eq(dir)
     expect(cache.key_for("a")).to eq("app:a")
     expect(cache.expires_in).to eq(60)
-    expect(cache.coder.serializer).to be(Mankai::Cache::Serializers::JSON)
+    expect(cache.coder.serializer).to be(Mankai::Cache::Serializers::Marshal)
+    expect(cache.coder.max_decompressed_size).to eq(4096)
   ensure
     FileUtils.rm_rf(dir)
   end
@@ -61,6 +64,17 @@ RSpec.describe Mankai::Cache::ProviderSource do
   it "rejects unknown stores" do
     expect { container { |config| config.store = :redis }["cache"] }
       .to raise_error(Mankai::Cache::ConfigurationError, /unknown store :redis/)
+  end
+
+  it "registers cache events during prepare before start" do
+    app = container
+    notifications = Dry::Monitor::Notifications.new(:test)
+    app.register("notifications", notifications)
+    app.prepare(:cache)
+
+    %w[read read_multi fetch exist write write_multi delete delete_multi increment clear cleanup].each do |name|
+      expect { notifications.subscribe(:"mankai.cache.#{name}") { nil } }.not_to raise_error
+    end
   end
 
   it "publishes events on the container's notifications" do

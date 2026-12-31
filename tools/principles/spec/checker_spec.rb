@@ -91,6 +91,21 @@ RSpec.describe Mankai::Principles::Checker do
         )
       end
     end
+
+    it "accepts a multi-line Coder#initialize defaulting serializer to :json" do
+      Dir.mktmpdir do |dir|
+        write_file(dir, "gems/mankai-cache/lib/mankai/cache/coder.rb", <<~RUBY)
+          def initialize(
+            serializer: :json,
+            compress: true
+          )
+          end
+        RUBY
+
+        ids = described_class.new(dir).call.map(&:id)
+        expect(ids).not_to include("cache_default_serializer_json:gems/mankai-cache/lib/mankai/cache/coder.rb")
+      end
+    end
   end
 
   describe Mankai::Principles::Checks::GemspecChecks do

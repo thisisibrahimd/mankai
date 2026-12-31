@@ -1,15 +1,6 @@
 # Pre-existing cross-file principle violations to burn down in follow-up alignment PRs.
 # CI fails on any new violation AND on any stale entry that has already been fixed.
 
-cache_default_serializer_json:gems/mankai-cache/lib/mankai/cache/coder.rb: 'gems/mankai-cache/lib/mankai/cache/coder.rb must default serializer to `:json` instead of `:marshal` (PRINCIPLES.md #17)'
-cache_default_serializer_json:gems/mankai-cache/lib/mankai/cache/provider_source.rb: 'gems/mankai-cache/lib/mankai/cache/provider_source.rb must default serializer to `:json` instead of `:marshal` (PRINCIPLES.md #17)'
-changie_release_date:gems/mankai-cache-sql/.changie.yaml: 'gems/mankai-cache-sql/.changie.yaml versionFormat must include a release date (`2006-01-02`) (PRINCIPLES.md #15)'
-changie_release_date:gems/mankai-cache/.changie.yaml: 'gems/mankai-cache/.changie.yaml versionFormat must include a release date (`2006-01-02`) (PRINCIPLES.md #15)'
 changie_release_date:gems/mankai-id/.changie.yaml: 'gems/mankai-id/.changie.yaml versionFormat must include a release date (`2006-01-02`) (PRINCIPLES.md #15)'
 demo_unused_js_copy:examples/demo_app/app/assets/js/mankai-sockets.js: 'examples/demo_app/app/assets/js/mankai-sockets.js is an unused duplicate while hanami-assets is not installed (PRINCIPLES.md #18)'
-gemspec_authors:mankai-cache: 'mankai-cache.gemspec authors should be ["Mankai contributors"] (found ["Ibrahim Diallo"]) (PRINCIPLES.md #18)'
-gemspec_authors:mankai-cache-sql: 'mankai-cache-sql.gemspec authors should be ["Mankai contributors"] (found ["Ibrahim Diallo"]) (PRINCIPLES.md #18)'
-hanami_diagnostics_metadata:mankai-cache-sql: 'mankai-cache-sql.gemspec must declare metadata[''hanami_diagnostics''] (PRINCIPLES.md #20)'
-loading_spec_present:mankai-cache: 'gems/mankai-cache is missing spec/integration/loading_spec.rb (PRINCIPLES.md #16)'
-loading_spec_present:mankai-cache-sql: 'gems/mankai-cache-sql is missing spec/integration/loading_spec.rb (PRINCIPLES.md #16)'
 loading_spec_present:mankai-id: 'gems/mankai-id is missing spec/integration/loading_spec.rb (PRINCIPLES.md #16)'

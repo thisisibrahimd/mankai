@@ -7,10 +7,17 @@ RSpec.describe Mankai::Cache do
   let(:clock) { FakeClock.new }
 
   describe "#read and #write" do
-    it "round-trips Ruby objects" do
-      value = {title: "Dune", tags: [:sf], at: Time.utc(2026)}
+    it "round-trips JSON data by default" do
+      value = {"title" => "Dune", "tags" => ["sf"], "year" => 1965}
       cache.write("book", value)
       expect(cache.read("book")).to eq(value)
+    end
+
+    it "round-trips Ruby objects with explicit :marshal serializer" do
+      marshal_cache = described_class.new(store: store, clock: clock, coder: Mankai::Cache::Coder.new(serializer: :marshal))
+      value = {title: "Dune", tags: [:sf], at: Time.utc(2026)}
+      marshal_cache.write("book", value)
+      expect(marshal_cache.read("book")).to eq(value)
     end
 
     it "misses for unknown keys" do
@@ -98,7 +105,12 @@ RSpec.describe Mankai::Cache do
     end
 
     it "yields the key" do
-      expect(cache.fetch(:a) { |key| key }).to eq(:a)
+      yielded = nil
+      expect(cache.fetch(:a) { |key|
+        yielded = key
+        key.to_s
+      }).to eq("a")
+      expect(yielded).to eq(:a)
     end
 
     it "runs the block again when forced" do
@@ -259,20 +271,36 @@ RSpec.describe Mankai::Cache do
       notifications = Dry::Monitor::Notifications.new(:test)
       events = []
       cache = described_class.new(instrumenter: Mankai::Cache::Instrumenter.new(notifications))
-      %w[read fetch write].each do |name|
+      %w[read exist fetch write].each do |name|
         notifications.subscribe(:"mankai.cache.#{name}") { |event| events << [event.id, event.payload] }
       end
 
       cache.read("a")
+      cache.exist?("a")
       cache.fetch("a") { |_key| 1 }
+      cache.exist?("a")
       cache.fetch("a") { |_key| 1 }
 
       expect(events.map { |id, payload| [id, payload[:key], payload[:hit]] }).to eq([
         [:"mankai.cache.read", "a", false],
+        [:"mankai.cache.exist", "a", false],
         [:"mankai.cache.write", "a", nil],
         [:"mankai.cache.fetch", "a", false],
+        [:"mankai.cache.exist", "a", true],
         [:"mankai.cache.fetch", "a", true]
       ])
+    end
+
+    it "does not recompute key_for for hits in read_multi" do
+      cache.write_multi({"a" => 1, "b" => 2})
+      calls = 0
+      allow(cache).to receive(:key_for).and_wrap_original do |original, key|
+        calls += 1
+        original.call(key)
+      end
+
+      expect(cache.read_multi("a", "b")).to eq("a" => 1, "b" => 2)
+      expect(calls).to eq(2)
     end
 
     it "publishes failed operations with the exception and the time taken" do

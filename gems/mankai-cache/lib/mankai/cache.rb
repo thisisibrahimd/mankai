@@ -114,12 +114,16 @@ module Mankai
       names = keys.to_h { |key| [key_for(key), key] }
       instrument(:read_multi, keys: names.keys) do |payload|
         found = {}
+        hits = [] if instrumenter.notifications
         store.read_multi(names.keys).each do |name, data|
           key = names.fetch(name)
           entry = coder.load(data)
-          found[key] = entry.value if usable?(entry, version_for(key, version))
+          next unless usable?(entry, version_for(key, version))
+
+          found[key] = entry.value
+          hits << name if hits
         end
-        payload[:hits] = found.keys.map { |key| key_for(key) }
+        payload[:hits] = hits if hits
         found
       end
     end
@@ -208,7 +212,10 @@ module Mankai
     # @api public
     # @since 0.1.0
     def exist?(key, version: nil)
-      usable?(read_entry(key_for(key)), version_for(key, version))
+      name = key_for(key)
+      instrument(:exist, key: name) do |payload|
+        payload[:hit] = usable?(read_entry(name), version_for(key, version))
+      end
     end
 
     # @return [Boolean] whether there was an entry

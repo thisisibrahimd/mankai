@@ -1,55 +1,21 @@
-# Pre-existing Mankai principles offenses to burn down in follow-up alignment PRs.
-# Remove entries as each gem is aligned; never add new files here.
+# Baseline of pre-existing Mankai/* RuboCop offenses.
+# CI fails on any new offense. Burn entries down to zero as principles waves land.
 
-# Offense count: 1
-Mankai/NoDynamicDispatch:
-  Exclude:
-    - "gems/mankai-cache/lib/mankai/cache/serializers.rb"
-
-# Offense count: 2
-Mankai/NoKernelWarn:
-  Exclude:
-    - "gems/mankai-cache-sql/lib/mankai/cache/sql.rb"
-    - "gems/mankai-cache-sql/lib/mankai/cache/sql/store.rb"
-
-# Offense count: 2
 Mankai/NoSkippedSpecs:
   Exclude:
-    - "examples/demo_app/spec/mailers/welcome_spec.rb"
-    - "examples/demo_app/spec/slices/admin/action_spec.rb"
+    - examples/demo_app/spec/mailers/welcome_spec.rb
+    - examples/demo_app/spec/slices/admin/action_spec.rb
 
-# Offense count: 21
 Mankai/NoSleepInUnitSpecs:
   Exclude:
-    - "gems/mankai-sockets-sql/spec/unit/mankai/sockets/sql/backend_spec.rb"
-    - "gems/mankai-sockets-sql/spec/unit/mankai/sockets/sql/listener_spec.rb"
-    - "gems/mankai-sockets/spec/unit/mankai/sockets/backends/memory_spec.rb"
-    - "gems/mankai-sockets/spec/unit/mankai/sockets/transport/reactor_spec.rb"
+    - gems/mankai-sockets-sql/spec/unit/mankai/sockets/sql/backend_spec.rb
+    - gems/mankai-sockets-sql/spec/unit/mankai/sockets/sql/listener_spec.rb
+    - gems/mankai-sockets/spec/unit/mankai/sockets/backends/memory_spec.rb
+    - gems/mankai-sockets/spec/unit/mankai/sockets/transport/reactor_spec.rb
 
-# Offense count: 1
-Mankai/NoUnboundedInflate:
-  Exclude:
-    - "gems/mankai-cache/lib/mankai/cache/coder.rb"
-
-# Offense count: 1
-Mankai/NoUnsafeEval:
-  Exclude:
-    - "gems/mankai-cache-sql/lib/mankai/cache/sql/migration.rb"
-
-# Offense count: 1
-Mankai/ProviderLifecycle:
-  Exclude:
-    - "gems/mankai-cache/lib/mankai/cache/provider_source.rb"
-
-# Offense count: 4
 Mankai/ThinDemoJobsAndChannels:
   Exclude:
-    - "examples/demo_app/app/jobs/greet_in_locale.rb"
-    - "examples/demo_app/app/jobs/record_greeting.rb"
-    - "examples/demo_app/app/jobs/record_greetings.rb"
-    - "examples/demo_app/slices/admin/jobs/import.rb"
-
-# Offense count: 1
-Mankai/YardApiAndSince:
-  Exclude:
-    - "gems/mankai-cache/lib/mankai/cache/instrumenter.rb"
+    - examples/demo_app/app/jobs/greet_in_locale.rb
+    - examples/demo_app/app/jobs/record_greeting.rb
+    - examples/demo_app/app/jobs/record_greetings.rb
+    - examples/demo_app/slices/admin/jobs/import.rb

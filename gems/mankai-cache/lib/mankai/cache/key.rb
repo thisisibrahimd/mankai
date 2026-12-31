@@ -30,7 +30,11 @@ module Mankai
         when Symbol, Numeric, true, false, nil, Date then key.to_s
         when Time then key.getutc.strftime("%Y%m%d%H%M%S%6N")
         when Array then key.map { |part| expand(part) }.join("/")
-        when Hash then key.sort_by { |name, _| name.to_s }.map { |name, value| "#{name}=#{expand(value)}" }.join("/")
+        when Hash
+          key.map { |name, value| [expand(name), expand(value)] }
+            .sort_by(&:first)
+            .map { |name, value| "#{name}=#{value}" }
+            .join("/")
         else
           return key.cache_key.to_s if key.respond_to?(:cache_key)
 
@@ -44,12 +48,23 @@ module Mankai
       # @api public
       # @since 0.1.0
       def version(key)
-        if key.is_a?(Array)
-          versions = key.filter_map { |part| version(part) }
-          versions.empty? ? nil : versions.join("/")
-        elsif key.respond_to?(:cache_version)
-          key.cache_version&.to_s
+        case key
+        when Array
+          join_versions(key.filter_map { |part| version(part) })
+        when Hash
+          versions = key.sort_by { |name, _| expand(name) }
+            .flat_map { |name, value| [version(name), version(value)] }
+            .compact
+          join_versions(versions)
+        else
+          key.cache_version&.to_s if key.respond_to?(:cache_version)
         end
+      end
+
+      # @api private
+      # @since 0.2.0
+      def join_versions(versions)
+        versions.empty? ? nil : versions.join("/")
       end
     end
   end

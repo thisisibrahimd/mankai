@@ -17,25 +17,31 @@ RSpec.describe Mankai::Cache::Key do
       expect(time.utc_offset).to eq(7200)
     end
 
-    it "joins arrays and sorted hashes" do
+    it "joins arrays and sorted hashes, expanding hash keys too" do
+      book = CacheSpecHelpers::Book.new(3, Time.now)
       expect(described_class.expand(["books", 1, [:en]])).to eq("books/1/en")
       expect(described_class.expand({page: 2, locale: "en"})).to eq("locale=en/page=2")
+      expect(described_class.expand({book => "card"})).to eq("books/3=card")
     end
 
     it "uses cache_key" do
       expect(described_class.expand(["views", CacheSpecHelpers::Book.new(3, Time.now)])).to eq("views/books/3")
     end
 
-    it "refuses objects without a cache key" do
+    it "refuses objects without a cache key, including hash keys" do
       expect { described_class.expand(Object.new) }.to raise_error(Mankai::Cache::InvalidKeyError, /cache_key/)
+      expect { described_class.expand({Object.new => 1}) }.to raise_error(Mankai::Cache::InvalidKeyError, /cache_key/)
     end
   end
 
   describe ".version" do
-    it "joins the versions of the parts that have one" do
+    it "joins the versions of the parts that have one, including inside hashes" do
       first = CacheSpecHelpers::Book.new(1, Time.at(100))
       second = CacheSpecHelpers::Book.new(2, Time.at(200))
       expect(described_class.version(["list", first, second])).to eq("100/200")
+      expect(described_class.version({b: second, a: first})).to eq("100/200")
+      expect(described_class.version({first => [second]})).to eq("100/200")
+      expect(described_class.version({page: 1})).to be_nil
       expect(described_class.version(["list"])).to be_nil
       expect(described_class.version("a")).to be_nil
     end

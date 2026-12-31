@@ -196,7 +196,7 @@ module Mankai
 
         def check_cache_default_serializer(violations)
           checks = {
-            "gems/mankai-cache/lib/mankai/cache/coder.rb" => /def initialize\(.*serializer:\s*:json\b/,
+            "gems/mankai-cache/lib/mankai/cache/coder.rb" => /def initialize\([^)]*serializer:\s*:json\b/m,
             "gems/mankai-cache/lib/mankai/cache/provider_source.rb" => /setting\s+:serializer,\s*default:\s*:json\b/
           }
 

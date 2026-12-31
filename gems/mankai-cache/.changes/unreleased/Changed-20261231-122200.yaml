@@ -1,0 +1,6 @@
+kind: Changed
+body: >-
+  Switched the default serializer in `Coder` and `ProviderSource` from `:marshal` to `:json`
+  (explicit `serializer: :marshal` opt-in remains supported) and made `Serializers::JSON` reject
+  non-JSON-safe Ruby objects with `SerializationError` instead of silently calling `Object#to_json`.
+time: 2026-12-31T12:22:00.000000000Z

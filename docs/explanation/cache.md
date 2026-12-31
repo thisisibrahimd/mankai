@@ -43,10 +43,12 @@ On a hit, the block doesn't run. On a miss, the block's result is stored and ret
 
 ## What you can cache
 
-The cache stores a copy of the value, encoded by a *serializer*. The default `:marshal` serializer
-handles plain data, such as strings, numbers, arrays, hashes, and times, and instances of your own
-named classes. It can't store the structs that Hanami repositories return, because ROM builds their
-classes at runtime. Cache `book.to_h` instead of `book`.
+The cache stores a copy of the value, encoded by a *serializer*. The default `:json` serializer
+handles plain JSON data: strings, numbers, booleans, `nil`, arrays, and hashes with string keys.
+Opting into `:marshal` also handles Ruby types such as `Symbol`, `Time`, and instances of your own
+named classes (when the store is private to the app), though it still can't store the structs that
+Hanami repositories return because ROM builds their classes at runtime. Cache plain hashes instead
+of repository structs.
 
 Because the cache stores a copy, changing a value that you read doesn't change the cached entry.
 

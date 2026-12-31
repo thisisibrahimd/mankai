@@ -227,8 +227,9 @@ Before you deploy, check the following:
 
 - Don't put one user's private output in a shared key. Include the user or role in the key, or
   don't cache that fragment.
-- Keep the store private to the app. The default `:marshal` serializer can create arbitrary Ruby
-  objects from stored data. If anything you don't control can write to the store, use `:json`.
+- Keep the default `:json` serializer unless you need `:marshal`. If you opt into `:marshal`, keep
+  the store strictly private to the app because loading Marshal data can create arbitrary Ruby
+  objects.
 - Make sure that a cache miss still produces a correct result.
 - Use HTTP caching (`cache_control`, `expires`, and `fresh`) for whole responses.
 - If several servers must share entries, use the SQL store. The file store is shared only by

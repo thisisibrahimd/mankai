@@ -94,23 +94,26 @@ deletes every entry in the store, including other apps' entries.
 
 ## Choose a serializer
 
-The serializer turns a value into bytes and back. Choose one based on who can write to the store:
+The serializer turns a value into bytes and back. Choose one based on what you cache and who can
+write to the store:
 
-- If only your app can write to the store, keep the default `:marshal` serializer. It round-trips
-  most Ruby values, including instances of your own named classes.
-- If anything else can write to the store, use `:json`. Loading Marshal data can create arbitrary
-  Ruby objects, so anyone who can write to a `:marshal` store can make your app create objects of
-  their choice. `:json` round-trips only plain data: hash keys, symbols, and times come back as
-  strings.
+- Keep the default `:json` serializer whenever possible. It's safe even if another process or
+  service can write to the store, and round-trips plain JSON data: strings, numbers, booleans,
+  `nil`, arrays, and hashes with string keys.
+- Opt into `:marshal` only when you need to round-trip arbitrary Ruby values (such as `Symbol`,
+  `Time`, or instances of your own named classes) and only your app can write to the store. Loading
+  Marshal data can create arbitrary Ruby objects, so anyone who can write to a `:marshal` store can
+  execute code in your app.
 
 To select a serializer, set `config.serializer`:
 
 ```ruby
-config.serializer = :json
+config.serializer = :marshal
 ```
 
 Neither serializer can store the structs that Hanami repositories return. Cache `book.to_h`
-instead. For what each serializer round-trips, and how to write your own, see
+instead (with string keys under `:json`, or symbol keys under `:marshal`). For what each serializer
+round-trips, and how to write your own, see
 [Serializers](../../reference/cache/index.md#serializers).
 
 Changing the serializer doesn't migrate existing entries. Entries that the new serializer can't
