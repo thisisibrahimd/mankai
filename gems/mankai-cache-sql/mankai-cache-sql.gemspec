@@ -6,7 +6,7 @@ require "mankai/cache/sql/version"
 
 Gem::Specification.new do |spec|
   spec.name          = "mankai-cache-sql"
-  spec.authors       = ["Ibrahim Diallo"]
+  spec.authors       = ["Mankai contributors"]
   spec.email         = ["thisis@ibrahimd.com"]
   spec.license       = "MIT"
   spec.version       = Mankai::Cache::SQL::VERSION.dup
@@ -15,6 +15,7 @@ Gem::Specification.new do |spec|
   spec.metadata["source_code_uri"] = "https://github.com/thisisibrahimd/mankai/tree/main/gems/mankai-cache-sql"
   spec.metadata["changelog_uri"] = "https://github.com/thisisibrahimd/mankai/blob/main/gems/mankai-cache-sql/CHANGELOG.md"
   spec.metadata["rubygems_mfa_required"] = "true"
+  spec.metadata["hanami_diagnostics"] = "lib/mankai/cache/sql/hanami_diagnostics.rb"
 
   spec.summary       = "SQL database store for mankai-cache"
   spec.description   = <<~TEXT

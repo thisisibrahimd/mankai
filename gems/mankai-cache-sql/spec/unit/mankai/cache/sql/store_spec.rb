@@ -30,6 +30,9 @@ RSpec.describe Mankai::Cache::SQL::Store do
     entries.update(key: Sequel.blob("other"))
     expect(store.read("a")).to be_nil
     expect(store.read_multi(["a"])).to eq({})
+    expect(store.delete("a")).to be(false)
+    expect(store.delete_multi(["a"])).to eq(0)
+    expect(entries.count).to eq(1)
   end
 
   it "increments safely from many threads" do
@@ -80,8 +83,8 @@ RSpec.describe Mankai::Cache::SQL::Store do
 
   it "works behind a cache" do
     cache = Mankai::Cache.new(store: store, clock: clock)
-    expect(cache.fetch(["book", 1], expires_in: 60) { |_key| {title: "Dune"} }).to eq(title: "Dune")
-    expect(cache.read(["book", 1])).to eq(title: "Dune")
+    expect(cache.fetch(["book", 1], expires_in: 60) { |_key| {"title" => "Dune"} }).to eq("title" => "Dune")
+    expect(cache.read(["book", 1])).to eq("title" => "Dune")
     expect(cache.increment("views", 3)).to eq(3)
     clock.advance(61)
     expect(cache.read(["book", 1])).to be_nil
@@ -89,6 +92,11 @@ RSpec.describe Mankai::Cache::SQL::Store do
 
   it "rejects unknown expiry modes" do
     expect { described_class.new(db: DB, expiry: :cron) }.to raise_error(Mankai::Cache::ConfigurationError)
+  end
+
+  it "rejects unsafe table names" do
+    expect { described_class.new(db: DB, table: :"cache_entries; DROP TABLE users") }
+      .to raise_error(Mankai::Cache::ConfigurationError, /invalid table/)
   end
 
   describe "expiry" do

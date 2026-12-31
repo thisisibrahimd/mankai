@@ -19,6 +19,10 @@ module Mankai
         # @since 0.1.0
         TEMPLATE = File.join(__dir__, "templates", "create_cache_entries.rb.erb")
 
+        # @api private
+        # @since 0.2.0
+        ALLOWED_DSLS = %w[ROM::SQL Sequel].freeze
+
         module_function
 
         # @param migration_dsl ["ROM::SQL", "Sequel"] the object whose .migration builds it.
@@ -27,7 +31,15 @@ module Mankai
         # @api public
         # @since 0.1.0
         def render(table: Store::DEFAULT_TABLE, migration_dsl: "ROM::SQL")
-          ERB.new(File.read(TEMPLATE), trim_mode: "-").result_with_hash(table: table, migration_dsl: migration_dsl)
+          unless ALLOWED_DSLS.include?(migration_dsl)
+            raise ConfigurationError,
+              "invalid migration_dsl #{migration_dsl.inspect}; use #{ALLOWED_DSLS.inspect}"
+          end
+
+          validated = Store.validate_table!(table)
+          ERB.new(File.read(TEMPLATE), trim_mode: "-").result_with_hash(
+            table: validated, migration_dsl: migration_dsl
+          )
         end
 
         # Writes the migration into config/db/migrate, unless the app has it already.
@@ -41,6 +53,7 @@ module Mankai
         # @api public
         # @since 0.1.0
         def install(root:, out: $stdout, table: Store::DEFAULT_TABLE, gateway: nil, now: Time.now.utc)
+          validated = Store.validate_table!(table)
           dir = File.join(root.to_s, "config", "db", migrations_dir(gateway))
           existing = Dir.glob(File.join(dir, "*_#{NAME}.rb")).min
           if existing
@@ -50,7 +63,7 @@ module Mankai
 
           FileUtils.mkdir_p(dir)
           path = File.join(dir, "#{now.strftime("%Y%m%d%H%M%S")}_#{NAME}.rb")
-          File.write(path, render(table: table))
+          File.write(path, render(table: validated))
           out.puts "Created #{path}"
           out.puts "Run `hanami db migrate` to create the table."
           path
@@ -67,9 +80,32 @@ module Mankai
         # @api public
         # @since 0.1.0
         def apply(db, direction = :up, table: Store::DEFAULT_TABLE)
+          validated = Store.validate_table!(table)
           Sequel.extension :migration
-          source = render(table: table, migration_dsl: "Sequel")
-          eval(source, TOPLEVEL_BINDING, TEMPLATE).apply(db, direction) # rubocop:disable Security/Eval
+          build_sequel_migration(validated).apply(db, direction)
+        end
+
+        # @api private
+        # @since 0.2.0
+        def build_sequel_migration(table)
+          Sequel.migration do
+            up do
+              create_table?(table) do
+                primary_key :id, type: :Bignum
+                Bignum :key_hash, null: false
+                File :key, null: false
+                File :value, null: false, size: :medium
+                Integer :byte_size, null: false
+                Time :created_at, null: false
+
+                index :key_hash, unique: true
+              end
+            end
+
+            down do
+              drop_table?(table)
+            end
+          end
         end
       end
     end

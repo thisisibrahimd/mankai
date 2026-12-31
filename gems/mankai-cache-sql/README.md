@@ -88,7 +88,8 @@ end
 ```
 
 mankai-cache-sql doesn't change your connection settings. If a SQLite connection has no
-`after_connect` option, the gem prints a warning to standard error when it creates the store.
+`after_connect` option, the gem logs a structured warning to the container's `logger` (or prints
+a warning to standard error when no logger is registered) when it creates the store.
 
 ## Options
 
@@ -97,17 +98,17 @@ mankai-cache-sql doesn't change your connection settings. If a SQLite connection
 | Option | Default | Description |
 |---|---|---|
 | `gateway` | `"db.gateway"` | A container key, a ROM gateway, or a `Sequel::Database`. For a separate database, use a key such as `"db.gateways.cache"`. |
-| `table` | `:cache_entries` | The table name. Use the same `table:` as `Migration.install`. |
+| `table` | `:cache_entries` | The table name (must match `/\A[a-z_][a-z0-9_]*\z/`). Use the same `table:` as `Migration.install`. |
 | `max_age` | `14 * 86_400` (two weeks) | The maximum age of an entry, in seconds since its last write. Expiry deletes older entries regardless of their `expires_in`. If `nil`, entries stay until `max_entries` or `max_size` requires room. |
 | `max_entries` | `nil` | The approximate maximum number of entries. If `nil`, there's no limit. |
 | `max_size` | `nil` | The approximate maximum number of bytes of keys and values. If `nil`, there's no limit. |
 | `expiry_batch_size` | `100` | The number of entries that each expiry pass examines. A pass runs every `expiry_batch_size / 2` writes. |
 | `expiry` | `:thread` | Where expiry passes run: `:thread` runs them in a background thread, and `:inline` runs them in the writing thread. |
 | `clock` | `-> { Time.now }` | An object whose `call` returns the current `Time`. The store uses it for `created_at` and `max_age`. |
-| `on_error` | Prints a warning to standard error | An object whose `call` receives each error that a background expiry pass raises. |
+| `on_error` | Emits `mankai.cache.sql.error` and logs via `logger` | An object whose `call` receives each error that a background expiry pass raises. Falls back to standard error when neither `logger` nor `notifications` is registered. |
 
-When the provider starts, an unknown option raises `ArgumentError`, and an invalid `gateway` or
-`expiry` raises `Mankai::Cache::ConfigurationError`.
+When the provider starts, an unknown option raises `ArgumentError`, and an invalid `gateway`,
+`table`, or `expiry` raises `Mankai::Cache::ConfigurationError`.
 
 For a separate cache database, see
 [Use a separate database](https://github.com/thisisibrahimd/mankai/blob/main/docs/guides/cache/sql-store.md#use-a-separate-database).

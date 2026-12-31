@@ -29,14 +29,17 @@ module Mankai
       PREFIX = "mankai.cache"
       # @api private
       # @since 0.1.0
-      EVENTS = %i[read read_multi fetch write write_multi delete delete_multi increment clear cleanup].freeze
+      EVENTS = %i[read read_multi fetch exist write write_multi delete delete_multi increment clear cleanup].freeze
 
+      # @api private
+      # @since 0.1.0
       attr_reader :notifications
 
       # @api private
       # @since 0.1.0
       def initialize(notifications = nil)
         @notifications = notifications
+        @mutex = Mutex.new
         @registered = Set.new
         # Registered up front, so the app can subscribe before the first event.
         EVENTS.each { |event| register(event) } if notifications
@@ -48,9 +51,12 @@ module Mankai
       # @api private
       # @since 0.1.0
       def instrument(event, payload = {})
-        return yield(payload) unless notifications
+        return yield(payload) if block_given? && !notifications
+        return unless notifications
 
         id = register(event)
+        return notifications.instrument(id, payload) unless block_given?
+
         result = nil
         started = now
         begin
@@ -63,6 +69,21 @@ module Mankai
         result
       end
 
+      # @api private
+      # @since 0.1.0
+      def register(event)
+        id = :"#{PREFIX}.#{event}"
+        return id unless notifications
+
+        @mutex.synchronize do
+          unless @registered.include?(id)
+            notifications.register_event(id)
+            @registered << id
+          end
+        end
+        id
+      end
+
       private
 
       # Milliseconds, like dry-monitor's `time:`.
@@ -71,17 +92,6 @@ module Mankai
       # @since 0.1.0
       def now
         Process.clock_gettime(Process::CLOCK_MONOTONIC, :millisecond)
-      end
-
-      # @api private
-      # @since 0.1.0
-      def register(event)
-        id = :"#{PREFIX}.#{event}"
-        unless @registered.include?(id)
-          notifications.register_event(id)
-          @registered << id
-        end
-        id
       end
 
       # @api private

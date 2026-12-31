@@ -6,7 +6,7 @@ require "mankai/cache/version"
 
 Gem::Specification.new do |spec|
   spec.name          = "mankai-cache"
-  spec.authors       = ["Ibrahim Diallo"]
+  spec.authors       = ["Mankai contributors"]
   spec.email         = ["thisis@ibrahimd.com"]
   spec.license       = "MIT"
   spec.version       = Mankai::Cache::VERSION.dup

@@ -1,0 +1,97 @@
+# frozen_string_literal: true
+
+module Mankai
+  class Cache
+    module SQL
+      # Explanations for the error page of Hanami 3.1+ (experimental Hanami diagnostics API).
+      # Registered by `lib/mankai/cache/sql/hanami_diagnostics.rb`, which Hanami loads in
+      # development through this gem's `hanami_diagnostics` metadata.
+      #
+      # @api private
+      # @since 0.2.0
+      module Diagnostics
+        # A query hit a mankai-cache-sql table that does not exist yet.
+        #
+        # @api private
+        # @since 0.2.0
+        class MissingTables
+          # @api private
+          # @since 0.2.0
+          PATTERNS = [
+            /no such table: (?<table>\w*cache_entries\w*)/,
+            /relation "(?<table>\w*cache_entries\w*)" does not exist/,
+            /Table '[^.']*\.?(?<table>\w*cache_entries\w*)' doesn't exist/
+          ].freeze
+
+          # @api private
+          # @since 0.2.0
+          def initialize(exception, _context = nil)
+            @exception = exception
+          end
+
+          # @api private
+          # @since 0.2.0
+          def applies?
+            !table.nil?
+          end
+
+          # @api private
+          # @since 0.2.0
+          def title
+            "mankai-cache table is missing"
+          end
+
+          # @api private
+          # @since 0.2.0
+          def explanation
+            "The table `#{table}` doesn't exist. mankai-cache-sql keeps cache entries in your database, " \
+              "and its migration hasn't been installed or run yet."
+          end
+
+          # @api private
+          # @since 0.2.0
+          def fix
+            {
+              name: "Install and run the migration",
+              text: "Run `bundle exec ruby -rmankai/cache/sql -e " \
+                    "'Mankai::Cache::SQL::Migration.install(root: Dir.pwd)'`, " \
+                    "then `bundle exec hanami db migrate`."
+            }
+          end
+
+          # @api private
+          # @since 0.2.0
+          def run_fix
+            commands = [
+              "bundle exec ruby -rmankai/cache/sql -e 'Mankai::Cache::SQL::Migration.install(root: Dir.pwd)'",
+              "bundle exec hanami db migrate"
+            ]
+            commands.map { |command|
+              output = `#{command} 2>&1`
+              raise Cache::Error, "`#{command}` failed:\n#{output}" unless $?.success?
+
+              output
+            }.join
+          end
+
+          private
+
+          # @api private
+          # @since 0.2.0
+          def table
+            messages = []
+            error = @exception
+            while error
+              messages << error.message
+              error = error.cause
+            end
+            PATTERNS.each do |pattern|
+              messages.each { |message| (match = pattern.match(message)) and return match[:table] }
+            end
+            nil
+          end
+        end
+      end
+    end
+  end
+end

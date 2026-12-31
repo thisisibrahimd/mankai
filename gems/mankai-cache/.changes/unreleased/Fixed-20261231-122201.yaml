@@ -1,0 +1,10 @@
+kind: Fixed
+body: >-
+  Bounded compressed payload inflation in `Coder#load` via streaming `Zlib::Inflate` with
+  `max_decompressed_size` (default 16 MiB), expanded Hash keys via `Key.expand` and recursed into
+  Hashes in `Key.version`, synchronized `Instrumenter#register` and `Stores::Memory#bytes`, added
+  `ProviderSource#prepare` event registration, instrumented `Cache#exist?` (`mankai.cache.exist`),
+  avoided redundant `key_for` work in `Cache#read_multi`, removed `const_get` and unused
+  `require "json"` from `Serializers`, added `Mankai::Cache::Logging`, shipped Minitest
+  `Mankai::Cache::Testing::StoreContract`, and added `spec/integration/loading_spec.rb`.
+time: 2026-12-31T12:22:01.000000000Z

@@ -85,16 +85,17 @@ The provider accepts the following settings:
 | `store_options` | `{}` | Keyword options for a built-in store: `size:` for `:memory`, in bytes (default `32 * 1024 * 1024`), or `path:` for `:file` (default: the app's `tmp/cache`). The provider ignores them for store objects and factories. |
 | `namespace` | `nil` | A prefix for every key, for example to share a store between apps. With `"bookshelf"`, the key `"books/1"` is stored as `"bookshelf:books/1"`. |
 | `expires_in` | `nil` | The default lifetime of entries, in seconds. If `nil`, entries stay until the store evicts or deletes them. |
-| `serializer` | `:marshal` | How values become bytes: `:marshal`, `:json`, or an object with `dump` and `load`. See [Serializers](#serializers). |
+| `serializer` | `:json` | How values become bytes: `:json` (default), `:marshal`, or an object with `dump` and `load`. See [Serializers](#serializers). |
 | `compress` | `true` | If `true`, compresses values with Deflate when that makes them smaller. |
 | `compress_threshold` | `1024` | The smallest value, in bytes, that the cache tries to compress. |
+| `max_decompressed_size` | `16 * 1024 * 1024` | Maximum decompressed payload size in bytes (16 MiB) when reading compressed entries. |
 | `max_key_size` | `250` | The longest stored key, in bytes. The cache shortens longer keys and adds a SHA-256 digest suffix. It must be at least 72, the length of that suffix; a smaller value raises `Mankai::Cache::ConfigurationError`. |
 | `notifications_key` | `"notifications"` | The container key of the notifications bus that receives [events](#events). If the container has no such key, the cache publishes no events. |
 | `clock` | `-> { Time.now }` | An object whose `call` returns the current `Time`. The cache uses it to compute expiry. |
 
 To use the cache outside Hanami, create an instance directly. `Mankai::Cache.new` accepts `store:`,
 `namespace:`, `expires_in:`, `max_key_size:`, `clock:`, and a `coder:` built with
-`Mankai::Cache::Coder.new(serializer:, compress:, compress_threshold:)`. Its default store is a
+`Mankai::Cache::Coder.new(serializer:, compress:, compress_threshold:, max_decompressed_size:)`. Its default store is a
 memory store:
 
 ```ruby
@@ -342,19 +343,18 @@ serializers:
 
 | Serializer | Round-trips | Security |
 |---|---|---|
-| `:marshal` (default) | `String`, numbers, `Symbol`, `Time`, `Array`, `Hash`, and instances of your own named classes. Not ROM structs, `Proc`, or `IO` objects. | Anyone who can write to the store can make the app create arbitrary Ruby objects. Keep the store private to the app. |
-| `:json` | Plain data only. `Hash` keys, symbols, and times come back as strings. Other objects are stored as their `to_s`. | Safe to read from a store that other systems can write to. |
+| `:json` (default) | Plain JSON data (`String`, `Integer`, finite `Float`, booleans, `nil`, `Array`, `Hash` with `String`/`Symbol` keys — keys come back as strings). Non-JSON objects raise `Mankai::Cache::SerializationError`. | Safe to read from a store that other systems can write to. |
+| `:marshal` (opt-in) | `String`, numbers, `Symbol`, `Time`, `Array`, `Hash`, and instances of your own named classes. Not ROM structs, `Proc`, or `IO` objects. | Anyone who can write to the store can make the app create arbitrary Ruby objects. Keep the store private to the app. |
 
-The `:marshal` serializer can't store ROM structs, which are the objects that Hanami repositories
-return. ROM builds struct classes at runtime, so Marshal can't refer to them by name. Writing one
-raises `Mankai::Cache::SerializationError`. Cache plain data instead:
+Neither built-in serializer stores ROM structs (the objects that Hanami repositories return): writing
+one raises `Mankai::Cache::SerializationError`. Cache plain data instead:
 
 ```ruby
 cache.fetch(["books", id]) { book_repo.find(id).to_h }        # a Hash
 cache.fetch(["books", "count"]) { book_repo.count }           # an Integer
 ```
 
-After a deploy, reading an entry whose class no longer exists returns a miss.
+When using `:marshal`, reading an entry whose class no longer exists after a deploy returns a miss.
 
 A custom serializer is any object with `dump(value)`, which returns a `String`, and
 `load(string)`. To reject a value, raise `TypeError` from `dump`. The cache turns it into
@@ -371,6 +371,7 @@ lists the events and their payloads:
 | `:"mankai.cache.read"` | `key:`, `hit:` |
 | `:"mankai.cache.read_multi"` | `keys:`, `hits:` (the keys that hit) |
 | `:"mankai.cache.fetch"` | `key:`, `hit:` |
+| `:"mankai.cache.exist"` | `key:`, `hit:` |
 | `:"mankai.cache.write"` | `key:` |
 | `:"mankai.cache.write_multi"` | `keys:` |
 | `:"mankai.cache.delete"` | `key:` |
@@ -383,8 +384,9 @@ Keys in payloads are the stored strings, after namespacing. Every event also inc
 milliseconds. When the operation raises an error, the event includes `exception:` and might not
 include `hit:`.
 
-The provider registers the events when it starts. Subscribing earlier raises
-`Dry::Events::InvalidSubscriberError`, so subscribe in the provider's `after(:start)` callback:
+The provider registers the events during `prepare` (before `start`). Subscribing earlier raises
+`Dry::Events::InvalidSubscriberError`, so subscribe in the provider's `after(:start)` callback (or
+after `target.prepare(:cache)`):
 
 ```ruby
 # config/providers/cache.rb
@@ -417,10 +419,11 @@ All errors inherit from `Mankai::Cache::Error`. The following table lists them:
 |---|---|
 | `Mankai::Cache::ConfigurationError` | The provider or a store is set up incorrectly: an unknown store or serializer, a `:file` store without a path outside Hanami, or a view context without the cache for the `cache` helper. |
 | `Mankai::Cache::InvalidKeyError` | A key part isn't a `String`, `Symbol`, number, boolean, `nil`, `Time`, `Date`, `Array`, or `Hash`, and has no `cache_key` method. |
-| `Mankai::Cache::SerializationError` | The serializer can't dump a value, such as a ROM struct with `:marshal`. The original error is its `cause`. |
+| `Mankai::Cache::SerializationError` | The serializer can't dump a value, such as a ROM struct or `Proc`. The original error is its `cause`. |
 
-If the cache can't decode stored data, for example because the class was removed or the data is
-corrupted, the read returns a miss instead of raising an error.
+If the cache can't decode stored data, for example because the class was removed, the payload
+exceeds `max_decompressed_size`, or the data is corrupted, the read returns a miss instead of
+raising an error.
 
 ## Testing helpers
 
@@ -446,8 +449,9 @@ now += 61
 cache.read("a")   # => nil
 ```
 
-To check a custom store against the store interface, use the shared examples. Pass
-`cleanup: false` if your store's `cleanup` doesn't delete entries by their expiry time:
+To check a custom store against the store interface, use the RSpec shared examples (or include
+`Mankai::Cache::Testing::StoreContract` from `mankai/cache/testing/store_contract` for Minitest).
+Pass `cleanup: false` if your store's `cleanup` doesn't delete entries by their expiry time:
 
 ```ruby
 require "mankai/cache/testing/store_examples"

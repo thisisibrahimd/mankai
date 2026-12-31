@@ -33,4 +33,20 @@ RSpec.describe Mankai::Cache::SQL::Migration do
     expect { described_class.apply(DB) }.not_to raise_error
     expect(DB.table_exists?(:cache_entries)).to be(true)
   end
+
+  it "rejects unsafe table names in render, install, and apply" do
+    bad = :"cache_entries\nKernel.exit!"
+    expect { described_class.render(table: bad) }.to raise_error(Mankai::Cache::ConfigurationError, /invalid table/)
+    expect { described_class.apply(DB, :up, table: bad) }
+      .to raise_error(Mankai::Cache::ConfigurationError, /invalid table/)
+    Dir.mktmpdir do |root|
+      expect { described_class.install(root: root, table: bad) }
+        .to raise_error(Mankai::Cache::ConfigurationError, /invalid table/)
+    end
+  end
+
+  it "rejects unknown migration_dsl values" do
+    expect { described_class.render(migration_dsl: "Kernel.system('id')") }
+      .to raise_error(Mankai::Cache::ConfigurationError, /migration_dsl/)
+  end
 end

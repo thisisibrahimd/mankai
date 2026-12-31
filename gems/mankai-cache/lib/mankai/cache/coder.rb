@@ -35,19 +35,37 @@ module Mankai
       # @since 0.1.0
       DUMP_ERRORS = [TypeError, ::JSON::GeneratorError].freeze
 
+      # Default cap on decompressed entry payloads (16 MiB) to defend against decompression bombs.
+      #
+      # @api public
+      # @since 0.2.0
+      DEFAULT_MAX_DECOMPRESSED_SIZE = 16 * 1024 * 1024
+
       # @api public
       # @since 0.1.0
-      attr_reader :serializer, :compress, :compress_threshold
+      attr_reader :serializer, :compress, :compress_threshold, :max_decompressed_size
 
-      # @param serializer [:marshal, :json, #dump, #load] see Serializers
+      # @param serializer [:json, :marshal, #dump, #load] see Serializers
       # @param compress [Boolean] deflate values of at least compress_threshold bytes
+      # @param max_decompressed_size [Integer] maximum allowed decompressed payload size in bytes
       #
       # @api public
       # @since 0.1.0
-      def initialize(serializer: :marshal, compress: true, compress_threshold: 1024)
+      def initialize(
+        serializer: :json,
+        compress: true,
+        compress_threshold: 1024,
+        max_decompressed_size: DEFAULT_MAX_DECOMPRESSED_SIZE
+      )
+        unless max_decompressed_size.is_a?(Integer) && max_decompressed_size.positive?
+          raise ConfigurationError,
+            "max_decompressed_size must be a positive Integer, got #{max_decompressed_size.inspect}"
+        end
+
         @serializer = Serializers.resolve(serializer)
         @compress = compress
         @compress_threshold = compress_threshold
+        @max_decompressed_size = max_decompressed_size
       end
 
       # @return [String] binary
@@ -77,7 +95,7 @@ module Mankai
 
         version = data.byteslice(HEADER_SIZE, size).force_encoding(Encoding::UTF_8)
         payload = data.byteslice((HEADER_SIZE + size)..)
-        payload = Zlib::Inflate.inflate(payload) if flags.anybits?(COMPRESSED)
+        payload = inflate(payload) if flags.anybits?(COMPRESSED)
         Entry.new(
           value: serializer.load(payload),
           expires_at: expires_at.zero? ? nil : expires_at,
@@ -88,6 +106,30 @@ module Mankai
       end
 
       private
+
+      # Streams decompression and aborts if the output would exceed max_decompressed_size.
+      #
+      # @api private
+      # @since 0.2.0
+      def inflate(payload)
+        stream = Zlib::Inflate.new
+        output = String.new(encoding: Encoding::BINARY)
+        stream.inflate(payload) { |chunk| append_chunk(output, chunk) }
+        append_chunk(output, stream.finish)
+        output
+      ensure
+        stream&.close
+      end
+
+      # @api private
+      # @since 0.2.0
+      def append_chunk(output, chunk)
+        if output.bytesize + chunk.bytesize > max_decompressed_size
+          raise Zlib::DataError, "decompressed cache entry exceeds #{max_decompressed_size} bytes"
+        end
+
+        output << chunk
+      end
 
       # @api private
       # @since 0.1.0

@@ -27,7 +27,7 @@ module Mankai
 
         # @api public
         # @since 0.1.0
-        attr_reader :size, :bytes
+        attr_reader :size
 
         # @param size [Integer] the most bytes to keep (32 MB by default)
         #
@@ -38,6 +38,14 @@ module Mankai
           @entries = {}
           @bytes = 0
           @monitor = Monitor.new
+        end
+
+        # @return [Integer] bytes currently held
+        #
+        # @api public
+        # @since 0.1.0
+        def bytes
+          @monitor.synchronize { @bytes }
         end
 
         # @api public

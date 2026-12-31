@@ -57,11 +57,11 @@ module Mankai
       # @since 0.1.0
       setting :expires_in, default: nil
 
-      # :marshal, :json, or an object with dump and load (see Serializers).
+      # :json (default), :marshal, or an object with dump and load (see Serializers).
       #
       # @api public
       # @since 0.1.0
-      setting :serializer, default: :marshal
+      setting :serializer, default: :json
 
       # Deflate values of at least compress_threshold bytes.
       #
@@ -71,6 +71,12 @@ module Mankai
       # @api public
       # @since 0.1.0
       setting :compress_threshold, default: 1024
+
+      # Maximum decompressed payload size in bytes (guards against decompression bombs).
+      #
+      # @api public
+      # @since 0.2.0
+      setting :max_decompressed_size, default: Coder::DEFAULT_MAX_DECOMPRESSED_SIZE
 
       # @api public
       # @since 0.1.0
@@ -88,6 +94,14 @@ module Mankai
       # @since 0.1.0
       setting :clock, default: -> { Time.now }
 
+      # Registers notification events before `start` so subscribers can attach during boot.
+      #
+      # @api private
+      # @since 0.2.0
+      def prepare
+        @instrumenter = build_instrumenter
+      end
+
       # @api private
       # @since 0.1.0
       def start
@@ -98,7 +112,7 @@ module Mankai
           coder: build_coder,
           max_key_size: config.max_key_size,
           clock: config.clock,
-          instrumenter: build_instrumenter
+          instrumenter: @instrumenter || build_instrumenter
         )
         register "cache", @cache
       end
@@ -114,8 +128,12 @@ module Mankai
       # @api private
       # @since 0.1.0
       def build_coder
-        Coder.new(serializer: config.serializer, compress: config.compress,
-          compress_threshold: config.compress_threshold)
+        Coder.new(
+          serializer: config.serializer,
+          compress: config.compress,
+          compress_threshold: config.compress_threshold,
+          max_decompressed_size: config.max_decompressed_size
+        )
       end
 
       # @api private
