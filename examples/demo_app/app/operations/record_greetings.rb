@@ -8,10 +8,15 @@ module DemoApp
       include Deps["repos.greeting_repo"]
 
       def call(batch:, names:)
-        return Failure([:blank_name, batch]) if names.any? { |name| name.strip.empty? }
-
+        step validate(batch, names)
         names.each { |name| greeting_repo.create(message: "Hello, #{name}! (#{batch})") }
-        Success({"recorded" => names.size})
+        {"recorded" => names.size}
+      end
+
+      private
+
+      def validate(batch, names)
+        names.any? { |name| name.strip.empty? } ? Failure([:blank_name, batch]) : Success(names)
       end
     end
   end

@@ -7,7 +7,7 @@ module DemoApp
       include Deps["i18n", "repos.greeting_repo"]
 
       def call(name:)
-        Success(greeting_repo.create(message: "#{i18n.t("hello")}, #{name}!"))
+        greeting_repo.create(message: "#{i18n.t("hello")}, #{name}!")
       end
     end
   end

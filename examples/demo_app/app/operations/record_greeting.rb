@@ -7,9 +7,14 @@ module DemoApp
       include Deps["repos.greeting_repo"]
 
       def call(name:)
-        return Failure(:blank_name) if name.strip.empty?
+        valid_name = step validate(name)
+        greeting_repo.create(message: "Hello, #{valid_name}!")
+      end
 
-        Success(greeting_repo.create(message: "Hello, #{name}!"))
+      private
+
+      def validate(name)
+        name.strip.empty? ? Failure(:blank_name) : Success(name)
       end
     end
   end

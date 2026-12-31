@@ -7,7 +7,7 @@ module Admin
       include Deps["repos.greeting_repo"]
 
       def call(name:)
-        Success(greeting_repo.create(message: "Imported #{name} (admin slice)"))
+        greeting_repo.create(message: "Imported #{name} (admin slice)")
       end
     end
   end
