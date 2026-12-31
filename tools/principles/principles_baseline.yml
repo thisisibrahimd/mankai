@@ -1,6 +1,4 @@
 # Pre-existing cross-file principle violations to burn down in follow-up alignment PRs.
 # CI fails on any new violation AND on any stale entry that has already been fixed.
 
-changie_release_date:gems/mankai-id/.changie.yaml: 'gems/mankai-id/.changie.yaml versionFormat must include a release date (`2006-01-02`) (PRINCIPLES.md #15)'
-demo_unused_js_copy:examples/demo_app/app/assets/js/mankai-sockets.js: 'examples/demo_app/app/assets/js/mankai-sockets.js is an unused duplicate while hanami-assets is not installed (PRINCIPLES.md #18)'
-loading_spec_present:mankai-id: 'gems/mankai-id is missing spec/integration/loading_spec.rb (PRINCIPLES.md #16)'
+{}

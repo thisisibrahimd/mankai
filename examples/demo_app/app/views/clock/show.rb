@@ -4,7 +4,12 @@ module DemoApp
   module Views
     module Clock
       class Show < DemoApp::View
-        expose(:rendered_at) { Time.now.utc.strftime("%H:%M:%S.%L") }
+        def initialize(clock: -> { Time.now.utc }, **)
+          super(**)
+          @clock = clock
+        end
+
+        expose(:rendered_at) { @clock.call.strftime("%H:%M:%S.%L") }
       end
     end
   end

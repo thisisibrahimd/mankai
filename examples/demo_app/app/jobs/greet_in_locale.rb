@@ -8,11 +8,10 @@ module DemoApp
         required(:name).filled(:string)
       end
 
-      include Deps["i18n", "repos.greeting_repo"]
+      include Deps["operations.greet_in_locale"]
 
       def call(name:)
-        greeting_repo.create(message: "#{i18n.t("hello")}, #{name}!")
-        Success()
+        greet_in_locale.call(name: name)
       end
     end
   end

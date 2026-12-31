@@ -17,12 +17,28 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
 
   it_behaves_like "a mankai-sockets backend"
 
+  def observe_ticks(target = backend)
+    ticks = Queue.new
+    listener = target.instance_variable_get(:@listener)
+    allow(listener).to receive(:tick).and_wrap_original do |original, *args|
+      original.call(*args)
+    ensure
+      ticks << true
+    end
+    ticks
+  end
+
+  def wait_ticks(ticks, count = 2)
+    ticks.clear
+    count.times { expect(ticks.pop(timeout: 2)).to be(true) }
+  end
+
   it "does not replay messages written before the listener started" do
     received = []
     backend.subscribe("chat:1", ->(message) { received << message })
     backend.publish("chat:1", JSON.generate(body: "old"))
     backend.start
-    sleep 0.3
+    wait_ticks(observe_ticks)
     expect(received).to be_empty
   ensure
     backend.stop
@@ -32,6 +48,7 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
     received = []
     backend.subscribe("chat:1", ->(message) { received << message })
     backend.start
+    ticks = observe_ticks
     hash = described_class.stream_hash("chat:1")
     DB[table].insert(
       stream_hash: hash, stream: "collision", payload: JSON.generate(body: "no"),
@@ -41,7 +58,7 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
       stream_hash: hash, stream: "chat:1", payload: JSON.generate(body: "yes"),
       created_at: clock.call
     )
-    sleep 0.3
+    wait_ticks(ticks)
     expect(received.map { |message| JSON.parse(message.payload)["body"] }).to eq(["yes"])
   ensure
     backend.stop
@@ -53,9 +70,10 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
     backend.subscribe("chat:1", ->(message) { received << [:one, message.stream] })
     backend.subscribe("chat:2", ->(message) { received << [:two, message.stream] })
     backend.start
+    ticks = observe_ticks
     backend.publish("chat:1", "{}")
     backend.publish("chat:2", "{}")
-    sleep 0.3
+    wait_ticks(ticks)
     expect(received).to contain_exactly([:one, "chat:1"], [:two, "chat:2"])
   ensure
     backend.stop
@@ -66,6 +84,7 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
     backend.subscribe("chat:1", ->(_message) {})
     backend.subscribe("chat:2", ->(_message) {})
     backend.start
+    ticks = observe_ticks
     calls = 0
     allow(described_class).to receive(:stream_hash) do |name|
       calls += 1
@@ -77,7 +96,7 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
         created_at: clock.call
       )
     end
-    sleep 0.3
+    wait_ticks(ticks)
     expect(calls).to eq(0)
   ensure
     backend.stop
@@ -87,11 +106,12 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
     received = []
     backend.subscribe("chat:1", ->(message) { received << message })
     backend.start
+    ticks = observe_ticks
     DB.transaction do
       backend.publish("chat:1", JSON.generate(body: "rolled back"))
       raise Sequel::Rollback
     end
-    sleep 0.3
+    wait_ticks(ticks)
     expect(received).to be_empty
   ensure
     backend.stop
@@ -120,17 +140,29 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
 
     after { other_db.disconnect }
 
+    def attach_fake_monotonic(target = backend)
+      now = [0.0]
+      listener = target.instance_variable_get(:@listener)
+      listener.instance_variable_set(:@monotonic, -> { now[0] })
+      listener.instance_variable_set(:@marks, [[0.0, listener.instance_variable_get(:@mark)]])
+      now
+    end
+
     # Publishes "a" in a transaction on another connection, publishes "b" and lets the listener
-    # deliver it, then commits "a" after `delay` seconds.
+    # deliver it, then advances the listener's monotonic clock by `delay` seconds before committing "a".
     def publish_out_of_order(delay)
       received = []
       backend.subscribe("chat:1", ->(message) { received << JSON.parse(message.payload)["body"] })
       backend.start
+      monotonic_now = attach_fake_monotonic
+      ticks = observe_ticks
       commit = publish_in_open_transaction("a")
       backend.publish("chat:1", JSON.generate(body: "b"))
-      sleep delay
+      wait_ticks(ticks)
+      monotonic_now[0] += delay
+      wait_ticks(ticks)
       commit.call
-      sleep 0.5
+      wait_ticks(ticks)
       received
     ensure
       backend.stop
@@ -175,13 +207,21 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
     listener = backend.instance_variable_get(:@listener)
     hashes = listener.instance_variable_get(:@hashes)
     polling = Queue.new
+    release = Queue.new
+    paused = false
     listener.instance_variable_set(:@hashes, lambda do
-      polling << true
-      sleep 0.2
+      unless paused
+        paused = true
+        polling << true
+        release.pop
+      end
       hashes.call
     end)
     polling.pop
-    backend.stop
+    stopper = Thread.new { backend.stop }
+    Thread.pass until stopper.status == "sleep"
+    release << true
+    stopper.join
     expect(listener.instance_variable_get(:@thread)).to be_nil
   end
 

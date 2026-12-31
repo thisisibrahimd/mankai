@@ -48,12 +48,10 @@ module Bookshelf
       retry_on Net::ReadTimeout, attempts: 5, wait: :exponential
       discard_on :user_missing, report: true
 
-      include Deps["repos.user_repo", "mailers.welcome"]
+      include Deps["operations.send_welcome"]
 
       def call(user_id:)
-        user = user_repo.find(user_id) or return Failure(:user_missing)
-        welcome.deliver(user:)
-        Success()
+        send_welcome.call(user_id: user_id)
       end
     end
   end

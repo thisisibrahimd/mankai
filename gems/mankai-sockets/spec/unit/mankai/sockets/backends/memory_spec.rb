@@ -30,7 +30,7 @@ RSpec.describe Mankai::Sockets::Backends::Memory, "locking" do
     sessions = Mankai::Sockets::Sessions.new
     hub = Mankai::Sockets::Hub.new(backend: backend, sessions: sessions)
     session = Object.new
-    session.define_singleton_method(:broadcast_received) { |_broadcast| sleep 0.001 }
+    session.define_singleton_method(:broadcast_received) { |_broadcast| Thread.pass }
     hub.add(session, [Mankai::Sockets::Stream.of("chat", 1)])
     publisher = Thread.new { 200.times { backend.publish("chat:1", "{}") } }
     subscriber = Thread.new { 200.times { |i| hub.add(session, [Mankai::Sockets::Stream.of("room", i)]) } }

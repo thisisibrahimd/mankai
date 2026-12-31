@@ -3,15 +3,12 @@
 RSpec.describe DemoApp::Mailers::Welcome, :mailers do
   subject(:mailer) { described_class.new }
 
-  # Inspect the delivered message to set expectations on its contents:
-  #
-  # expect(result.message.to).to eq(["recipient@example.com"])
-  # expect(result.message.subject).to eq("Welcome")
-  # expect(result.message.html_body).to include("...")
-
-  xit "delivers" do
-    result = mailer.deliver
+  it "delivers a welcome email" do
+    result = mailer.deliver(name: "Ada", email: "ada@demo.test")
 
     expect(result).to be_success
+    expect(result.message.to).to eq(["ada@demo.test"])
+    expect(result.message.subject).to eq("Welcome, Ada!")
+    expect(result.message.text_body).to include("Welcome aboard, Ada!")
   end
 end

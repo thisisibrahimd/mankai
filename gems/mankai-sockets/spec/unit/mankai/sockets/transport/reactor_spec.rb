@@ -33,13 +33,13 @@ RSpec.describe Mankai::Sockets::Transport::Reactor do
       reads += 1
       super()
     end
+    closed = Queue.new
     # Without a websocket request the handshake fails, which leaves the socket closing.
-    socket.start(Class.new { def socket_closed(_code) = nil }.new)
+    socket.start(Class.new { define_method(:socket_closed) { |_code| closed << true } }.new)
     peer.close
 
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2
-    sleep 0.01 until io.closed? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-    sleep 0.2
+    expect(closed.pop(timeout: 2)).to be(true)
+    2.times { expect(ticks.pop(timeout: 2)).to eq(clock.now) }
     expect(io).to be_closed
     expect(reads).to be <= 2
   ensure
