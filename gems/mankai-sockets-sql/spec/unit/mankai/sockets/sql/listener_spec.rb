@@ -13,13 +13,26 @@ RSpec.describe Mankai::Sockets::SQL::Listener do
   let(:names) { {Mankai::Sockets::SQL::Backend.stream_hash("chat:1") => "chat:1"} }
   let(:hashes) { [Mankai::Sockets::SQL::Backend.stream_hash("chat:1")] }
   let(:received) { [] }
+  let(:ticks) { Queue.new }
 
-  before { DB[table].delete }
+  before do
+    DB[table].delete
+    allow(listener).to receive(:tick).and_wrap_original do |original, *args|
+      original.call(*args)
+    ensure
+      ticks << true
+    end
+  end
+
+  def wait_ticks(count = 2)
+    ticks.clear
+    count.times { expect(ticks.pop(timeout: 2)).to be(true) }
+  end
 
   it "stays idle when no streams are watched" do
     hashes.clear
     listener.start
-    sleep 0.05
+    wait_ticks
     expect(received).to be_empty
   ensure
     listener.stop
@@ -33,7 +46,7 @@ RSpec.describe Mankai::Sockets::SQL::Listener do
     DB[table].insert(
       stream_hash: 99_999, stream: "other", payload: "{}", created_at: Time.now.utc
     )
-    sleep 0.1
+    wait_ticks
     expect(received.map(&:id)).to eq([id])
   ensure
     listener.stop
@@ -50,18 +63,18 @@ RSpec.describe Mankai::Sockets::SQL::Listener do
     names[Mankai::Sockets::SQL::Backend.stream_hash("chat:2")] = "chat:2"
     hashes.clear
     listener.start
-    sleep 0.05
+    wait_ticks
     insert("chat:1")
-    sleep 0.05
+    wait_ticks
     hashes << Mankai::Sockets::SQL::Backend.stream_hash("chat:1")
-    sleep 0.05
+    wait_ticks
     expect(received).to be_empty
 
     insert("chat:2")
-    sleep 0.05
+    wait_ticks
     hashes << Mankai::Sockets::SQL::Backend.stream_hash("chat:2")
     fresh = [insert("chat:1"), insert("chat:2")]
-    sleep 0.1
+    wait_ticks
     expect(received.map(&:id)).to eq(fresh)
   ensure
     listener.stop
@@ -70,17 +83,17 @@ RSpec.describe Mankai::Sockets::SQL::Listener do
   it "delivers a message published right after a stream starts being watched" do
     hashes.clear
     listener.start
-    sleep 0.05
+    wait_ticks
     hashes << Mankai::Sockets::SQL::Backend.stream_hash("chat:1")
     id = insert("chat:1")
-    sleep 0.1
+    wait_ticks
     expect(received.map(&:id)).to eq([id])
   ensure
     listener.stop
   end
 
   it "keeps polling after an error" do
-    errors = []
+    errors = Queue.new
     broken = Object.new
     dataset = Object.new
     dataset.define_singleton_method(:get) { |_expr| 0 }
@@ -93,8 +106,7 @@ RSpec.describe Mankai::Sockets::SQL::Listener do
       instrumenter: Object.new.tap { |obj| obj.define_singleton_method(:instrument) { |*args| errors << args } }
     )
     failing.start
-    sleep 0.1
-    expect(errors).not_to be_empty
+    expect(errors.pop(timeout: 2)).not_to be_nil
     expect(failing.instance_variable_get(:@thread)).to be_alive
   ensure
     failing.stop

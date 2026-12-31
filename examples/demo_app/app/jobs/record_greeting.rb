@@ -10,13 +10,12 @@ module DemoApp
         required(:name).filled(:string)
       end
 
-      include Deps["repos.greeting_repo"]
+      discard_on :blank_name
+
+      include Deps["operations.record_greeting"]
 
       def call(name:)
-        return discard(:blank_name) if name.strip.empty?
-
-        greeting_repo.create(message: "Hello, #{name}!")
-        Success()
+        record_greeting.call(name: name)
       end
     end
   end

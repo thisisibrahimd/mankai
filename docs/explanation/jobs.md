@@ -30,12 +30,10 @@ Hanami registers it under the `jobs` namespace. The following job sends a welcom
 module Bookshelf
   module Jobs
     class SendWelcome < Bookshelf::Job
-      include Deps["repos.user_repo", "mailers.welcome"]
+      include Deps["operations.send_welcome"]
 
       def call(user_id:)
-        user = user_repo.find(user_id) or return Failure(:user_missing)
-        welcome.deliver(user:)
-        Success()
+        send_welcome.call(user_id: user_id)
       end
     end
   end

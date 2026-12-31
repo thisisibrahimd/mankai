@@ -9,11 +9,10 @@ module Admin
         required(:name).filled(:string)
       end
 
-      include Deps["repos.greeting_repo"]
+      include Deps["operations.import"]
 
       def call(name:)
-        greeting_repo.create(message: "Imported #{name} (admin slice)")
-        Success()
+        import.call(name: name)
       end
     end
   end

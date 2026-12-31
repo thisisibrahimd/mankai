@@ -26,7 +26,12 @@ What happened instead? Include the full error message and backtrace.
 
 A minimal script or set of steps that reproduces the problem. Please remove secrets and personal data.
 
+**Principle (if applicable)**
+
+Does this violate one of the project's [principles](../../PRINCIPLES.md)? Link the relevant principle number if so.
+
 **Checklist**
 
 - [ ] I read the gem's README.
 - [ ] I can reproduce this with the latest version.
+- [ ] I included a minimal reproduction or regression spec if possible.

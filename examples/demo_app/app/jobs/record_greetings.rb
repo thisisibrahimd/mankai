@@ -17,15 +17,12 @@ module DemoApp
         required(:names).array(:string)
       end
 
-      include Deps["repos.greeting_repo"]
+      discard_on :blank_name
+
+      include Deps["operations.record_greetings"]
 
       def call(batch:, names:)
-        names.each do |name|
-          raise ArgumentError, "blank name in batch #{batch}" if name.strip.empty?
-
-          greeting_repo.create(message: "Hello, #{name}! (#{batch})")
-        end
-        Success({"recorded" => names.size})
+        record_greetings.call(batch: batch, names: names)
       end
     end
   end

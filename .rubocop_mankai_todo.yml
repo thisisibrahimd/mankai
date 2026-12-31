@@ -1,21 +1,2 @@
 # Baseline of pre-existing Mankai/* RuboCop offenses.
-# CI fails on any new offense. Burn entries down to zero as principles waves land.
-
-Mankai/NoSkippedSpecs:
-  Exclude:
-    - examples/demo_app/spec/mailers/welcome_spec.rb
-    - examples/demo_app/spec/slices/admin/action_spec.rb
-
-Mankai/NoSleepInUnitSpecs:
-  Exclude:
-    - gems/mankai-sockets-sql/spec/unit/mankai/sockets/sql/backend_spec.rb
-    - gems/mankai-sockets-sql/spec/unit/mankai/sockets/sql/listener_spec.rb
-    - gems/mankai-sockets/spec/unit/mankai/sockets/backends/memory_spec.rb
-    - gems/mankai-sockets/spec/unit/mankai/sockets/transport/reactor_spec.rb
-
-Mankai/ThinDemoJobsAndChannels:
-  Exclude:
-    - examples/demo_app/app/jobs/greet_in_locale.rb
-    - examples/demo_app/app/jobs/record_greeting.rb
-    - examples/demo_app/app/jobs/record_greetings.rb
-    - examples/demo_app/slices/admin/jobs/import.rb
+# All pre-existing offenses have been burned down to zero.
