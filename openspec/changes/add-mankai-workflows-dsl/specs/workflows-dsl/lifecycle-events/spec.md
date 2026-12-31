@@ -38,10 +38,16 @@ Every lifecycle event SHALL be available under both `org.open-workflow-specifica
 - **WHEN** the provider is set to publish both namespaces
 - **THEN** each lifecycle change is published once per namespace, with otherwise identical data
 
-### Requirement: Delivery targets
-Lifecycle events SHALL go to the notifications bus. The provider SHALL also be able to feed them
-into the core event intake, so that other workflows can `listen` to them.
+### Requirement: Delivery targets & P13 event naming
+Lifecycle CloudEvents SHALL be published onto the notifications bus under the pre-registered
+`mankai.workflows_dsl.lifecycle_event` event (registered up front in `ProviderSource#prepare`,
+carrying the CNCF `CloudEvent` whose `type` holds `org.open-workflow-specification.*` or
+`io.serverlessworkflow.*`). Feeding lifecycle events into the core event intake SHALL default to
+`false` (explicit opt-in) and SHALL enforce a loop-prevention depth cap so catch-all `listen`
+subscriptions cannot trigger infinite workflow storms.
 
 #### Scenario: Listening for another workflow's completion
-- **WHEN** intake delivery is enabled, and workflow B listens for A's `workflow.completed` event
-- **THEN** B receives it when A completes
+- **WHEN** intake delivery is explicitly enabled, and workflow B listens for A's
+  `workflow.completed` event
+- **THEN** `mankai.workflows_dsl.lifecycle_event` is published on the bus and B receives the event
+  when A completes

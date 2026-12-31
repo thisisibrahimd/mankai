@@ -7,35 +7,66 @@ priority, the CLI, and use outside Hanami.
 
 ## ADDED Requirements
 
-### Requirement: Provider
-A `workflows` provider source SHALL register the client as `workflows`, and register the engine's
-library jobs with the jobs provider through its `library_jobs` setting.
+### Requirement: Provider lifecycle and explicit library_jobs
+A `workflows` provider source SHALL implement `prepare`, `start`, and `stop`:
+- `prepare` SHALL register all `mankai.workflows.*` events on `notifications` up front when present.
+- `start` SHALL validate configuration idempotently (spawning zero threads and running zero DB
+  queries), register the client as `workflows` and the library job components, and verify read-only
+  that the jobs provider's `library_jobs` maps `Mankai::Workflows::LIBRARY_JOBS` (raising an
+  actionable `Mankai::Workflows::ConfigurationError` showing the exact `config/providers/queue.rb`
+  line to add if missing).
+- `stop` SHALL release only resources owned by the provider and SHALL NEVER stop or disconnect a
+  shared `jobs_backend` or `transaction_database`.
 
 #### Scenario: Injecting the client
 - **WHEN** an action includes `Deps["workflows"]`
 - **THEN** it receives the client
 
-### Requirement: Supported jobs backends
-At boot, the provider SHALL require the jobs backend to be the SQL backend, with `in_transaction:
-:join`, or the memory backend. Any other configuration SHALL raise a configuration error explaining
-why.
+#### Scenario: Missing library_jobs wiring in queue provider
+- **WHEN** `:workflows` starts without `Mankai::Workflows::LIBRARY_JOBS` configured on `:queue`
+- **THEN** boot raises `Mankai::Workflows::ConfigurationError` showing how to configure `config.library_jobs`
+
+### Requirement: Supported jobs backends and custom stores
+Unless an explicit custom `config.store` implementing the documented store contract is configured,
+the provider SHALL require the jobs backend at boot to be the SQL backend (with
+`in_transaction_mode == :join` and `on_hung_mode == :report`) or the memory backend. Any other
+configuration SHALL raise `Mankai::Workflows::ConfigurationError` explaining why.
 
 #### Scenario: The inline backend
-- **WHEN** the jobs provider uses the inline backend
-- **THEN** booting the workflows provider raises a configuration error saying durable timers need
-  the SQL or memory backend
+- **WHEN** the jobs provider uses the inline backend without a custom `config.store`
+- **THEN** booting the workflows provider raises `Mankai::Workflows::ConfigurationError` saying
+  durable timers need the SQL or memory backend
 
-#### Scenario: After-commit enqueueing
-- **WHEN** the SQL jobs backend is configured with `in_transaction: :after_commit`
-- **THEN** boot raises a configuration error saying workflow commits need `:join`
+#### Scenario: After-commit enqueueing or restart hung mode
+- **WHEN** the SQL jobs backend is configured with `in_transaction: :after_commit` or
+  `on_hung: :restart`
+- **THEN** boot raises `Mankai::Workflows::ConfigurationError` saying workflow commits need `:join`
+  and `:report`
+
+#### Scenario: Custom store adapter
+- **WHEN** a caller supplies a plain Ruby object implementing the store contract via `config.store`
+- **THEN** the provider uses that store without subclassing internal private classes
 
 ### Requirement: Same database as the jobs
-With the SQL backend, workflow records SHALL be written through the jobs backend's transaction
-database, including when jobs use a separate gateway. No other database setting SHALL exist.
+With the SQL backend, workflow records SHALL be written through the jobs backend's
+`transaction_database`, including when jobs use a separate gateway. No other database setting SHALL
+exist.
 
 #### Scenario: Jobs on a separate gateway
 - **WHEN** the jobs backend uses `gateway: "db.gateways.jobs"`
 - **THEN** workflow tables are read and written on that same database
+
+### Requirement: Slices as boundaries
+The `workflows` provider SHALL work independently inside any Hanami slice, sharing the app's
+`queue.backend` / store without closing shared resources when the slice stops. Unqualified slice
+workflow types and activity keys SHALL be slice-qualified (e.g. `"billing:activities.charge"`),
+resolving `Deps[...]` strictly from the owning slice's container and tolerating partial loading via
+`HANAMI_SLICES`.
+
+#### Scenario: Slice provider sharing the app jobs backend
+- **WHEN** a `billing` slice registers `:workflows` sharing `Hanami.app["queue.backend"]` and then
+  the slice stops
+- **THEN** the app's jobs backend and database pool remain open and usable
 
 ### Requirement: Default queue
 Workflow tasks SHALL be enqueued on `mankai-workflows`, unless the provider or the workflow class
@@ -73,11 +104,14 @@ jobs start`. Using workflows SHALL need no extra Procfile line.
 
 ### Requirement: CLI
 `hanami workflows` SHALL offer these commands:
-- `install`, which writes the SQL migration
+- `install`, which is strictly additive: it writes an editable, idempotent SQL migration and prints
+  the provider/settings/queue snippets without modifying `config/app.rb`, `config/providers/`,
+  `config/settings.rb`, or `config/routes.rb`
 - `list`, `show`, `history`, `export`
 - `cancel`, `terminate`
-- `retry`, which starts a new run for a closed workflow id; `--input` takes a JSON object, and
-  omitting it reuses the latest run's recorded input
+- `retry`, which starts a new run for a closed workflow id; `--input` takes a strict JSON object
+  (rejecting malformed JSON or non-Hash values with an actionable error), and omitting it reuses the
+  latest run's recorded input
 
 Every command that changes state SHALL require the workflow id as an argument.
 
@@ -94,8 +128,9 @@ Every command that changes state SHALL require the workflow id as an argument.
 - **THEN** the command fails with `already_started`, and no run starts
 
 ### Requirement: Use outside Hanami
-The gems SHALL work without Hanami, by building the engine from a container, a jobs setup and a
-store.
+The gems SHALL work without Hanami loaded (zero `hanami` runtime dependency in gemspecs; optional
+requires guarded by exact `LoadError#path`), by building the engine from a container, a jobs setup
+and a store. Outside Hanami, `guard_calls` SHALL default to `false` unless explicitly enabled.
 
 #### Scenario: A plain Ruby app
 - **WHEN** a Ruby script builds workflows with a dry-system container and the memory backends

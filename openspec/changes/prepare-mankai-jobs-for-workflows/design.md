@@ -31,18 +31,31 @@
 ## Decisions
 
 - **The `job` prefix with `_`.** A job id is 30 characters, which fits the 36-character column.
+  The default generator wraps `Mankai::ID::IdType.new(prefix: "job")` in a callable
+  (`-> { JOB_ID.generate }`), since `IdType` defines `#generate` rather than `#call`.
   *Alternative:* unprefixed ULIDs, which would make job ids indistinguishable from other ids in
   logs.
+- **Validation boundaries (principles 5 & 9).** `ProviderSource#start` validates `id_generator`
+  (`respond_to?(:call)`), `library_jobs` (Hash of non-empty String keys/values), and
+  `jobs_namespace` **before** registering components or memoizing ivars (keeping `start` retry-safe
+  and side-effect free—never invoking `id_generator.call` at boot). At enqueue time,
+  `EnvelopeBuilder` validates that the generated id is a non-empty `String` of at most 36 bytes and
+  returns `Failure[:invalid_options, message]` through `Enqueuer#call`'s total `Result` contract.
 - **Library jobs map to container keys, not objects.** Objects would have to exist when the jobs
   provider boots, but the workflows provider that builds them boots later and depends on the
-  jobs provider. Container keys resolve lazily, which breaks the cycle and stays explicit
-  (principle 1).
+  jobs provider. `Registry::Library` stores a frozen copy (`map.dup.freeze`) of string container
+  keys and resolves `container[container_key]` fresh on **every** enqueue and perform (never
+  caching component instances, preserving `Hanami.app.reload` per principle 10).
 - **How lookup works:** `Registry::Library` wraps the app or slice registry. A key starting with
-  `mankai.` is looked up only in the library map; any other key is looked up only in the app
-  registry. `jobs_namespace` can't start with `mankai`, which is checked at boot.
+  `mankai.` is looked up only in the library map (resolving from the slice container if present,
+  otherwise falling back to `slice.app` when the library provider lives on the app); any other key
+  is looked up only in the app registry. `jobs_namespace` cannot equal `"mankai"` or start with
+  `"mankai."`, which is checked at boot.
 - **`EnvelopeBuilder` skips the slice key prefix for `mankai.` keys,** so a slice-scoped provider
-  stores library keys unchanged.
-- **`transaction_database` is `@api private`,** for sibling gems. It returns `store.db`.
+  stores library keys unchanged (explicit cross-boundary namespace per principle 7).
+- **Sibling inspection readers (`@api private`, `@since 0.3.0`).** `Backend` exposes
+  `transaction_database` (returning `store.db`), `in_transaction_mode`, and `on_hung_mode` for
+  sibling gems (`mankai-workflows-sql`) so they never couple to internal `Backend#options`.
 
 ## Risks / Trade-offs
 
@@ -50,10 +63,14 @@
   retries of UUID-era jobs.
 - [Apps that parsed job ids as UUIDs] → The changelog entry calls out the new format, and
   `id_generator: -> { SecureRandom.uuid }` restores the old behaviour.
+- [Global `mankai.*` namespace across slices] → Intentional principle 7 exception matching explicit
+  cross-slice qualified keys; each library job still runs against its owning provider's container.
+- [Private sibling contract for `transaction_database` / `in_transaction_mode` / `on_hung_mode`] →
+  Pinned across sibling gems via `~> 0.3.0` constraints.
 
 ## Migration Plan
 
-1. Release `mankai-id` 0.1.0.
-2. Release `mankai-jobs` and `mankai-jobs-sql` as minor versions. Bump the SQL gem's constraint,
-   then run `bundle install` in the repo root and the demo app.
+1. `mankai-id` 0.1.0 is already in the repo and root `Gemfile`.
+2. Release `mankai-jobs` and `mankai-jobs-sql` as `0.3.0` (bumping `mankai-jobs-sql.gemspec` to
+   `~> 0.3.0` and removing the now-unused `require "securerandom"` in `envelope_builder.rb`).
 3. To roll back, set `id_generator` back to the old UUID generator. The other changes are additive.

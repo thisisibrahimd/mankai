@@ -15,14 +15,21 @@ and SHALL do nothing else at require time.
 - **WHEN** an app calls `register_provider(:auth, namespace: true, from: :mankai_auth)`
 - **THEN** components are registered under keys that start with `auth.`
 
-### Requirement: Validation in prepare
-The provider's `prepare` step SHALL validate every setting and require the configured hasher gem.
-Every configuration error SHALL raise `Mankai::Auth::ConfigurationError` there, before any
-component is registered. The `start` step SHALL only build and register objects.
+### Requirement: Validation and event registration in prepare
+The provider's `prepare` step SHALL validate every setting (required keys, types, numeric bounds,
+allowed enums, `table_prefix` syntax), require the configured hasher gem(s) with an exact
+`LoadError#path` guard, and register every `mankai.auth.*` event up front on the notifications bus
+when present. Every configuration error SHALL raise `Mankai::Auth::ConfigurationError` in
+`prepare`, before any component is registered. The `start` step SHALL only build and register
+objects.
 
 #### Scenario: Missing hasher gem fails early
 - **WHEN** `Hanami.app.prepare(:auth)` runs without the configured hasher gem bundled
 - **THEN** it raises `ConfigurationError` naming the Gemfile line to add, and no component is registered
+
+#### Scenario: Invalid numeric bound fails in prepare
+- **WHEN** `password_min_length` is negative or greater than `password_max_length`, or `session_lifetime`, `maximum_attempts`, or `touch_interval` is non-positive
+- **THEN** `prepare` raises `ConfigurationError` naming the setting
 
 ### Requirement: Required settings
 `prepare` SHALL raise `ConfigurationError` when any of `store`, `secret_keys`, `features`,
@@ -144,24 +151,32 @@ The provider SHALL register only the components of enabled features, as listed i
 - **WHEN** the provider starts with any valid configuration
 - **THEN** `auth.store`, `auth.passwords`, `auth.tokens`, `auth.return_to`, `auth.authenticate`, `auth.session`, `auth.current`, `auth.change_password`, `auth.change_email`, `auth.delete_account`, `auth.cleanup` and the `auth.admin.*` operations are registered
 
-### Requirement: Cheap start
-Preparing or starting the provider SHALL NOT query the store, open connections, start threads,
-compute a password hash or call the network.
+### Requirement: Cheap and retry-safe start
+Preparing or starting the provider SHALL NOT query the store, open extra DB pools or connections,
+start threads (`Thread.list.size` unchanged), compute a password hash or call the network. If
+`start` raises partway through (for example in a custom factory), it SHALL leave no half-initialized
+state so a subsequent `start` retry succeeds.
 
 #### Scenario: Booting without a database
 - **WHEN** the provider starts with an SQL store whose database is unreachable
-- **THEN** start succeeds, and the first operation that needs the store fails
+- **THEN** start succeeds, `Thread.list.size` is unchanged, and the first operation that needs the store fails
 
 ### Requirement: Stopping
-The provider SHALL define `stop`, which releases anything the components acquired after start.
+The provider SHALL define an idempotent `stop`, which releases only provider-owned resources
+acquired after start. `stop` SHALL NOT close or disconnect caller-owned or shared app/slice stores
+or database pools.
 
 #### Scenario: Stopping twice
 - **WHEN** `stop` is called twice
 - **THEN** neither call raises
 
+#### Scenario: Shared store across slices
+- **WHEN** a slice's `:auth` provider shares the app's database gateway and the slice stops
+- **THEN** the shared database connection remains open for the app and other slices
+
 ### Requirement: Use without Hanami
 The operations, store, hasher, tokens and rate limiters SHALL be constructible with plain Ruby
-arguments and SHALL NOT reference Hanami constants.
+keyword arguments (documented in the gem README) and SHALL NOT reference Hanami constants.
 
 #### Scenario: A plain Ruby sign-in check
 - **WHEN** a script builds `Mankai::Auth::Authenticate` with a memory store, a hasher and a limiter, without Hanami loaded
@@ -169,7 +184,9 @@ arguments and SHALL NOT reference Hanami constants.
 
 ### Requirement: Slices
 Each slice that registers its own `:auth` provider SHALL get independent components, session key,
-remember cookie and store tables. Internal objects SHALL NOT be shared between providers.
+remember cookie, slice-prefixed settings (for example `ADMIN__AUTH_SECRET`) and store tables.
+Internal objects SHALL NOT be shared between providers, and booting a subset of slices with
+`HANAMI_SLICES` SHALL NOT require other slices' `:auth` providers.
 
 #### Scenario: Admin and user sessions side by side
 - **WHEN** the app and an `admin` slice each register `:auth` with different `session_key`s, and a user signs in to both

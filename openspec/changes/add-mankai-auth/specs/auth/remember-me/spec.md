@@ -38,21 +38,22 @@ be `Secure` when the request is HTTPS, or always when `cookie_secure` is true.
 - **THEN** the cookie's `Domain` attribute is `example.com`
 
 ### Requirement: Restoring a session
-When the Rack session has no token, `auth.current` SHALL read the remember cookie. If its token
-matches a session that is remembered, not revoked and not expired, it SHALL renew the Rack session
-ID, put the token in the Rack session, and resolve it like any session.
+When the Rack session has no token, `auth.current.call(request, response = nil)` SHALL read the
+remember cookie via `auth.remember.restore(request, response)`. If its token matches a session that
+is remembered, not revoked and not expired, it SHALL renew the Rack session ID, put the token in
+the Rack session, and resolve it like any session.
 
 #### Scenario: Browser restarted
 - **WHEN** a remembered user returns after the session cookie was discarded
-- **THEN** `auth.current` returns `Success(Principal)`, the Rack session ID is new, and the Rack session holds the token
+- **THEN** `auth.current.call(request, response)` returns `Success(Principal)`, the Rack session ID is new, and the Rack session holds the token
 
 ### Requirement: Invalid remember cookie
-A remember cookie whose token has no remembered, active session SHALL be deleted from the
-response, and resolution SHALL return `Failure(:unauthenticated)`.
+A remember cookie whose token has no remembered, active session SHALL be deleted from `response`
+when `response` is provided, and resolution SHALL return `Failure(:unauthenticated)`.
 
 #### Scenario: Revoked remembered session
-- **WHEN** a remembered session was revoked and the browser sends its cookie
-- **THEN** the cookie is cleared, and the request is unauthenticated
+- **WHEN** a remembered session was revoked and the browser sends its cookie to `auth.current.call(request, response)`
+- **THEN** the cookie is cleared on `response`, and the request is unauthenticated
 
 ### Requirement: Remembered sessions and idle timeout
 Remembered sessions SHALL NOT be subject to `idle_timeout`. When `remember_idle_timeout` is set,

@@ -15,19 +15,31 @@ and `catch`), and its queue from `metadata.mankai.queue`.
 - **WHEN** a call task has `metadata: {mankai: {queue: gpu}}`
 - **THEN** its activity job is enqueued on `gpu`
 
-### Requirement: HTTP calls
+### Requirement: HTTP calls & security defaults
 `call: http` SHALL support `method`, `endpoint`, `headers`, `body`, `query`, `output` (`raw`,
 `content`, `response`) and `redirect`, treating statuses outside 200–299 (or 200–399 with
-`redirect`) as `communication` errors.
+`redirect`) as `communication` errors. By default, outbound HTTP calls SHALL enforce TLS
+certificate verification, connect/read timeouts, SSRF blocking (loopback, RFC1918 private,
+link-local, and cloud-metadata IPs; `https://` only unless explicitly configured), a redirect hop
+limit (default 5) stripping `Authorization`/`Cookie` headers across origins, a max response body
+byte cap, and bounded `Zlib::Inflate` decompression.
 
 #### Scenario: Reading the full response
 - **WHEN** an HTTP call sets `output: response`
 - **THEN** the task output includes the status, headers and decoded body
 
+#### Scenario: SSRF and cross-origin redirect protection
+- **WHEN** an HTTP call targets `http://169.254.169.254/...` or redirects to another origin while
+  carrying an `Authorization` header
+- **THEN** the private/metadata request is blocked by default, and cross-origin redirects strip
+  `Authorization` and `Cookie` headers
+
 ### Requirement: Protocol calls
 The runtime SHALL support `call: openapi`, `grpc`, `asyncapi`, `a2a` and `mcp` with the arguments
-and outputs the spec defines. Each protocol's client library SHALL load only when a listed
-document uses it.
+and outputs the spec defines, applying the same outbound security defaults. Each optional protocol
+client library (`grpc`, Kafka, AMQP, MQTT) SHALL load lazily only when a listed document uses it,
+using an exact `LoadError#path` guard and raising an actionable `ConfigurationError` naming the
+exact gem to add if missing.
 
 #### Scenario: An OpenAPI operation
 - **WHEN** a document calls `operationId: getPet` from a listed OpenAPI document
@@ -35,7 +47,8 @@ document uses it.
 
 ### Requirement: Custom functions map to activities
 A call to a function that isn't a built-in protocol SHALL be resolved through the provider's
-`functions` map, to an activity container key. Unmapped functions SHALL be rejected at boot.
+`functions` map, to an activity container key (resolved fresh per run for `Hanami.app.reload`).
+Unmapped functions SHALL be rejected at boot.
 
 #### Scenario: Calling an app operation
 - **WHEN** `functions` maps `chargeCard` to `activities.charge_card`
@@ -43,25 +56,34 @@ A call to a function that isn't a built-in protocol SHALL be resolved through th
 
 ### Requirement: Authentication policies
 Calls SHALL support `basic`, `bearer`, `digest`, `oauth2` and `oidc` authentication, inline or
-from `use.authentications`. Tokens SHALL be cached in process memory only, never in history.
+from `use.authentications`. Credential values in YAML SHALL reference `$secrets`—literal plaintext
+passwords, tokens, or client secrets in documents SHALL be rejected at boot so they are never
+snapshotted into `workflow_events`. Tokens SHALL be cached in an injected process-memory cache
+(mutex-guarded without holding the lock across HTTP token fetches, bounded in size, expired via
+`Process::CLOCK_MONOTONIC`, cleared on `stop`, and reset after `fork`), never in history.
 
 #### Scenario: Client credentials
 - **WHEN** a call uses an `oauth2` policy with the `client_credentials` grant
 - **THEN** the activity obtains a token, sends it, and reuses it until it expires
 
 ### Requirement: Secrets stay out of history
-`$secrets` SHALL resolve from the provider's explicit `secrets` map. It SHALL be usable only in
-expressions evaluated inside calls and processes. Using it elsewhere SHALL be rejected at boot.
+`$secrets` SHALL resolve from an injected plain-Ruby secrets map/resolver (wired to
+`Hanami::Settings` by the Hanami provider). It SHALL be usable only in request-side expressions
+evaluated inside calls and processes (`with`, `endpoint`, `headers`, authentication, process
+environment and arguments), and SHALL be rejected statically at boot everywhere else—including
+`set`, `output.as`, and `export.as` (in both strict and loose modes). Known secret values and
+`Authorization` headers SHALL be scrubbed from error details and logs.
 
 #### Scenario: A secret in a header
 - **WHEN** an HTTP call's header uses `${ $secrets.apiKey }`
-- **THEN** the request carries the key, and no recorded event contains it
+- **THEN** the request carries the key, and no recorded event or log contains it
 
-#### Scenario: A secret in a set task
-- **WHEN** a `set` task uses `$secrets`
-- **THEN** boot raises a configuration error explaining that this would store the secret in
-  history
+#### Scenario: A secret in a set, output.as, or export.as expression
+- **WHEN** a `set` task, `output.as`, or `export.as` expression uses `$secrets`
+- **THEN** boot raises `Mankai::Workflows::DSL::ConfigurationError` explaining that this would
+  store the secret in history
 
 #### Scenario: A missing secret
-- **WHEN** a call references a secret the map doesn't contain
-- **THEN** the task raises an error of type `authorization` (status 403)
+- **WHEN** a call references a secret not in the map
+- **THEN** boot raises `ConfigurationError` by default (or, when `allow_missing_secrets_at_boot:
+  true` is set for CTK conformance, the task raises an error of type `authorization`, status 403)

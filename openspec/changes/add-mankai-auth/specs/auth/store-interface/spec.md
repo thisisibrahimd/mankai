@@ -22,9 +22,11 @@ found. It SHALL never return a Hash or a mutable object.
 ### Requirement: Account methods
 A store SHALL implement the following account methods:
 
-- `find_account`, `find_account_by_email`, `create_account` and `update_account`
+- `find_account`, `find_account_by_email`, `create_account` (returning `Success(Account)` or
+  `Failure(:email_taken)`) and `update_account` (returning `Success(Account)` or
+  `Failure(:conflict)`)
 - `increment_failed_attempts` and `reset_failed_attempts`
-- `delete_account`
+- `delete_account` (returning `Success()`)
 
 `create_account` SHALL return `Failure(:email_taken)` when the normalized email exists.
 
@@ -42,8 +44,9 @@ failures are never lost.
 
 ### Requirement: Compare-and-set writes
 `update_account(id, attributes, expected: {})` and `set_password_hash(account_id, hash,
-expected: :any)` SHALL write only if the stored values still equal `expected`. Otherwise they SHALL
-return `Failure(:conflict)` and write nothing. `expected: nil` SHALL mean "no hash stored".
+expected: :any)` SHALL write only if the stored values still equal `expected`, returning
+`Success(Account)` or `Success()`. Otherwise they SHALL return `Failure(:conflict)` and write
+nothing. `expected: nil` SHALL mean "no hash stored".
 
 #### Scenario: Racing token consumers
 - **WHEN** two threads call `set_password_hash` for one account, both expecting the same old hash
@@ -51,7 +54,8 @@ return `Failure(:conflict)` and write nothing. `expected: nil` SHALL mean "no ha
 
 ### Requirement: Password methods
 A store SHALL implement `find_password_hash(account_id)`, `set_password_hash(account_id, hash)`
-and `delete_password(account_id)`. An account SHALL have at most one password hash.
+(returning `Success()` or `Failure(:conflict)`) and `delete_password(account_id)` (returning
+`Success()`). An account SHALL have at most one password hash.
 
 #### Scenario: Replacing a hash
 - **WHEN** `set_password_hash` is called twice for one account
@@ -59,8 +63,9 @@ and `delete_password(account_id)`. An account SHALL have at most one password ha
 
 ### Requirement: Identity methods
 A store SHALL implement `find_identity(provider, subject)`, `list_identities(account_id)`,
-`create_identity` and `delete_identity`. `create_identity` SHALL return `Failure(:identity_taken)`
-for an existing provider and subject.
+`create_identity` (returning `Success(Identity)` or `Failure(:identity_taken)`) and
+`delete_identity` (returning `Success()` or `Failure(:last_method)`). `create_identity` SHALL
+return `Failure(:identity_taken)` for an existing provider and subject.
 
 #### Scenario: A taken identity
 - **WHEN** an identity is created for a provider and subject that already exist
@@ -77,7 +82,8 @@ password and no identities.
 ### Requirement: Session methods
 A store SHALL implement the following session methods:
 
-- `create_session`, `find_session(id)`, `find_session_by_digest(digest)` and
+- `create_session` (returning `Success(Session)` or `Failure(:token_collision)`),
+  `find_session(id)`, `find_session_by_digest(digest)` and
   `list_sessions(account_id, active_only:, limit:)`
 - `touch_session(id, at)` and `update_session(id, **attributes)` (for `expires_at`,
   `authenticated_at` and `methods`)
@@ -112,11 +118,21 @@ transaction.
 
 ### Requirement: Transactions
 A store SHALL implement `transaction { ... }`. Writes inside the block SHALL commit or roll back
-together. A nested call SHALL join the outer transaction.
+together. A nested call SHALL join the outer transaction. `Stores::Memory#transaction` SHALL NOT
+hold a global monitor across user callbacks (such as a notifier calling back into the store or
+doing I/O).
 
 #### Scenario: Rolling back
 - **WHEN** a block creates an account and then raises
 - **THEN** no account exists afterwards
+
+### Requirement: Store errors
+Unexpected storage or adapter failures (such as connection drops or serialization errors) SHALL
+raise `Mankai::Auth::StoreError` with the original exception preserved as `cause`.
+
+#### Scenario: Wrapping adapter failures
+- **WHEN** an underlying database error occurs during a store call
+- **THEN** it raises `Mankai::Auth::StoreError` whose `#cause` is the original error
 
 ### Requirement: Ids and times
 Stores SHALL persist the ids they are given (`acct_`, `idn_`, `ses_` prefixed ULIDs) and SHALL

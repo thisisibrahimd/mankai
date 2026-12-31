@@ -18,8 +18,8 @@ rate limited.
 
 ### Requirement: Limiter contract
 A limiter SHALL respond to `call(bucket, key, limit:, period:, cost: 1)`. It SHALL return
-`Success(remaining)` when allowed, or `Failure(:rate_limited, retry_after)` with `retry_after` in
-whole seconds. With `cost: 0` it SHALL only check, without counting.
+`Success(remaining)` when allowed, or `Failure([:rate_limited, retry_after])` with `retry_after`
+in whole seconds. With `cost: 0` it SHALL only check, without counting.
 
 #### Scenario: Within the limit
 - **WHEN** a bucket with limit 5 receives its 3rd counted call in the period
@@ -38,8 +38,9 @@ normalized email or the account ID), never the raw value.
 - **THEN** the limiter store contains no `ada@example.com` string
 
 ### Requirement: Memory limiter
-`Mankai::Auth::RateLimiters::Memory.new` SHALL count per process under a mutex, and SHALL drop
-expired windows.
+`Mankai::Auth::RateLimiters::Memory.new(monotonic_clock: ...)` SHALL count per process under a
+mutex, measure window expiry via `Process.clock_gettime(Process::CLOCK_MONOTONIC)` (injectable for
+sleep-free unit tests), drop expired windows, and reset safely after `Process.fork`.
 
 #### Scenario: Thread safety
 - **WHEN** 10 threads each make one counted call to a limit-5 bucket at the same time
@@ -53,7 +54,7 @@ container.
 
 #### Scenario: Shared across processes
 - **WHEN** two processes share a SQL cache store and each makes 6 sign-ins for one email with limit 10
-- **THEN** the 11th and 12th attempts return `Failure(:rate_limited, ...)`
+- **THEN** the 11th and 12th attempts return `Failure([:rate_limited, ...])`
 
 ### Requirement: Buckets and defaults
 Operations SHALL check the buckets with the default limits and counting rules in design.md.
@@ -71,12 +72,12 @@ change-email (`change_email_account`, for a signed-in account).
 
 #### Scenario: Flooding an inbox through sign-up
 - **WHEN** one email is used for 6 sign-ups within an hour, with confirmation on
-- **THEN** the 6th returns `Failure(:rate_limited, ...)`, and at most 5 `:already_registered` deliveries are sent
+- **THEN** the 6th returns `Failure([:rate_limited, ...])`, and at most 5 `:already_registered` deliveries are sent
 
 ### Requirement: Limiter errors
-If the limiter raises, the operation SHALL log the error and emit `mankai.auth.rate_limiter_error`.
-It SHALL treat the request as allowed, or return `Failure(:rate_limited, nil)` when
-`rate_limiter_fail_closed` is true.
+If the limiter raises, the operation SHALL log a structured error and emit
+`mankai.auth.rate_limiter_error`. It SHALL treat the request as allowed, or return
+`Failure([:rate_limited, nil])` when `rate_limiter_fail_closed` is true.
 
 #### Scenario: Cache store unavailable
 - **WHEN** the cache raises during a sign-in with defaults
@@ -84,4 +85,4 @@ It SHALL treat the request as allowed, or return `Failure(:rate_limited, nil)` w
 
 #### Scenario: Failing closed
 - **WHEN** the cache raises during a sign-in with `rate_limiter_fail_closed: true`
-- **THEN** it returns `Failure(:rate_limited, nil)`
+- **THEN** it returns `Failure([:rate_limited, nil])`

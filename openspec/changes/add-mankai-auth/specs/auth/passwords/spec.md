@@ -9,7 +9,8 @@ offline attack and password rules follow NIST SP 800-63B.
 
 ### Requirement: Hasher selection
 `hasher` SHALL accept `:argon2id` (the default), `:bcrypt`, or an object responding to `hash`,
-`verify` and `needs_rehash?`. When the gem a built-in or legacy hasher needs can't be loaded,
+`verify` and `needs_rehash?`. When the gem a built-in or legacy hasher needs can't be loaded
+(matched with an exact `LoadError#path` guard so transitive dependency failures aren't masked),
 `prepare` SHALL raise `ConfigurationError` naming the Gemfile line to add.
 
 #### Scenario: Missing argon2 gem
@@ -73,11 +74,11 @@ input rules, including `pepper` if set.
 ### Requirement: Password policy
 A new password SHALL be 15 to 128 characters long by default, counted after NFKC normalization.
 It SHALL NOT equal the account's email, and SHALL have no composition rules. Failures SHALL return
-`Failure(:invalid_input, {password: [...]})`.
+`Failure([:invalid_input, {password: [...]}])`.
 
 #### Scenario: Too short
 - **WHEN** sign-up receives a 14-character password with defaults
-- **THEN** it returns `Failure(:invalid_input, {password: ["is too short"]})`
+- **THEN** it returns `Failure([:invalid_input, {password: ["is too short"]}])`
 
 #### Scenario: No composition rules
 - **WHEN** the password is 20 lowercase letters
@@ -89,12 +90,13 @@ part (if 4 or more characters) or is within Levenshtein distance 3 of the email 
 
 #### Scenario: Password built from the email
 - **WHEN** `ada.lovelace@example.com` chooses `Ada.Lovelace2026!!`
-- **THEN** it returns `Failure(:invalid_input, {password: ["is too similar to your email"]})`
+- **THEN** it returns `Failure([:invalid_input, {password: ["is too similar to your email"]}])`
 
 ### Requirement: Explicit breach check choice
-`breach_check` SHALL be required. It SHALL be `:hibp`, a container key, or `:none`. With `:none`,
-the provider SHALL log one warning at start. Every new password SHALL pass the check after the
-other policy checks.
+`breach_check` SHALL be required. It SHALL be `:hibp`, a container key (resolving to an object
+implementing `#call(password)` returning `true` when breached and `false` otherwise), or `:none`.
+With `:none`, the provider SHALL log one structured warning at start. Every new password SHALL
+pass the check after the other policy checks.
 
 #### Scenario: Breach check unset
 - **WHEN** the provider is prepared without `breach_check`
@@ -103,15 +105,20 @@ other policy checks.
 ### Requirement: Built-in Have I Been Pwned check
 `:hibp` SHALL query the range API using only the first 5 hex characters of the SHA-1 hash, with
 padding requested. It SHALL reject a password seen more than `max_breaches` (default 0) times. It
-SHALL time out after `breach_check_timeout` (2 s).
+SHALL time out after `breach_check_timeout` (2 s), cap response bodies at 1 MiB (including bounded
+`Zlib::Inflate` if compressed), and perform the HTTP request outside the LRU cache mutex.
 
 #### Scenario: Only a prefix is sent
 - **WHEN** the HIBP check runs for a new password
 - **THEN** the outgoing request contains a 5-character hash prefix and never the password or its full hash
 
+#### Scenario: Oversized HIBP response
+- **WHEN** the HIBP endpoint returns a body larger than 1 MiB
+- **THEN** `:hibp` aborts reading and treats it as a breach-check error (failing open with `mankai.auth.breach_check_error`, or failing closed when `breach_check_fail_closed` is true)
+
 ### Requirement: Breach check network errors
-On a timeout or network error, `:hibp` SHALL accept the password, log a warning and emit
-`mankai.auth.breach_check_error`, unless `breach_check_fail_closed` is true.
+On a timeout or network error, `:hibp` SHALL accept the password, log a structured warning and
+emit `mankai.auth.breach_check_error`, unless `breach_check_fail_closed` is true.
 
 #### Scenario: HIBP unreachable
 - **WHEN** the HIBP API is unreachable during sign-up with defaults
@@ -119,8 +126,9 @@ On a timeout or network error, `:hibp` SHALL accept the password, log a warning 
 
 ### Requirement: Caching breach results
 `:hibp` SHALL cache each range response by its 5-character prefix for `breach_check_cache_ttl`
-(default 1 h). The cache SHALL be in-process, bounded to 10,000 prefixes and guarded by a mutex,
-unless `breach_check_cache_key` names a cache component.
+(default 1 h), expiring in-process entries via `Process.clock_gettime(Process::CLOCK_MONOTONIC)`
+(injectable for sleep-free unit tests). The cache SHALL be in-process, bounded to 10,000 prefixes
+and guarded by a mutex, unless `breach_check_cache_key` names a cache component.
 
 #### Scenario: Two checks with the same prefix
 - **WHEN** two new passwords whose SHA-1 hashes share a prefix are checked within an hour
@@ -128,7 +136,7 @@ unless `breach_check_cache_key` names a cache component.
 
 ### Requirement: Breached-password rejection
 A password that the check reports as breached SHALL be rejected with
-`Failure(:invalid_input, {password: ["has appeared in a data breach"]})`.
+`Failure([:invalid_input, {password: ["has appeared in a data breach"]}])`.
 
 #### Scenario: A breached password
 - **WHEN** the breach check returns true for a new password
@@ -140,7 +148,7 @@ instead of truncating them.
 
 #### Scenario: Long password with bcrypt
 - **WHEN** `hasher` is `:bcrypt` and a 100-byte password is set
-- **THEN** it returns `Failure(:invalid_input, {password: [...]})`
+- **THEN** it returns `Failure([:invalid_input, {password: [...]}])`
 
 ### Requirement: Changing a password
 `auth.change_password.call(principal:, password:)` SHALL do the following:

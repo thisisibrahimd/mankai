@@ -8,8 +8,9 @@ queue hops for fast steps.
 ## ADDED Requirements
 
 ### Requirement: Local activities
-`local_activity(key, **input)` SHALL run the activity in the current workflow task's process,
-outside the workflow Fiber's guards, and record its Result before the workflow continues.
+`local_activity(key, **input)` SHALL resolve the activity component fresh from the container
+(honouring `Hanami.app.reload` and slice boundaries) and run it in the current workflow task's
+process, outside the workflow Fiber's guards, recording its Result before the workflow continues.
 
 #### Scenario: A fast lookup
 - **WHEN** a workflow runs a local activity that reads a price from the database
@@ -17,7 +18,9 @@ outside the workflow Fiber's guards, and record its Result before the workflow c
 - **AND** the result is recorded and returned on replay without running the activity again
 
 ### Requirement: Local activity limits
-A local activity SHALL have a start-to-close timeout of at most 10 seconds by default. Retries
+A local activity SHALL receive a cooperative monotonic `Mankai::Jobs::TimeLimit` with a
+start-to-close budget of at most 10 seconds by default (never interrupting via `Timeout.timeout`),
+and docs SHALL warn that the `workflow_open_runs` row lock is held until the task commits. Retries
 longer than the task's budget SHALL continue as durable timers.
 
 #### Scenario: A local activity that keeps failing

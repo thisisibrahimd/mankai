@@ -60,17 +60,24 @@ microsecond precision.
 - **THEN** `sessions.last_seen_at` is `datetime(6)`
 
 ### Requirement: Rendering and applying
-`Migration.render(table_prefix:, migration_dsl:)` SHALL return the migration source.
-`Migration.apply(db, direction = :up, table_prefix: "mankai_auth_")` SHALL apply it to a
-`Sequel::Database` directly.
+`Migration.render(table_prefix:, migration_dsl:)` SHALL validate `table_prefix` against
+`/\A[a-z_][a-z0-9_]*\z/` and `migration_dsl` against `%w[ROM::SQL Sequel]` (raising
+`Mankai::Auth::ConfigurationError` otherwise) before rendering, and SHALL include a header comment
+marking the generated migration as app-owned and editable. `Migration.apply(db, direction = :up,
+table_prefix: "mankai_auth_")` SHALL build and apply `Sequel.migration` directly in Ruby (never
+using `eval`).
 
 #### Scenario: Testing outside Hanami
 - **WHEN** a test calls `Migration.apply(Sequel.sqlite)`
 - **THEN** the four tables exist, and a store on that database passes the shared examples
 
+#### Scenario: Invalid table prefix or DSL
+- **WHEN** `Migration.render(table_prefix: "bad-prefix", migration_dsl: "Eval")` is called
+- **THEN** it raises `Mankai::Auth::ConfigurationError` before rendering ERB
+
 ### Requirement: CLI installer hook
-Loading mankai-auth-sql when mankai-auth's CLI is loaded SHALL register an `sql` installer that
-`hanami auth install` calls.
+Loading mankai-auth-sql when mankai-auth's CLI is loaded (checked with an exact `LoadError#path`
+guard) SHALL register an `sql` installer that `hanami auth install` calls.
 
 #### Scenario: Installing through the CLI
 - **WHEN** `hanami auth install --backend sql` runs with both gems in the `:cli` group

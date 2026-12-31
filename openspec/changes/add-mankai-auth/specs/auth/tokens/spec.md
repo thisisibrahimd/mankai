@@ -92,12 +92,13 @@ An expired token SHALL return `Failure(:expired)`.
 
 ### Requirement: Verification results
 `verify(purpose, token)` SHALL return `Success(account_id)`, `Failure(:invalid)`,
-`Failure(:expired)` or `Failure(:stale)`. It SHALL compare MACs in constant time and SHALL never
-raise for malformed input.
+`Failure(:expired)` or `Failure(:stale)`. It SHALL reject tokens longer than 2,048 bytes before
+Base64 or JSON decoding, SHALL compare both MACs and fingerprints in constant time using
+`Rack::Utils.secure_compare`, and SHALL never raise for malformed input.
 
 #### Scenario: Garbage input
 - **WHEN** verify receives `"v1.%%%.???"`, `nil` or a 10 KB string
-- **THEN** it returns `Failure(:invalid)`
+- **THEN** it returns `Failure(:invalid)` without decoding oversized input
 
 #### Scenario: Deleted account
 - **WHEN** a token's account was deleted

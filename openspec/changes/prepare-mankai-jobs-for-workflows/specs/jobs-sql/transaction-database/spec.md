@@ -32,3 +32,12 @@ the silent polling copy or a wake-up listener connection.
 #### Scenario: Worker wake-ups enabled
 - **WHEN** the backend wakes idle workers with PostgreSQL `NOTIFY` or a SQLite watcher
 - **THEN** `transaction_database` is the app's gateway database, not the wake-up listener connection
+
+### Requirement: Sibling configuration readers
+The SQL backend SHALL expose read-only `@api private` readers `in_transaction_mode` and
+`on_hung_mode` alongside `transaction_database` so sibling gems (such as `mankai-workflows`) can
+verify required SQL backend settings without reading internal `options` hashes directly.
+
+#### Scenario: Reading transaction and hung-run modes
+- **WHEN** a sibling gem inspects a configured SQL backend
+- **THEN** `in_transaction_mode` returns `:join` or `:after_commit` and `on_hung_mode` returns `:report` or `:restart`

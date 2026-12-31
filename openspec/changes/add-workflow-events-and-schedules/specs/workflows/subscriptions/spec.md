@@ -18,8 +18,12 @@ the wait ends.
 - **THEN** it returns the event, and the subscription no longer exists
 
 ### Requirement: Filters
-Filters SHALL match CloudEvent attributes and JSON paths into `data`, by exact value or regular
-expression. Every filter entry SHALL match for the event to match.
+Filters SHALL match CloudEvent attributes and JSON paths into `data`, by exact value (checking key
+presence via `hash.key?` so `false`/`nil` values match accurately) or regular expression. Stored
+regular expressions SHALL serialize as explicit tagged JSON objects (`{"$regex": pattern, "options":
+...}`), be validated on creation, and compile with Ruby's per-regexp `timeout:` (default 50ms) to
+prevent ReDoS against untrusted event payloads. Every filter entry SHALL match for the event to
+match.
 
 #### Scenario: Matching by regular expression
 - **WHEN** a subscription filters `source` with `/\A\/stores\/\d+\z/`
@@ -30,8 +34,8 @@ expression. Every filter entry SHALL match for the event to match.
 - `one:` a single filter
 - `any:` the first of several filters
 - `all:` one event per filter
-- `any:` with `until:` keep consuming until a condition or event, excluding the events consumed by
-  `until`
+- `any:` with `until:` keep consuming until a condition (evaluated inside determinism guards) or
+  event, excluding the events consumed by `until` and bounded by configurable `max_wait_events`
 - `any:` with `count:` a quorum of matching events (see `Quorum waits`)
 
 #### Scenario: Waiting for all
@@ -45,10 +49,10 @@ expression. Every filter entry SHALL match for the event to match.
 - **THEN** it returns the three item events, and not the `cart.closed` event
 
 ### Requirement: Quorum waits
-`wait_for_events` SHALL accept a positive `count:` with `any:`, resolving after that many matching
-events have been consumed and returning them in arrival order. `count:` SHALL be used with no other
-strategy and SHALL count events across all filters. Deduplicated events SHALL NOT count twice, and
-the wait SHALL return `nil` on `timeout`.
+`wait_for_events` SHALL accept a positive `count:` (bounded by configurable `max_quorum_count`)
+with `any:`, resolving after that many matching events have been consumed and returning them in
+arrival order. `count:` SHALL be used with no other strategy and SHALL count events across all
+filters. Deduplicated events SHALL NOT count twice, and the wait SHALL return `nil` on `timeout`.
 
 #### Scenario: Two matching approvals
 - **WHEN** a workflow waits with `any: [{type: "com.shop.review.approved"}], count: 2, timeout: 86_400`, and two matching approval events arrive
@@ -63,8 +67,10 @@ the wait SHALL return `nil` on `timeout`.
 - **THEN** the wait returns `nil` and the subscriptions no longer exist
 
 #### Scenario: An invalid count
-- **WHEN** a workflow calls `wait_for_events` with `count: 0`, or with `count:` and `until:`
-- **THEN** the call raises a configuration error and records no subscription
+- **WHEN** a workflow calls `wait_for_events` with `count: 0`, above `max_quorum_count`, or with
+  `count:` and `until:`
+- **THEN** the call raises `Mankai::Workflows::ConfigurationError` (faulting the run if uncaught)
+  and records no subscription
 
 ### Requirement: Correlation
 A subscription SHALL accept correlation keys, each a path with an optional expected value. Without
@@ -76,26 +82,29 @@ an expected value, the first matched event SHALL set it for the remaining filter
 - **THEN** only a `shipment.ready` for customer 5 completes the wait
 
 ### Requirement: Correlation notifications
-The engine SHALL publish `correlation.started` when the first correlated event of a wait is
-consumed, and `correlation.completed` when the wait is satisfied.
+The engine SHALL publish pre-registered `mankai.workflows.correlation.started` when the first
+correlated event of a wait is consumed, and `mankai.workflows.correlation.completed` when the wait
+is satisfied (both registered up front in `ProviderSource#prepare`).
 
 #### Scenario: Observing a correlation
 - **WHEN** a correlated `all` wait receives its first and then its last event
-- **THEN** `correlation.started` and then `correlation.completed` are published, once each
+- **THEN** `mankai.workflows.correlation.started` and then `mankai.workflows.correlation.completed`
+  are published, once each
 
 ### Requirement: Pluggable matchers
-Filters and correlations SHALL be evaluated by named matchers. The core SHALL ship `path`, and the
-provider SHALL accept more by name. Matchers SHALL be pure functions of the event and the stored
-filter.
+Filters and correlations SHALL be evaluated by named matchers implementing the duck-typed Ruby
+interface `#match?(event, filter)` and `#extract(event, path)`. The core SHALL ship `path`, and the
+provider SHALL accept more by name (validated at boot). Matchers SHALL be stateless, thread-safe,
+pure functions with zero SQL/network/disk I/O inside the intake transaction.
 
 #### Scenario: A custom matcher
 - **WHEN** the provider registers a matcher named `jq`, and a subscription names it
 - **THEN** the intake evaluates that subscription's filter with the `jq` matcher
 
 ### Requirement: Start subscriptions
-The provider SHALL accept start subscriptions that start a registered workflow type when events
-match. The workflow's input is the consumed events, using the same strategies, correlation and
-`count:` quorum waits.
+The provider SHALL accept start subscriptions that start a registered workflow type (validated
+against `config.workflows` at boot) when events match. The workflow's input is the consumed events,
+using the same strategies, correlation and `count:` quorum waits.
 
 #### Scenario: Starting on an order event
 - **WHEN** a start subscription starts `fulfilment` on `com.shop.order.placed`, and that event

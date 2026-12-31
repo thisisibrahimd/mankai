@@ -35,7 +35,8 @@ workflow task that processes everything recorded meanwhile.
 - **THEN** the workflow processes the signal in its next task
 
 ### Requirement: Suspension events
-Suspending and resuming SHALL publish `workflow.suspended` and `workflow.resumed` notifications,
+Suspending and resuming SHALL publish pre-registered `mankai.workflows.workflow.suspended` and
+`mankai.workflows.workflow.resumed` notifications (registered up front in `ProviderSource#prepare`),
 and SHALL return `Failure(:closed)` for closed runs.
 
 #### Scenario: Suspending a completed run

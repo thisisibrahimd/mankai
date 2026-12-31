@@ -51,7 +51,7 @@ Mankai::Workflows::DSL::Interpreter < Mankai::Workflows::Workflow
 
 | DSL need | Core capability | Phase |
 |---|---|---|
-| Durable progress, statuses, errors | history, replay, CNCF statuses, `Error` | 1 |
+| Durable progress, statuses, errors | history, replay, CNCF statuses, `Problem` | 1 |
 | `wait`, workflow `timeout` | `sleep`, `execution_timeout` | 1 |
 | calls, processes | activities, retry policy, timeouts, queues | 1 |
 | `$workflow.*`, `$task.startedAt`, jq `now` | `info`, deterministic `now` | 1 |
@@ -61,17 +61,23 @@ Mankai::Workflows::DSL::Interpreter < Mankai::Workflows::Workflow
 | `run: workflow` | child workflows, parent-close policies | 2 |
 | suspend and resume | suspension | 2 |
 | long documents | continue-as-new | 2 |
-| `task.*` events | `notify` | 2 |
+| `task.*` events | `notify` (`mankai.workflows.custom`) | 2 |
 | interpreter upgrades | `patched?` | 2 |
 | `listen`, correlation, `emit`, `schedule` | events, subscriptions, pluggable matchers, schedules | 3 |
 
-### Document identity and snapshots
+### Document identity, snapshots & packaging
 
-- The type name is the `definitions` key.
+- The type name is the `definitions` key (slice-qualified when registered in a Hanami slice).
+- YAML documents are parsed via `YAML.safe_load` with explicit size, depth, and alias limits, and
+  JSON Schema validation disables remote `$ref` fetching. The runtime JSON Schema lives in a
+  packaged directory (`schemas/`, NEVER under `spec/` so `.gem` builds pass `GemspecChecks`).
 - `document.namespace`, `name` and `version` are used only to resolve subflows.
 - `WorkflowStarted` stores the compiled document (JSON) and its SHA-256 digest. The interpreter
   rebuilds the tree from the snapshot, never from the file, so editing a file changes only new runs.
-- Continue-as-new carries the snapshot forward.
+- Continue-as-new carries the snapshot forward, capped by `max_continuations` and `max_task_steps`
+  so backward `then` jumps cannot create unbounded infinite loops.
+- All gem exceptions inherit from `Mankai::Workflows::DSL::Error < Mankai::Workflows::Error`
+  (`ConfigurationError`, `DocumentError`, `ExpressionError`, etc.), preserving `cause`.
 
 ### The interpreter's state
 
@@ -85,77 +91,133 @@ task boundary the interpreter calls `continue_as_new(state:)`.
 A gem release that changes the commands the interpreter issues for a given document is guarded
 with `patched?`. CI replays a corpus of recorded document histories from earlier releases.
 
-### jq
+### jq (thread-safe & bounded)
 
-- **Binding:** behind one `Expressions` class. The candidates are the `jq` gem (libjq, 2026,
-  security-focused) and `ruby-jq` (libjq, older but widely used). The choice is made in task 2.1
-  by the spec's result rules and support for host-defined functions; the other stays a fallback.
+- **Binding:** behind one injected `Expressions` component (no class/global mutable state). The
+  candidates are the `jq` gem (libjq, 2026, security-focused) and `ruby-jq` (libjq, older but
+  widely used). The choice is made in task 2.1 by the spec's result rules and support for
+  host-defined functions; the other stays a fallback.
 - **`now`:** the deterministic `now` is supplied as a host-defined function, without altering the
   author's expression text.
 - **Disabled builtins:** `env`, `$ENV`, `input`, `inputs` and `input_filename` are undefined.
-- **Caching:** compiled programs are cached per document digest.
+- **Thread-safe caching & fork safety (principles 3 & 9):** Native `libjq`'s `jq_state` is NOT
+  thread-safe; compiled programs are held in thread-local or mutex-checked-out per-thread pools
+  inside the `Expressions` component (never shared across threads concurrently) and reset after
+  `fork` (`@pid != Process.pid`).
+- **Execution bounds (principle 17):** Expression evaluation enforces configurable CPU/step/time
+  and output-size limits, especially when the `jq` matcher runs inside the event intake DB
+  transaction.
 
-### Secrets
+### Secrets & authentication
 
 - **The spec's availability table** allows `$secrets` in task definitions, `input.from`,
-  `output.as` and `export.as`. Any of those, except call and process arguments, would write the
-  secret into history.
-- **Mankai is stricter:** `$secrets` may appear only in expressions evaluated inside a call or
-  process activity (`with`, `endpoint`, `headers`, authentication, process environment and
-  arguments).
+  `output.as` and `export.as`. Any of those, except call and process request arguments, would write
+  the secret into history.
+- **Mankai is stricter:** `$secrets` may appear only in request-side expressions evaluated inside a
+  call or process activity (`with`, `endpoint`, `headers`, authentication, process environment and
+  arguments)—explicitly forbidden in `output.as` and `export.as` (checked in both strict and loose
+  modes). Plaintext literal credentials inside inline YAML auth policies are rejected at boot
+  (requiring `$secrets` references) so credentials are never snapshotted into `workflow_events`.
 - **Enforcement:** the loader checks this statically, by finding `$secrets` in each expression's
-  parsed form, and rejects other uses at boot. This deviation is listed on the coverage page.
-- **Source:** secrets come from an explicit map of names to Hanami settings keys.
+  parsed form, and rejects forbidden uses at boot. Known secret values and `Authorization` headers
+  are scrubbed from recorded error details and structured logs.
+- **Source (principles 2, 8 & 12):** Core classes accept a plain Ruby secrets map or resolver
+  callable (`#call(name)`) via constructor kwargs (zero `Hanami` constant in core). `ProviderSource`
+  wires an explicit map of secret names to `target["settings"]` keys when running in Hanami.
+- **Token cache (principles 3 & 9):** In-process OAuth2/OIDC token caching lives in an injected
+  component (never class state), guarded by a `Mutex` that is **never held across the token
+  endpoint HTTP call**, bounded in entry count, expired via `Process::CLOCK_MONOTONIC`, cleared on
+  `stop`, and reset after `fork`.
 
-### Custom functions and protocols
+### Custom functions, protocols & HTTP security
 
 - **Built-in protocol calls** are activities shipped by the gem, under `activities.mankai_dsl.*`,
-  registered by its provider.
-- **App functions** map explicitly: `functions: {"chargeCard" => "activities.charge_card"}`.
-- **Order of protocols:**
+  registered by its provider (slice-scoped when registered inside a slice).
+- **App functions** map explicitly: `functions: {"chargeCard" => "activities.charge_card"}` (stored
+  as string container keys resolved fresh per run for `Hanami.app.reload`).
+- **Outbound HTTP / protocol security defaults (principle 17):**
+  - SSRF protection on by default: block loopback, RFC1918 private ranges, link-local, and cloud
+    metadata IPs (`127.0.0.0/8`, `10.0.0.0/8`, `169.254.169.254`, `::1`, `fc00::/7`), allow only
+    `https://` by default (configurable allowlist/opt-in for local dev/HTTP), verify TLS
+    certificates, and enforce connect/read timeouts.
+  - Redirects capped (default max 5 hops) and MUST strip `Authorization` and `Cookie` headers on
+    cross-origin redirects.
+  - Response bodies enforce a configurable max byte limit and bounded `Zlib::Inflate` before
+    decoding or persisting into history.
+- **Order of protocols & optional requires (principles 12 & 18):**
   1. HTTP and OpenAPI first, since they're the most used.
   2. Then A2A and MCP, which are JSON-RPC over HTTP.
-  3. Then gRPC (`grpc` gem, dynamic descriptors) and AsyncAPI. AsyncAPI ships one binding per
-     protocol: Kafka, AMQP and MQTT, each behind an optional gem.
+  3. Then gRPC (`grpc` gem, dynamic descriptors) and AsyncAPI (Kafka, AMQP, MQTT), each behind a
+     lazy optional gem loaded with an exact `LoadError#path` guard raising an actionable
+     `ConfigurationError` naming the exact gem to add to `Gemfile`.
 
-### Processes
+### Processes (hardened defaults)
 
 - Disabled unless allowed per document type and per kind: `processes: {"etl" => [:script]}`.
-- Containers run through the `docker` or `podman` CLI on the worker.
-- Scripts run through the configured `node` and `python` executables.
-- Shell commands use `Process.spawn` with an argument array, never a shell string, when
-  `arguments` are given.
+- `Process.spawn` defaults to `unsetenv_others: true` (passing only explicit `environment` entries,
+  never leaking worker `ENV` secrets like `DATABASE_URL`), runs in its own process group
+  (`pgroup: true`) so timeout/cancellation sends `SIGTERM`/`SIGKILL` (or `docker rm -f`), and caps
+  captured `stdout`/`stderr` bytes.
+- Shell commands require explicit argv arrays (`command` + `arguments`) by default—never falling
+  back to shell-string execution unless explicitly opted in per document.
+- `run: script` restricts local `source` paths to an explicit root directory (no `..` traversal)
+  and requires an explicit allowlist + pinned SHA-256 digest for remote `source` URLs.
+- `run: container` (`docker`/`podman`) forbids `--privileged`, host volume mounts, and
+  `--network=host` by default, requiring an image allowlist and configurable CPU/memory caps.
 
-### Lifecycle events
+### Lifecycle events & provider lifecycle
 
-These come from core notifications plus `notify` from the interpreter. A subscriber in this gem
-builds CloudEvents, with the source set to the document's qualified name, and publishes them to
-the bus and optionally the intake.
+- **Provider lifecycle (principles 9 & 13):** `ProviderSource` implements `prepare` (registering
+  `mankai.workflows_dsl.lifecycle_event` and any DSL bus events up front), `start` (validating
+  documents/config in pure Ruby with **zero DB queries**, zero threads), and `stop` (clearing token
+  caches, releasing `libjq` resources, unsubscribing listeners). Editing YAML definitions triggers
+  a P10 restart-only warning in development reload loops.
+- **Lifecycle events:** Built from core notifications plus `mankai.workflows.custom` from the
+  interpreter, wrapped as CNCF CloudEvents (both `org.open-workflow-specification.*` and
+  `io.serverlessworkflow.*` `type` attributes) and published onto the pre-registered
+  `mankai.workflows_dsl.lifecycle_event` bus event. Optional delivery into the core event intake
+  defaults to `false` (explicit opt-in) with a loop-prevention depth cap so `listen.to: {any: []}`
+  cannot trigger infinite workflow storms.
+- **Diagnostics (principle 20):** Declares `spec.metadata["hanami_diagnostics"]` (Zeitwerk-ignored)
+  for missing `libjq`, invalid document JSON Schema pointers, missing optional protocol gems,
+  forbidden `$secrets` locations, and unallowed `run:` process kinds.
 
 ### Conformance
 
-- The CTK features are vendored from the specification repository at the pinned DSL tag.
+- The CTK features are vendored from the specification repository at the pinned DSL tag under
+  `spec/fixtures/dsl/` (excluded from packaged `.gem` files).
 - They run with `cucumber` as a development dependency.
-- Each feature's tag is mapped to the coverage table, so unimplemented features are skipped
-  explicitly, never silently.
+- Each feature's tag is mapped to the coverage table, so unimplemented features are skipped via
+  Cucumber tag filtering (never RSpec `xit`), never silently.
 
 ## Risks / Trade-offs
 
-- [A native libjq dependency] → Install docs for macOS, Debian and Alpine. A boot check reports a
-  missing library clearly.
-- [The `$secrets` restriction breaks some portable documents] → Documented on the coverage page.
-  A boot error points at the exact expression.
-- [AsyncAPI and gRPC breadth] → Shipped last, each in an optional gem, so most apps never install
-  them.
+- [Native C `libjq` dependency vs JRuby portability (principles 3 & 12 tension)] → Install docs
+  for macOS, Debian, and Alpine; boot check + `Hanami::Diagnostics` report a missing library
+  clearly; `Expressions` stays behind a clean interface so an FFI/JRuby backend can plug in later.
+- [CNCF runtime 403 on missing `$secrets` vs fail-fast boot validation (principle 5 tension)] →
+  Static secret names referenced in documents are checked against `config.secrets` at boot by
+  default (strict P5), with an explicit opt-in `allow_missing_secrets_at_boot: true` mode for CTK
+  conformance testing where missing secrets raise `authorization` (403) at task execution time.
+- [CNCF lifecycle CloudEvents carrying workflow output (principle 13 tension)] → Mirrors
+  `mankai-jobs`'s documented `Envelope`/`Outcome` exception; published under
+  `mankai.workflows_dsl.lifecycle_event` with explicit redaction docs advising apps never to return
+  secrets in workflow outputs.
+- [The `$secrets` restriction & inline-credential ban break some portable documents] → Documented
+  on the coverage page. A boot error points at the exact expression.
+- [AsyncAPI and gRPC breadth vs small focused gems (principle 18 tension)] → HTTP/OpenAPI/A2A/MCP
+  share JSON/HTTP in `mankai-workflows-dsl`, while gRPC and AsyncAPI broker clients stay lazy
+  optional dependencies (extractable to adapter gems if needed).
 - [The spec is still evolving (1.0.x released; `main` shows 1.1.0)] → Pin one released version.
   Supporting a new minor version is a change of its own, with the CTK at that tag.
 - [Interpreter changes breaking open runs] → `patched?` guards and the replay corpus in CI.
 
 ## Migration Plan
 
-A new gem. Apps list documents in config and deploy. Removing a document from config while runs
-are open is refused at boot, unless `allow_orphaned_runs: true` is set, so open runs never lose
-their type.
+A new gem. Apps list documents in config and deploy. Because `ProviderSource#start` performs zero
+DB queries (principle 9), checking whether a removed document still has open runs is an explicit
+CLI command (`hanami workflows dsl check`) and a lazy worker check rather than a boot-time DB query
+(open runs still replay safely from their recorded history snapshot).
 
 ## Open Questions
 

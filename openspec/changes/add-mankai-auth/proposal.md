@@ -48,12 +48,12 @@ names. Apps keep their own user tables, routes, actions and views.
     files and a base-action hook into the app, then prints the routes, settings and provider to
     add. It edits nothing.
   - **Test helpers.** A memory store, a fast hasher, a fixed clock, a rack-test sign-in helper,
-    and shared store examples.
+    shared RSpec store examples, and a Minitest store contract module.
 - New gem `mankai-auth-sql`:
   - A Sequel store for accounts, passwords, identities and sessions, on SQLite, PostgreSQL,
     MySQL and MariaDB. It uses the app's own database connection, so the app can wrap its own
     writes and the gem's writes in one transaction.
-  - An idempotent migration installer.
+  - An idempotent migration installer and `Hanami::Diagnostics` integration for missing tables.
 - The schema includes an `identities` table (provider plus subject) now, so the later OIDC and
   OAuth2 change needs no change to these tables. It may add its own table for provider tokens.
 
@@ -102,7 +102,7 @@ None.
 - Dependencies:
   - `mankai-auth`: dry-system, dry-monads, dry-schema, zeitwerk, mankai-id and rack. The hasher
     gems (`argon2`, `bcrypt`) aren't dependencies: apps add the one they configure.
-  - `mankai-auth-sql`: mankai-auth `~> 0.1.0` and sequel.
+  - `mankai-auth-sql`: mankai-auth `~> 0.1.0`, sequel, and zeitwerk.
 - Optional integrations, looked up by container key only:
   - mankai-cache, for the rate limiter;
   - mankai-jobs, for the notifier in the docs and the demo app;

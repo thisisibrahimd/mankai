@@ -21,7 +21,11 @@ The installer SHALL write the following into the app, or the slice named by `--s
 - actions, views and templates for sign-in, sign-out and sign-up;
 - the same for password reset, confirmation, unlock and account settings (password, email,
   sessions, reauthenticate, delete);
-- an `Auth::Authentication` base-action module;
+- an `Auth::Authentication` base-action module (carrying `# auto_register: false` so Hanami's
+  container skips registering the mixin module, with `current_principal` calling
+  `auth.current.call(request, response)`);
+- an `Auth::SignUp` `Dry::Operation` (`app/operations/auth/sign_up.rb`) wrapping `auth.sign_up`
+  and app user creation in a single transaction;
 - an `Auth::Deliver` notifier;
 - a locale file.
 
@@ -46,8 +50,10 @@ setting (`Types::String.constrained(min_size: 32)`), a provider file with every 
 - **THEN** the output includes `setting :auth_secret` and `config.rate_limiter`
 
 ### Requirement: Thin generated actions
-Generated actions SHALL only do the following: parse params, call one auth operation, sign in or
-redirect, and render. They SHALL contain no security decisions, token handling or password logic.
+Generated actions SHALL only do the following: parse params, call one auth or app operation (for
+example `operations.auth.sign_up` for transactional sign-up + user insert), sign in or redirect,
+and render. They SHALL contain no security decisions, transactions, token handling or password
+logic.
 
 #### Scenario: Reviewing the sign-in action
 - **WHEN** a reviewer reads the generated sign-in action
@@ -79,9 +85,10 @@ when sessions are enabled.
 - **THEN** the route doesn't match, and the user stays signed in
 
 ### Requirement: Notifier with jobs
-When mankai-jobs is bundled, the generated notifier SHALL enqueue a generated delivery job with
-`kind`, `account_id` and `email`. The job SHALL send to `email`, and issue a token only when
-`Delivery#token_purpose` names one. Otherwise the notifier SHALL deliver inline.
+When mankai-jobs is bundled (detected using an exact `LoadError#path` guard), the generated
+notifier SHALL enqueue a generated delivery job with `kind`, `account_id` and `email`. The job
+SHALL send to `email`, and issue a token only when `Delivery#token_purpose` names one. Otherwise
+the notifier SHALL deliver inline.
 
 #### Scenario: Jobs available
 - **WHEN** the installer runs in an app that bundles mankai-jobs
@@ -92,13 +99,19 @@ When mankai-jobs is bundled, the generated notifier SHALL enqueue a generated de
 - **THEN** the mail goes to the old address carried in the job's `email`
 
 ### Requirement: Slice installs
-With `--slice NAME`, the installer SHALL generate into the slice and print a provider using
-`session_key` `mankai.auth.NAME`, `remember_cookie` `NAME_auth_remember` and `table_prefix`
-`NAME_auth_`. The migration SHALL use that prefix.
+With `--slice NAME`, the installer SHALL validate `NAME` against `/\A[a-z_][a-z0-9_]*\z/` (rejecting
+invalid names with `ConfigurationError` or non-zero exit before writing any file), generate into
+the slice, and print a provider using `session_key` `mankai.auth.NAME`, `remember_cookie`
+`NAME_auth_remember`, slice-prefixed settings (for example `ADMIN__AUTH_SECRET`), and
+`table_prefix` `NAME_auth_`. The migration SHALL use that prefix.
 
 #### Scenario: Admin slice next to the app
 - **WHEN** `hanami auth install` has run for the app, and then `hanami auth install --slice admin` runs
 - **THEN** a second migration for `admin_auth_` tables is written, and the printed provider uses `mankai.auth.admin`
+
+#### Scenario: Invalid slice name
+- **WHEN** `hanami auth install --slice "../evil"` runs
+- **THEN** it refuses the slice name without writing any file
 
 ### Requirement: SQL migration
 With `--backend sql` (the default) and mankai-auth-sql loaded, the installer SHALL write the
