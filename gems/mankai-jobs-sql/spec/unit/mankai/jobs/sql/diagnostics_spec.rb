@@ -48,4 +48,12 @@ RSpec.describe Mankai::Jobs::SQL::Diagnostics::MissingTables do
     load SPEC_ROOT.join("..", spec.metadata.fetch("hanami_diagnostics")).to_s
     expect(registered).to eq([["Sequel::DatabaseError", described_class.name]])
   end
+
+  it "raises Mankai::Jobs::Error when a fix command fails" do
+    d = diagnostic("no such table: jobs_ready")
+    allow(d).to receive(:`).and_return("boom")
+    system("false")
+
+    expect { d.run_fix }.to raise_error(Mankai::Jobs::Error, /failed:\nboom/)
+  end
 end

@@ -17,29 +17,41 @@ module Mankai
       class Backend
         include Jobs::Backend
 
-        attr_reader :store, :process_store, :options
+        # @api private
+        # @since 0.1.0
+        attr_reader :store, :options
 
         # @param store [Store] used to enqueue and for admin; shares the app's connection, so
         #   enqueuing can join the caller's transaction
-        # @param process_store [Store] used by worker processes; may use a separate connection
+        # @param process_store [Store, nil] used by worker processes; may use a separate connection
         #   pool (e.g. one that does not log polling queries)
+        # @param process_store_builder [#call, nil] builds the process store lazily on first worker use
         # @param wakeup [Wakeup::Mechanism] wakes workers when jobs become ready; the stores signal
         #   the same one
         #
         # @api public
         # @since 0.1.0
-        def initialize(store:, runner:, builder:, logger:, process_store: store, recurring: [], clock: -> {
-          Time.now.utc
-        }, options: Options.call({}), wakeup: Wakeup::NONE)
+        def initialize(store:, runner:, builder:, logger:, process_store: nil, process_store_builder: nil,
+                       recurring: [], clock: -> { Time.now.utc }, options: Options.call({}), wakeup: Wakeup::NONE)
           @store = store
           @wakeup = wakeup
-          @process_store = process_store
+          @process_store = process_store || (store unless process_store_builder)
+          @process_store_builder = process_store_builder
+          @process_store_mutex = Mutex.new
           @runner = runner
           @builder = builder
           @recurring = recurring
           @logger = logger
           @clock = clock
           @options = options
+        end
+
+        # @api private
+        # @since 0.1.0
+        def process_store
+          @process_store_mutex.synchronize do
+            @process_store ||= @process_store_builder ? @process_store_builder.call : @store
+          end
         end
 
         # @api public
@@ -77,13 +89,14 @@ module Mankai
         # @api public
         # @since 0.1.0
         def supervisor(mode: :async, only: nil, reloader: nil)
+          worker_store = process_store
           build = ->(spec, supervisor_id:) { build_process(spec, supervisor_id: supervisor_id, reloader: reloader) }
           Supervisor.new(
             specs: specs(only), build: build, mode: mode,
             shutdown_timeout: options[:shutdown_timeout], alive_threshold: options[:alive_threshold],
             fork_boot_timeout: options[:fork_boot_timeout],
-            store: process_store, logger: @logger, heartbeat_interval: options[:heartbeat_interval],
-            hooks: options[:hooks], databases: [store.db, process_store.db]
+            store: worker_store, logger: @logger, heartbeat_interval: options[:heartbeat_interval],
+            hooks: options[:hooks], databases: [store.db, worker_store.db]
           )
         end
 
@@ -200,13 +213,14 @@ module Mankai
         # @api public
         # @since 0.1.0
         def close
+          built = @process_store_mutex.synchronize { @process_store }
           # The app's connection belongs to its db provider; only a pool of our own is ours to close.
-          process_store.db.disconnect unless process_store.db.equal?(store.db)
+          built.db.disconnect if built && !built.db.equal?(store.db)
         end
 
         private
 
-        # @api public
+        # @api private
         # @since 0.1.0
         def specs(only)
           specs = []
@@ -219,7 +233,7 @@ module Mankai
           only ? specs.select { |spec| only.include?(spec.kind) } : specs
         end
 
-        # @api public
+        # @api private
         # @since 0.1.0
         def build_process(spec, supervisor_id:, reloader:)
           common = {

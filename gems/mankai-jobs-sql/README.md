@@ -63,6 +63,10 @@ handler, mankai-jobs logs a warning at boot. The polling connections that mankai
 
 ## Installation
 
+mankai-jobs-sql reuses your Hanami app's `db.gateway` (or a named gateway such as
+`db.gateways.jobs`), configured through your app's `DATABASE_URL` (or `JOBS__DATABASE_URL`)
+environment setting in `config/settings.rb`.
+
 To install the SQL backend, follow these steps:
 
 1. Configure the backend in `config/providers/queue.rb`. The following provider uses the memory
@@ -298,9 +302,10 @@ envelope's `metadata`: retry counts per rule, step progress, and the locale.
 - **Schedulers** enqueue recurring tasks. A unique `(task_key, run_at)` row makes sure that each run
   is enqueued once, even with several schedulers.
 - **The supervisor** forks the other processes, or runs them as threads, and replaces any that exit.
-  When a process dies, the supervisor fails the jobs it left behind. TERM and INT signals stop it
-  gracefully; QUIT stops it immediately. Each child process checks the supervisor's process ID (PID),
-  and stops if the supervisor exits.
+  When a process dies, the supervisor passes the jobs it left behind through `Runner#recover` with
+  `ProcessExitError` (a `WorkerLostError` subclass), applying their retry rules or failing them
+  accordingly. TERM and INT signals stop it gracefully; QUIT stops it immediately. Each child
+  process checks the supervisor's process ID (PID), and stops if the supervisor exits.
 
 ### Wake-ups
 

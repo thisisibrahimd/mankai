@@ -70,9 +70,11 @@ module Mankai
           hooks: {}
         }.freeze
 
+        # @api private
+        # @since 0.1.0
         Schema = Dry::Schema.define do
           optional(:gateway)
-          optional(:table_prefix).filled(:string)
+          optional(:table_prefix).filled(:string, format?: Tables::PREFIX_PATTERN)
           optional(:preserve_finished).filled(:bool)
           optional(:in_transaction).filled(:symbol, included_in?: %i[join after_commit raise])
           optional(:heartbeat_interval).filled(:integer, gt?: 0)

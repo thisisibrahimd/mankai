@@ -11,6 +11,8 @@ module Mankai
       # @api private
       # @since 0.1.0
       class Execution
+        # @api private
+        # @since 0.1.0
         attr_reader :envelope, :job, :args, :steps, :time_limit
 
         # @param runner [Runner] supplies the registry, middleware, retry policy and the rest
@@ -43,7 +45,7 @@ module Mankai
         # @return [Outcome]
         #
         # @api private
-        # @since 0.1.0
+        # @since 0.2.0
         def recover(error)
           outcome =
             begin
@@ -227,7 +229,10 @@ module Mankai
           value = result.is_a?(Dry::Monads::Result::Success) ? result.value! : result
           @runner.serializer.dump_value(value, "output")
         rescue SerializationError => exception
-          logger&.warn("[mankai-jobs] not recording the output of #{envelope.job} #{envelope.id}: #{exception.message}")
+          Logging.warn(
+            logger, "not recording output",
+            job: envelope.job, id: envelope.id, message: exception.message
+          )
           nil
         end
 
@@ -298,7 +303,7 @@ module Mankai
           reporter.call(error, job: envelope.job, id: envelope.id, attempts: envelope.attempts + 1,
             status: outcome.status)
         rescue StandardError => exception
-          logger&.error("[mankai-jobs] error reporter failed: #{exception.class}: #{exception.message}")
+          Logging.error(logger, "error reporter failed", error: exception.class.name, message: exception.message)
         end
 
         # @api private
@@ -310,8 +315,9 @@ module Mankai
           job.class.callbacks(:after_discard).each do |callback|
             callback.call(job, envelope, error)
           rescue StandardError => exception
-            logger&.error(
-              "[mankai-jobs] after_discard for #{envelope.job} failed: #{exception.class}: #{exception.message}"
+            Logging.error(
+              logger, "after_discard failed",
+              job: envelope.job, id: envelope.id, error: exception.class.name, message: exception.message
             )
             report(exception, Outcome.failed(envelope, ErrorInfo.from_exception(exception)))
           end

@@ -73,8 +73,17 @@ RSpec.describe Mankai::Jobs::Enqueuer do
                                                            %("jobs.not_a_job" resolves to a Object, not a job (include Mankai::Jobs::Performable))])
   end
 
-  it "fails on arguments that are not JSON-safe" do
+  it "fails on arguments that are not JSON-safe or not a Hash" do
     expect(enqueuer.call("jobs.limited", {at: Time.now}).failure.first).to eq(:unserializable_args)
+    expect(enqueuer.call("jobs.limited", "not-a-hash").failure.first).to eq(:unserializable_args)
+    expect(enqueuer.call("jobs.limited", [1, 2]).failure.first).to eq(:unserializable_args)
+  end
+
+  it "fails with :invalid_options on non-integer priority or invalid at:/wait:" do
+    expect(enqueuer.call("jobs.welcome", {user_id: 1}, priority: "urgent").failure.first).to eq(:invalid_options)
+    expect(enqueuer.call("jobs.welcome", {user_id: 1}, priority: false).failure.first).to eq(:invalid_options)
+    expect(enqueuer.call("jobs.welcome", {user_id: 1}, at: "tomorrow").failure.first).to eq(:invalid_options)
+    expect(enqueuer.call("jobs.welcome", {user_id: 1}, wait: "5s").failure.first).to eq(:invalid_options)
   end
 
   it "computes the concurrency lock from arguments" do
@@ -115,7 +124,8 @@ RSpec.describe Mankai::Jobs::Enqueuer do
     expect(result).to be_success
     expect(backend.enqueued).to eq([result.value!])
     expect(reports).to eq([[KeyError, {job: "jobs.welcome", id: "uuid-1", attempts: 0, status: :enqueued}]])
-    expect(logger).to have_received(:error).with(/after_enqueue for jobs.welcome failed: KeyError: late/)
+    expect(logger).to have_received(:error)
+      .with(/after_enqueue failed job=jobs\.welcome id=uuid-1 error=KeyError message=late/)
   end
 
   describe "#call_many" do

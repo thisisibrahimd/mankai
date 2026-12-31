@@ -269,7 +269,7 @@ RSpec.describe "SQL backend edge cases" do
       }, logger: Logger.new(io))
 
       Mankai::Jobs::SQL::Factory.call(context, gateway: small, workers: [{threads: 5}])
-      expect(io.string).to include("pool size 2 is smaller than the 7 connections")
+      expect(io.string).to include("database pool size too small for worker process pool_size=2 needed=7")
     ensure
       small&.disconnect
     end
@@ -290,11 +290,13 @@ RSpec.describe "SQL backend edge cases" do
       expect(build.call(after_connect: ->(conn) { conn.busy_handler_timeout = 5000 })).not_to include("busy_handler")
     end
 
-    it "makes its own polling pool wait for locks without stalling other threads",
+    it "makes its own polling pool wait for locks without stalling other threads or polluting Sequel::DATABASES",
       if: DATABASE_URL.start_with?("sqlite") do
       source = Sequel.connect(DATABASE_URL)
+      before_dbs = Sequel::DATABASES.size
       copy = Mankai::Jobs::SQL::Factory.quiet_copy(source)
       expect(copy.opts[:after_connect]).to be(Mankai::Jobs::SQL::Factory::SQLITE_BUSY_HANDLER)
+      expect(Sequel::DATABASES.size).to eq(before_dbs)
     ensure
       copy&.disconnect
       source&.disconnect
@@ -398,7 +400,7 @@ RSpec.describe "SQL backend edge cases" do
       expect(performed.pop(timeout: 0) || eventually { stack.store.admin.counts[:ready] >= 1 }).to be_truthy
       scheduler.stop
       thread.join(5)
-      expect(io.string).to include("recurring task bad not enqueued")
+      expect(io.string).to include("recurring task not enqueued task=bad")
     end
   end
 end

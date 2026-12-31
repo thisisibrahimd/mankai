@@ -42,9 +42,31 @@ module Mankai
       # @since 0.1.0
       INTERRUPT = :mankai_jobs_interrupt
 
+      # Active cursor handle passed to a resumable step block.
+      #
       # @api public
       # @since 0.1.0
-      Step = Struct.new(:name, :cursor, :steps) do
+      class Step
+        # @api public
+        # @since 0.1.0
+        attr_reader :name
+
+        # @api public
+        # @since 0.1.0
+        attr_accessor :cursor
+
+        # @api private
+        # @since 0.1.0
+        attr_reader :steps
+
+        # @api private
+        # @since 0.1.0
+        def initialize(name, cursor, steps)
+          @name = name
+          @cursor = cursor
+          @steps = steps
+        end
+
         # Records progress, then checks in: pauses the job if its worker is stopping, and raises
         # JobTimeoutError if its time is up.
         #

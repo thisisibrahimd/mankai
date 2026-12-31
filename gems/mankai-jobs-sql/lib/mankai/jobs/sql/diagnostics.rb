@@ -62,7 +62,7 @@ module Mankai
           def run_fix
             ["bundle exec hanami jobs install", "bundle exec hanami db migrate"].map { |command|
               output = `#{command} 2>&1`
-              raise "`#{command}` failed:\n#{output}" unless $?.success?
+              raise Mankai::Jobs::Error, "`#{command}` failed:\n#{output}" unless $?.success?
 
               output
             }.join

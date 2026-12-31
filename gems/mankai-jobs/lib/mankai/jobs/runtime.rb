@@ -65,6 +65,8 @@ module Mankai
       # @api public
       # @since 0.1.0
       class ThreadPool
+        # @api public
+        # @since 0.1.0
         attr_reader :size
 
         # @api public
@@ -169,17 +171,19 @@ module Mankai
           @block = block
           @on_error = on_error
           @sleeper = Sleeper.new
+          @mutex = Mutex.new
           @stopped = false
+          @thread = nil
         end
 
         # @api public
         # @since 0.1.0
         def start
-          @thread = Thread.new do
+          thread = Thread.new do
             Thread.current.name = "mankai-jobs-timer"
-            until @stopped
+            until stopped?
               @sleeper.sleep(@interval)
-              break if @stopped
+              break if stopped?
 
               begin
                 @block.call
@@ -188,16 +192,28 @@ module Mankai
               end
             end
           end
+          @mutex.synchronize { @thread = thread }
           self
         end
 
         # @api public
         # @since 0.1.0
         def stop
-          @stopped = true
+          thread = @mutex.synchronize do
+            @stopped = true
+            @thread
+          end
           @sleeper.wake_up
-          @thread&.join(5)
+          thread&.join(5)
           @sleeper.close
+        end
+
+        private
+
+        # @api private
+        # @since 0.2.0
+        def stopped?
+          @mutex.synchronize { @stopped }
         end
       end
     end

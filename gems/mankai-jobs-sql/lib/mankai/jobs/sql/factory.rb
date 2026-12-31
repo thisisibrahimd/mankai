@@ -30,10 +30,13 @@ module Mankai
 
           settings = store_settings(options, context).merge(wakeup: wakeup_for(db, options, context.logger))
           store = Store.new(db: db, **settings)
-          process_store = options[:silence_polling] ? Store.new(db: quiet_copy(db), **settings) : store
+          process_store_builder = options[:silence_polling] ? -> { Store.new(db: quiet_copy(db), **settings) } : nil
 
           Backend.new(
-            store: store, process_store: process_store, runner: context.runner, builder: context.builder,
+            store: store,
+            process_store: (store unless options[:silence_polling]),
+            process_store_builder: process_store_builder,
+            runner: context.runner, builder: context.builder,
             recurring: context.recurring, logger: context.logger, clock: context.clock, options: options,
             wakeup: settings[:wakeup]
           )
@@ -81,7 +84,7 @@ module Mankai
         def quiet_copy(db)
           return db if memory_sqlite?(db)
 
-          Sequel.connect(quiet_options(db))
+          Sequel.connect(**quiet_options(db), keep_reference: false)
         end
 
         # @api private
@@ -115,15 +118,16 @@ module Mankai
         # @since 0.2.0
         def remote_wakeup(db, options, logger)
           # Listeners reconnect after every outage, so Sequel must not keep each Database it opens.
-          connect = -> { Sequel.connect(quiet_options(db).merge(max_connections: 1, keep_reference: false)) }
+          connect = -> { Sequel.connect(**quiet_options(db), max_connections: 1, keep_reference: false) }
           case db.database_type
           when :postgres
             return Wakeup::Notify.new(channel: "#{options[:table_prefix]}ready", connect: connect) if
               db.respond_to?(:listen)
 
-            logger.warn(
-              "[mankai-jobs] this PostgreSQL adapter (#{db.adapter_scheme}) can't LISTEN, so workers poll every " \
-              "polling_interval. Connect with the pg driver for wake-ups, or set wakeup: :poll."
+            Jobs::Logging.warn(
+              logger,
+              "PostgreSQL adapter can't LISTEN; falling back to polling",
+              adapter: db.adapter_scheme, hint: "use the pg driver or set wakeup: :poll"
             )
             nil
           when :sqlite
@@ -139,9 +143,10 @@ module Mankai
         def warn_about_time_precision(db, logger)
           return unless db.database_type == :mysql && !db.supports_timestamp_usecs?
 
-          logger.warn(
-            "[mankai-jobs] this MySQL/MariaDB connection stores times in whole seconds. Add " \
-            "fractional_seconds=true to the database URL (before running mankai-jobs' migrations)."
+          Jobs::Logging.warn(
+            logger,
+            "MySQL/MariaDB connection stores times in whole seconds",
+            hint: "add fractional_seconds=true to the database URL before running migrations"
           )
         end
 
@@ -165,10 +170,10 @@ module Mankai
         def warn_about_sqlite_locking(db, logger)
           return unless db.database_type == :sqlite && db.opts[:after_connect].nil?
 
-          logger.warn(
-            "[mankai-jobs] SQLite connections hold Ruby's global lock while waiting for a database lock, " \
-            "stalling worker threads. Add after_connect: ->(conn) { conn.busy_handler_timeout = 5000 } to the " \
-            "database's connection options (see the mankai-jobs-sql README)."
+          Jobs::Logging.warn(
+            logger,
+            "SQLite connection lacks busy_handler_timeout",
+            hint: "add after_connect: ->(conn) { conn.busy_handler_timeout = 5000 } to database options"
           )
         end
 
@@ -181,9 +186,10 @@ module Mankai
           size = db.pool.respond_to?(:max_size) ? db.pool.max_size : nil
           return unless size && size < needed
 
-          logger.warn(
-            "[mankai-jobs] database pool size #{size} is smaller than the #{needed} connections a worker " \
-            "process needs (threads + 2). Raise max_connections on the database URL."
+          Jobs::Logging.warn(
+            logger,
+            "database pool size too small for worker process",
+            pool_size: size, needed: needed, hint: "raise max_connections on the database URL"
           )
         end
       end

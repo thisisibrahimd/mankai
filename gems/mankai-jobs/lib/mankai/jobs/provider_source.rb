@@ -141,6 +141,14 @@ module Mankai
       # @since 0.1.0
       setting :clock, default: -> { Time.now.utc }
 
+      # Registers notification events before `start` so subscribers can attach during boot.
+      #
+      # @api private
+      # @since 0.2.0
+      def prepare
+        jobs_instrumenter
+      end
+
       # @api private
       # @since 0.1.0
       def start

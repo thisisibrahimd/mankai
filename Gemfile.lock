@@ -24,6 +24,7 @@ PATH
   remote: gems/mankai-jobs-sql
   specs:
     mankai-jobs-sql (0.2.0)
+      dry-schema (~> 1.13)
       mankai-jobs (~> 0.2.0)
       sequel (~> 5.70)
       zeitwerk (~> 2.6)
@@ -32,6 +33,7 @@ PATH
   remote: gems/mankai-jobs
   specs:
     mankai-jobs (0.2.0)
+      bigdecimal (>= 3.1)
       dry-configurable (~> 1.2)
       dry-monads (~> 1.6)
       dry-schema (~> 1.13)

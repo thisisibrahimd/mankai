@@ -42,7 +42,7 @@ RSpec.describe Mankai::Jobs::SQL::Supervisor::ForkedChildren do
     entered.pop
 
     starting = Thread.new { children.start(spec, supervisor_id: "s1") }
-    sleep 0.1
+    Thread.pass until starting.status == "sleep"
     expect(children).not_to have_received(:fork)
 
     release << true

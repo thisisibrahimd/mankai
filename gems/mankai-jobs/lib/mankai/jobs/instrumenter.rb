@@ -30,12 +30,15 @@ module Mankai
       # @since 0.1.0
       EVENTS = %i[enqueue enqueue_many perform retry snooze discard fail hung].freeze
 
+      # @api private
+      # @since 0.1.0
       attr_reader :notifications
 
       # @api private
       # @since 0.1.0
       def initialize(notifications = nil, events: EVENTS)
         @notifications = notifications
+        @mutex = Mutex.new
         @registered = Set.new
         register(*events)
       end
@@ -45,12 +48,14 @@ module Mankai
       def register(*events)
         return self unless notifications
 
-        events.each do |event|
-          id = event_id(event)
-          next if @registered.include?(id)
+        @mutex.synchronize do
+          events.each do |event|
+            id = event_id(event)
+            next if @registered.include?(id)
 
-          notifications.register_event(id)
-          @registered << id
+            notifications.register_event(id)
+            @registered << id
+          end
         end
         self
       end

@@ -2,29 +2,9 @@
 # Remove entries as each gem is aligned; never add new files here.
 
 # Offense count: 1
-Mankai/HanamiReloadingConfig:
-  Exclude:
-    - "gems/mankai-jobs/lib/mankai/jobs/reloader.rb"
-
-# Offense count: 1
-Mankai/NoBareRaise:
-  Exclude:
-    - "gems/mankai-jobs-sql/lib/mankai/jobs/sql/diagnostics.rb"
-
-# Offense count: 1
-Mankai/NoClassState:
-  Exclude:
-    - "gems/mankai-jobs/lib/mankai/jobs/cli.rb"
-
-# Offense count: 1
 Mankai/NoDynamicDispatch:
   Exclude:
     - "gems/mankai-cache/lib/mankai/cache/serializers.rb"
-
-# Offense count: 1
-Mankai/NoInPlaceFreeze:
-  Exclude:
-    - "gems/mankai-jobs/lib/mankai/jobs/serializer.rb"
 
 # Offense count: 2
 Mankai/NoKernelWarn:
@@ -32,69 +12,34 @@ Mankai/NoKernelWarn:
     - "gems/mankai-cache-sql/lib/mankai/cache/sql.rb"
     - "gems/mankai-cache-sql/lib/mankai/cache/sql/store.rb"
 
-# Offense count: 1
-Mankai/NoMutableAttrReader:
-  Exclude:
-    - "gems/mankai-jobs/lib/mankai/jobs/backends/memory.rb"
-
 # Offense count: 2
 Mankai/NoSkippedSpecs:
   Exclude:
     - "examples/demo_app/spec/mailers/welcome_spec.rb"
     - "examples/demo_app/spec/slices/admin/action_spec.rb"
 
-# Offense count: 28
+# Offense count: 21
 Mankai/NoSleepInUnitSpecs:
   Exclude:
-    - "gems/mankai-jobs-sql/spec/unit/mankai/jobs/sql/processes_spec.rb"
-    - "gems/mankai-jobs-sql/spec/unit/mankai/jobs/sql/supervisor/forked_children_spec.rb"
-    - "gems/mankai-jobs-sql/spec/unit/mankai/jobs/sql/supervisor/threaded_children_spec.rb"
-    - "gems/mankai-jobs-sql/spec/unit/mankai/jobs/sql/wakeup_spec.rb"
     - "gems/mankai-sockets-sql/spec/unit/mankai/sockets/sql/backend_spec.rb"
     - "gems/mankai-sockets-sql/spec/unit/mankai/sockets/sql/listener_spec.rb"
     - "gems/mankai-sockets/spec/unit/mankai/sockets/backends/memory_spec.rb"
     - "gems/mankai-sockets/spec/unit/mankai/sockets/transport/reactor_spec.rb"
 
 # Offense count: 1
-Mankai/NoStructNew:
-  Exclude:
-    - "gems/mankai-jobs/lib/mankai/jobs/steps.rb"
-
-# Offense count: 1
 Mankai/NoUnboundedInflate:
   Exclude:
     - "gems/mankai-cache/lib/mankai/cache/coder.rb"
 
-# Offense count: 2
+# Offense count: 1
 Mankai/NoUnsafeEval:
   Exclude:
     - "gems/mankai-cache-sql/lib/mankai/cache/sql/migration.rb"
-    - "gems/mankai-jobs-sql/lib/mankai/jobs/sql/migration.rb"
 
-# Offense count: 2
+# Offense count: 1
 Mankai/ProviderLifecycle:
   Exclude:
     - "gems/mankai-cache/lib/mankai/cache/provider_source.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/provider_source.rb"
-
-# Offense count: 2
-Mankai/SequelConnectSafety:
-  Exclude:
-    - "gems/mankai-jobs-sql/lib/mankai/jobs/sql/factory.rb"
-
-# Offense count: 22
-Mankai/StructuredLogging:
-  Exclude:
-    - "gems/mankai-jobs-sql/lib/mankai/jobs/sql/factory.rb"
-    - "gems/mankai-jobs-sql/lib/mankai/jobs/sql/processes.rb"
-    - "gems/mankai-jobs-sql/lib/mankai/jobs/sql/supervisor/forked_children.rb"
-    - "gems/mankai-jobs-sql/lib/mankai/jobs/sql/supervisor/threaded_children.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/backends/async.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/backends/inline.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/enqueuer.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/reloader.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/runner/execution.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/runtime/run_monitor.rb"
 
 # Offense count: 4
 Mankai/ThinDemoJobsAndChannels:
@@ -104,22 +49,7 @@ Mankai/ThinDemoJobsAndChannels:
     - "examples/demo_app/app/jobs/record_greetings.rb"
     - "examples/demo_app/slices/admin/jobs/import.rb"
 
-# Offense count: 19
+# Offense count: 1
 Mankai/YardApiAndSince:
   Exclude:
     - "gems/mankai-cache/lib/mankai/cache/instrumenter.rb"
-    - "gems/mankai-jobs-sql/lib/mankai/jobs/sql/backend.rb"
-    - "gems/mankai-jobs-sql/lib/mankai/jobs/sql/database.rb"
-    - "gems/mankai-jobs-sql/lib/mankai/jobs/sql/processes.rb"
-    - "gems/mankai-jobs-sql/lib/mankai/jobs/sql/store.rb"
-    - "gems/mankai-jobs-sql/lib/mankai/jobs/sql/tables.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/backends/memory.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/enqueuer.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/envelope_builder.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/instrumenter.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/registry.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/runner.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/runner/execution.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/runtime.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/serializer.rb"
-    - "gems/mankai-jobs/lib/mankai/jobs/testing.rb"

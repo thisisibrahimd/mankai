@@ -1,0 +1,12 @@
+kind: Fixed
+body: >-
+  Updated `Reloader.for` for Hanami 3.1 (`config.reloading.enabled`, `watch_dirs`, and
+  restart-required file warnings), made `Backends::Async` lazy-start on first push with fork
+  recovery and synchronized close, guarded non-Hash args and invalid priority/`at:`/`wait:` options
+  into `Failure` results, synchronized `Instrumenter#register`, `Backends::Memory#outcomes`,
+  `Runtime::Timer`, and `CLI.installers`, added `ProviderSource#prepare` event registration,
+  switched internal logs to structured logging (`Mankai::Jobs::Logging`), replaced `Struct.new` in
+  `Steps::Step`, avoided in-place freezing in `Serializer`, shipped reusable backend contract
+  helpers (`backend_examples.rb` and `backend_contract.rb`), declared `bigdecimal` in the gemspec,
+  and completed YARD `@api`/`@since` documentation.
+time: 2026-12-31T12:08:00.000000000Z

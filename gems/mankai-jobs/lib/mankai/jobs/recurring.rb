@@ -24,6 +24,8 @@ module Mankai
     # @api public
     # @since 0.1.0
     module Recurring
+      # @api private
+      # @since 0.1.0
       Schema = Dry::Schema.Params do
         required(:job).filled(:string)
         required(:schedule).filled(:string)

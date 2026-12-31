@@ -20,6 +20,8 @@ module Mankai
       # @since 0.1.0
       RESERVED_ARGUMENTS = %w[envelope steps time_limit].freeze
 
+      # @api private
+      # @since 0.1.0
       attr_reader :registry, :clock, :serializer, :key_prefix
 
       # @param key_prefix [String, nil] prefix for unqualified job keys, e.g. "admin:" in a slice
@@ -83,6 +85,8 @@ module Mankai
       # @api private
       # @since 0.1.0
       def checked_arguments(job, args)
+        raise SerializationError, "job arguments must be a Hash, got #{args.class}" unless args.is_a?(Hash)
+
         reserved = args.keys.map(&:to_s) & RESERVED_ARGUMENTS
         return Failure[:invalid_args, reserved.to_h { |name| [name.to_sym, ["is reserved"]] }] if reserved.any?
 
@@ -126,8 +130,12 @@ module Mankai
       # @since 0.1.0
       def scheduled_at(now, at, wait)
         if at
+          raise ConfigurationError, "at must be a Time, got #{at.class}" unless at.respond_to?(:getutc)
+
           at.getutc
         elsif wait
+          raise ConfigurationError, "wait must be a Numeric, got #{wait.class}" unless wait.is_a?(Numeric)
+
           now + wait
         end
       end

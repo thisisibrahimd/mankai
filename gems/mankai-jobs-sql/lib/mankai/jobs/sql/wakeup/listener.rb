@@ -36,6 +36,7 @@ module Mankai
             @events = events
             @min_backoff = min_backoff
             @stop_timeout = stop_timeout
+            @mutex = Mutex.new
             @healthy = false
             @lost = false
             @stopping = false
@@ -55,13 +56,13 @@ module Mankai
           # @api private
           # @since 0.2.0
           def healthy?
-            @healthy
+            @mutex.synchronize { @healthy }
           end
 
           # @api private
           # @since 0.2.0
           def stop
-            @stopping = true
+            @mutex.synchronize { @stopping = true }
             @pause&.wake_up
             # A thread still connecting is left to notice @stopping when the connect returns; closing
             # its pause now would make its next sleep raise.
@@ -76,7 +77,7 @@ module Mankai
           # @since 0.2.0
           def run
             @backoff = @min_backoff
-            until @stopping
+            until stopping?
               begin
                 listen_on(@connect.call)
               rescue StandardError => exception
@@ -113,7 +114,7 @@ module Mankai
           # @api private
           # @since 0.2.0
           def stopping?
-            @stopping
+            @mutex.synchronize { @stopping }
           end
 
           # A working connection starts the next outage's backoff from the shortest wait again.
@@ -121,10 +122,14 @@ module Mankai
           # @api private
           # @since 0.2.0
           def listening
-            event(:wakeup_restored) if @lost
-            @lost = false
+            was_lost = @mutex.synchronize do
+              previously_lost = @lost
+              @lost = false
+              @healthy = true
+              previously_lost
+            end
             @backoff = @min_backoff
-            @healthy = true
+            event(:wakeup_restored) if was_lost
           end
 
           # Reported once per outage, not on every failed reconnect. Losing a working connection
@@ -134,10 +139,14 @@ module Mankai
           # @api private
           # @since 0.2.0
           def lost(error)
-            was_healthy = @healthy
-            @healthy = false
-            event(:wakeup_lost, error: error.class.name) unless @lost
-            @lost = true
+            was_healthy, should_report = @mutex.synchronize do
+              previously_healthy = @healthy
+              previously_lost = @lost
+              @healthy = false
+              @lost = true
+              [previously_healthy, !previously_lost]
+            end
+            event(:wakeup_lost, error: error.class.name) if should_report
             receive([]) if was_healthy
           end
 

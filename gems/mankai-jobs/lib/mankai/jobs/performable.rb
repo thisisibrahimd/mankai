@@ -181,7 +181,7 @@ module Mankai
           )
           {
             queue: queue,
-            priority: Integer(priority || resolve_setting(config.priority, args)),
+            priority: parse_priority(priority.nil? ? resolve_setting(config.priority, args) : priority),
             concurrency: concurrency_rule&.lock_for(request),
             unique: unique_rule&.lock_for(request),
             preserve_finished: config.preserve_finished
@@ -290,6 +290,14 @@ module Mankai
         end
 
         private
+
+        # @api private
+        # @since 0.2.0
+        def parse_priority(value)
+          Integer(value)
+        rescue ArgumentError, TypeError
+          raise ConfigurationError, "priority must be an Integer, got #{value.inspect}"
+        end
 
         # A setting given as a value, or as a callable taking the arguments.
         #

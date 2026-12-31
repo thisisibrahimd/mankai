@@ -119,7 +119,10 @@ module Mankai
               if @store.processes.find(pid: pid, supervisor_id: supervisor_id)
                 @booting.delete(pid)
               elsif monotonic - started > @boot_timeout
-                @logger.warn("[mankai-jobs] process #{pid} did not boot within #{@boot_timeout}s; replacing it")
+                Jobs::Logging.warn(
+                  @logger, "process boot timeout; replacing",
+                  pid: pid, boot_timeout: @boot_timeout
+                )
                 @booting.delete(pid)
                 ::Process.kill("KILL", pid)
               end
@@ -140,7 +143,12 @@ module Mankai
 
               spec = @children.delete(pid) or next
               fail_jobs_of(pid, status, supervisor_id)
-              @logger.warn("[mankai-jobs] #{spec.kind} (pid #{pid}) exited: #{status.inspect}") if warn
+              if warn
+                Jobs::Logging.warn(
+                  @logger, "process exited",
+                  kind: spec.kind, pid: pid, status: status.inspect
+                )
+              end
               exited << spec
             end
             exited

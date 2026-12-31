@@ -293,7 +293,7 @@ RSpec.describe "job controls: unique, snooze, timeout, output, preserve, transac
       end
       outcome = stack({"jobs.x" => klass.new}).tap { _1.enqueuer.call("jobs.x", {}) }.backend.drain.first
       expect([outcome.status, outcome.output]).to eq([:succeeded, nil])
-      expect(log.string).to include("not recording the output of jobs.x")
+      expect(log.string).to include("not recording output job=jobs.x")
     end
   end
 

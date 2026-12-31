@@ -30,6 +30,8 @@ module Mankai
           apply_retention output_dropped wakeup_lost wakeup_restored
         ].map { |name| :"sql.#{name}" }.freeze
 
+        # @api private
+        # @since 0.1.0
         attr_reader :db, :tables, :clock, :instrumenter
 
         # @api private

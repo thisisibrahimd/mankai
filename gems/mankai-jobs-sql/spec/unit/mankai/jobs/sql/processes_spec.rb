@@ -101,7 +101,7 @@ RSpec.describe "SQL processes" do
   it "fails the jobs of a forked worker that is killed mid-job", if: Process.respond_to?(:fork) do
     slow = Class.new(Mankai::Jobs::Job) {
       def call(**)
-        sleep(30)
+        Queue.new.pop
       end
     }
     stack = build_stack({"jobs.slow" => slow.new}, clock: -> { Time.now.utc })
