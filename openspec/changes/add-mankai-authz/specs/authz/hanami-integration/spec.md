@@ -56,23 +56,23 @@ The gem SHALL register provider source `:authz` in group `:mankai_authz`. Its se
 - **WHEN** `notifications_key` is empty or not a String, or `clock` does not respond to `call`
 - **THEN** `ConfigurationError` names the invalid setting before component registration
 
-### Requirement: Cheap provider start, slices and stop
-Provider start SHALL only wire and register components, stop SHALL release no app-owned resources, and code changes SHALL require an app restart.
+### Requirement: Cheap provider prepare, start, slices and stop
+Provider `prepare` SHALL register events up front without touching any store or thread, `start` SHALL only wire and register components (retry-safe), `stop` SHALL release no app-owned or shared resources, and code changes SHALL require an app restart.
 
 #### Scenario: Provider life-cycle contract
-- **WHEN** a provider starts or stops in an app or slice, or application code is reloaded
+- **WHEN** a provider prepares, starts, or stops in an app or slice, or application code is reloaded
 - **THEN** this registration, resource and restart contract applies:
-`start` SHALL build only the configured store, `Refs`, `Limits`, instrumenter and `Engine`; it MUST NOT query or inspect the store, test for tables, run migrations, start threads or spawn background work. It SHALL register relative keys `"engine"`, `"checker"`, `"writer"`, `"store"` and `"schema"`, yielding `"authz.engine"`, `"authz.checker"`, `"authz.writer"`, `"authz.store"` and `"authz.schema"` with `namespace: true`. The same provider MAY run in an app and in slices with independent configuration. `stop` SHALL be an explicit no-op returning nil: the provider owns no connection or thread, and in particular MUST NOT disconnect or close an app-owned SQL gateway or call `close` on the store.
+`prepare` SHALL validate `notifications_key` and register the four `mankai.authz.*` events up front when the configured bus key exists in `target` (selecting `Instrumenter::NULL` when absent), performing zero store, DB, or thread work. `start` SHALL build only the configured store, `Refs`, `Limits`, instrumenter and `Engine` (retry-safe if a factory raises partway through); it MUST NOT query or inspect the store, test for tables, run migrations, start threads or spawn background work. It SHALL register relative keys `"engine"`, `"checker"`, `"writer"`, `"store"` and `"schema"`, yielding `"authz.engine"`, `"authz.checker"`, `"authz.writer"`, `"authz.store"` and `"authz.schema"` with `namespace: true`. The same provider MAY run in an app and in slices with independent configuration or with a slice sharing the app's store, and booting a subset of slices with `HANAMI_SLICES` MUST NOT require unloaded slices. `stop` SHALL be an explicit idempotent no-op returning nil: the provider owns no connection or thread, and in particular MUST NOT disconnect or close an app-owned SQL gateway or shared store or call `close` on the store.
 
 Schema, refs, limits and store configuration are captured at provider boot. Code reloading MUST NOT mutate a running Engine; after editing those values the application must be restarted. Stopping and starting only the provider is not a code-reloading mechanism.
 
 #### Scenario: Registered keys without storage work
-- **WHEN** the provider starts around a spy store with `namespace: true`
-- **THEN** all five namespaced keys resolve, the Engine and its Checker and Writer agree on the same store and schema, no store method was called and the process thread set is unchanged
+- **WHEN** the provider prepares and starts around a spy store with `namespace: true`
+- **THEN** `prepare` registers all four `mankai.authz.*` events when the bus is present, all five namespaced keys resolve after `start`, the Engine and its Checker and Writer agree on the same store and schema, no store method was called and the process thread set is unchanged
 
-#### Scenario: Slice provider
-- **WHEN** app and slice containers each register the provider with different schemas and stores
-- **THEN** each container resolves its own five components and neither registration overwrites the other
+#### Scenario: Slice provider and partial slice loading
+- **WHEN** app and slice containers register the provider with independent schemas/stores (or a slice shares the app's store), or the app boots with `HANAMI_SLICES=<slice>`
+- **THEN** each loaded container resolves its own five components without overwriting another, stopping a slice sharing the app's store leaves the app's store open, and unloaded slices are not required
 
 #### Scenario: Stop leaves app resources open
 - **WHEN** a provider using a SQL store over an app-owned connection stops
@@ -163,7 +163,7 @@ The SQL gem SHALL publish a small explicit Store, factory and Migration API for 
 #### Scenario: SQL API surface contract
 - **WHEN** SQL gem API annotations and integration examples are audited
 - **THEN** exactly this public and private surface applies:
-The SQL gem's public API SHALL consist only of `Mankai::Authz::SQL` and `.store(gateway: "db.gateway", table: :authz_tuples)`, `SQL::Store.new(db:, table: :authz_tuples)` plus the Store contract methods, and `SQL::Migration.render(table: :authz_tuples, migration_dsl: "ROM::SQL")`, `.install(root:, out: $stdout, table: :authz_tuples, now: Time.now.utc)` and `.apply(db, direction = :up, table: :authz_tuples)`, together with the SQL gem version and inherited public errors and value objects. `SQL.database`, row conversion, CLI classes and template internals SHALL be private API. `table:` on the Store accepts a Symbol or qualified Sequel identifier; the migration accepts its validated table name. This list is normative for the SQL gem's YARD annotations and README.
+The SQL gem's public API SHALL consist only of `Mankai::Authz::SQL` and `.store(gateway: "db.gateway", table: :authz_tuples, logger_key: "logger")`, `SQL::Store.new(db:, table: :authz_tuples)` plus the Store contract methods, and `SQL::Migration.render(table: :authz_tuples, migration_dsl: "ROM::SQL")`, `.install(root:, out: $stdout, table: :authz_tuples, now: Time.now.utc)` and `.apply(db, direction = :up, table: :authz_tuples)`, together with the SQL gem version and inherited public errors and value objects. `SQL.database`, row conversion, CLI classes, `Diagnostics::MissingTables` (`hanami_diagnostics.rb`), and template internals SHALL be private API. `table:` on the Store accepts a Symbol or qualified Sequel identifier; the migration accepts its validated table name. This list is normative for the SQL gem's YARD annotations and README.
 
 #### Scenario: Plain Sequel integration
 - **WHEN** a non-Hanami app applies `SQL::Migration.apply`, constructs `SQL::Store.new(db:)`, and passes it to `Engine.new`
@@ -175,7 +175,7 @@ The SQL gem's public API SHALL consist only of `Mankai::Authz::SQL` and `.store(
 
 #### Scenario: Public API annotation audit
 - **WHEN** the SQL gem's API documentation is inspected
-- **THEN** exactly the listed module, factory, Store, Migration methods and version are public, and database resolution, rows and CLI implementation are marked private
+- **THEN** exactly the listed module, factory, Store, Migration methods and version are public, and database resolution, rows, diagnostics, and CLI implementation are marked private
 
 ### Requirement: CLI discovery and load order
 Core and SQL SHALL discover their commands through direct Hanami CLI registration under one prefix, without a mutable installer registry or runtime CLI loading.
@@ -183,7 +183,7 @@ Core and SQL SHALL discover their commands through direct Hanami CLI registratio
 #### Scenario: CLI loading contract
 - **WHEN** gems load with or without Hanami CLI and with either gem require order
 - **THEN** this registration, discovery and core-only contract applies:
-The core entry point SHALL require its ignored `cli.rb` only when `Hanami::CLI::Commands::App::Command` is already defined. That file SHALL directly register `check`, `expand`, `tuples`, `doctor`, `verify` and `cleanup` under `Hanami::CLI.register "authz"`; it MUST NOT define `CLI.installers`, another mutable installer registry, or refer to the SQL gem. The SQL gem SHALL require the core gem, then require its own ignored `sql/cli.rb` under the same Hanami CLI condition and directly register `install` under the same `authz` prefix. Thus core-before-SQL and an external request to load SQL-before-core both result in core registration followed by SQL registration. Ordinary web/runtime requires MUST NOT load either CLI file.
+The core entry point SHALL require its ignored `cli.rb` only when `Hanami::CLI::Commands::App::Command` is already defined. That file SHALL directly register `check`, `expand`, `tuples`, `doctor`, `verify` and `cleanup` under `Hanami::CLI.register "authz"`; it MUST NOT define `CLI.installers`, another mutable installer registry, or refer to the SQL gem. The SQL gem SHALL require the core gem, then require its own ignored `sql/cli.rb` under the same Hanami CLI condition and directly register `install` under the same `authz` prefix. Thus core-before-SQL and an external request to load SQL-before-core both result in core registration followed by SQL registration. Ordinary web/runtime requires MUST NOT load either CLI file. CLI commands SHALL use a stream helper supporting both Hanami 3.0 (`out`/`err`) and 3.1 (`stdout`/`stderr`).
 
 With only mankai-authz in the `:cli` group, the six core commands exist and `authz install` is an unknown command, not a successful no-op. With both gems in `[:default, :cli]`, all seven commands exist. Requiring a gem twice MUST NOT duplicate registrations.
 

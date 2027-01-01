@@ -7,12 +7,12 @@ Define the notification events mankai-authz publishes, so apps can monitor denia
 ## ADDED Requirements
 
 ### Requirement: Event registration and exact payload keys
-The Instrumenter SHALL register the documented events before use and publish only the documented result fields and millisecond timing.
+The Instrumenter SHALL declare `EVENTS = %i[check expand lookup write].freeze`, register the documented events thread-safely before use (in `ProviderSource#prepare` when a bus is present), and publish only the documented result fields and millisecond timing.
 
 #### Scenario: Event registration and payload contract
 - **WHEN** an Instrumenter is constructed or any instrumented operation completes
 - **THEN** the following registration, key-set and aggregation contract applies:
-`Mankai::Authz::Instrumenter.new(bus)` SHALL register all four event ids up front, before any check or write: `mankai.authz.check`, `mankai.authz.expand`, `mankai.authz.lookup` and `mankai.authz.write`. Every published payload SHALL contain `time`, a non-negative Numeric number of milliseconds measured with `Process::CLOCK_MONOTONIC`. Successful payloads have exactly the following key sets; no other keys are permitted:
+`Mankai::Authz::Instrumenter.new(bus)` SHALL register all four event ids up front under an instance `Mutex`, before any check or write: `mankai.authz.check`, `mankai.authz.expand`, `mankai.authz.lookup` and `mankai.authz.write` (documented 1:1 in `gems/mankai-authz/README.md`). Every published payload SHALL contain `time`, a non-negative Numeric number of milliseconds measured with `Process::CLOCK_MONOTONIC`. Successful payloads have exactly the following key sets; no other keys are permitted:
 
 | Event | Exact success payload keys | Result values |
 |---|---|---|
@@ -63,12 +63,12 @@ An expected Writer `Failure` SHALL publish one write event with `inserted: 0`, `
 - **THEN** its one write event has `failure: :conflicting_tuple` and zero inserted and deleted counts
 
 ### Requirement: Exception payloads contain only the class name
-Raised operations SHALL publish only timing and the exception class name in addition to normal fields, then re-raise; pre-instrumentation validation publishes nothing.
+Raised operations (`StandardError`) SHALL publish only timing and the exception class name in addition to normal fields (publishing after `yield` rather than wrapping in `rescue Exception`, avoiding double-publication on subscriber errors), then re-raise; pre-instrumentation validation publishes nothing.
 
 #### Scenario: Exception publication contract
 - **WHEN** an instrumented block raises or argument validation fails
 - **THEN** this exact publication and propagation contract applies:
-If an instrumented operation raises, the Instrumenter SHALL republish one event with `time` and `exception_class`, the exception class name as a String, then re-raise the original exception unchanged. The exception payload's exact keys are the event's normal keys plus `exception_class`: unresolved `allowed`, `reasons`, `count`, `complete`, `inserted` and `deleted` result fields are nil rather than fabricated totals; `failure` remains nil. The payload MUST NOT contain the exception object, exception message, `exception`, `message`, `backtrace`, object, subject, tuple or ids. Argument coercion, parsing and schema-name validation happen before instrumentation, so those validation failures publish nothing.
+If an instrumented operation raises a `StandardError`, the Instrumenter SHALL publish one event with `time` and `exception_class`, the exception class name as a String, then re-raise the original exception unchanged. The exception payload's exact keys are the event's normal keys plus `exception_class`: unresolved `allowed`, `reasons`, `count`, `complete`, `inserted` and `deleted` result fields are nil rather than fabricated totals; `failure` remains nil. The payload MUST NOT contain the exception object, exception message, `exception`, `message`, `backtrace`, object, subject, tuple or ids. Argument coercion, parsing and schema-name validation happen before instrumentation, so those validation failures publish nothing.
 
 #### Scenario: Store exception with sensitive message
 - **WHEN** a store raises `RuntimeError, "failed for user:alice document:42"` during a check
@@ -94,12 +94,12 @@ Event payloads MUST NOT carry object or subject ids, id Arrays, Refs, SubjectSet
 - **THEN** every payload has exactly its documented success or exception key set, none of its String values contains `alice`, `user:alice` or `document:42`, and no value is a Ref, Tuple, domain object or exception object
 
 ### Requirement: Null instrumenter and bus discovery
-`Instrumenter::NULL` SHALL run and return the wrapped block's result without requiring a bus or publishing anything. When the provider's `notifications_key` exists in the target container it SHALL use one bus-backed Instrumenter; when that key is absent it SHALL use `Instrumenter::NULL`, with no container `KeyError` and no change to authorization or write results. Event registration happens only for a present bus.
+`Instrumenter::NULL` SHALL run and return the wrapped block's result without requiring a bus or publishing anything. When the provider's `notifications_key` exists in the target container during `prepare`, it SHALL build one bus-backed Instrumenter (registering all four events up front); when that key is absent it SHALL use `Instrumenter::NULL`, with no container `KeyError` and no change to authorization or write results. Event registration happens only for a present bus.
 
 #### Scenario: Bus present
-- **WHEN** the provider starts with a dry-monitor bus at its configured key and a subscriber is registered
+- **WHEN** the provider prepares and starts with a dry-monitor bus at its configured key and a subscriber is registered after `prepare`
 - **THEN** subsequent checks and writes publish the documented events to that bus with exact key sets
 
 #### Scenario: Bus absent
-- **WHEN** an Engine is built without an instrumenter or a provider starts without its notifications component
+- **WHEN** an Engine is built without an instrumenter or a provider prepares and starts without its notifications component
 - **THEN** checks, lookups and writes return the same results as with a bus, no event registration or publication is attempted, and no `KeyError` is raised

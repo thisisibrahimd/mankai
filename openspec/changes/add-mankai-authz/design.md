@@ -7,8 +7,8 @@ This change adds phase 1 relationship-based authorization to Mankai. The 13 delt
 one implementation plan: repository layout, public values and APIs, algorithms, storage mechanics, integration,
 documentation, and verification. No section refines or overrides another; each rule has one normative home.
 
-The repository baseline is `main` at exactly `6301016`, with the seven gems listed in section 1. The change is
-implemented in the existing `add-mankai-authz` branch and worktree. Read `AGENTS.md`, `PRINCIPLES.md`, the
+The repository baseline is current `main` (20 principles in `PRINCIPLES.md`, zero-baseline `tools/principles/`
+RuboCop and cross-file CI linters, and the seven gems listed in section 1). Read `AGENTS.md`, `PRINCIPLES.md`, the
 proposal, every delta, and this design before implementation.
 
 ## Goals / Non-Goals
@@ -32,9 +32,9 @@ proposal, every delta, and this design before implementation.
 
 ## Decisions
 
-**D1. A frozen Ruby schema with four operators.** `Schema.define` builds deeply immutable values for `any`,
-`all`, `but_not`, and `from`. Static graph validation rejects Symbol-only cycles and recursive negation; data
-recursion through permitted paths is handled by local positive-proof cuts.
+**D1. A frozen Ruby schema with four operators.** `Schema.define` builds deeply immutable `Data.define` values for
+`any`, `all`, `but_not`, and `from`. Static graph validation rejects Symbol-only cycles and recursive negation;
+data recursion through permitted paths is handled by local positive-proof cuts.
 
 **D2. Exact immutable references.** Identifiers are validated UTF-8, compared without normalization, and ordered
 by unsigned UTF-8 bytes. Wildcards have one constructor and a positional acceptance matrix, so request text cannot
@@ -45,10 +45,11 @@ Depth, budget, and truncated reads produce `:unknown`; operator evaluation still
 to determine the result where the truth rules permit it.
 
 **D4. Stable snapshots and one time per public read.** Every nonempty Checker read and relevant CLI read uses one
-clock reading and one logical snapshot; the documented empty `check_many` fast path reads neither. Store-owned SQL snapshots use PostgreSQL `REPEATABLE READ`/`SERIALIZABLE`,
-MySQL-family `REPEATABLE READ`, or a stable SQLite transaction with `read_uncommitted = 0`. Joined snapshots must
-prove the actual current transaction's accepted isolation on the same connection; weak or unknown isolation raises
-`SnapshotIsolationError` before an authorization read. MySQL-family tables must use InnoDB.
+clock reading and one logical snapshot; the documented empty `check_many` fast path reads neither. Store-owned SQL
+snapshots use PostgreSQL `REPEATABLE READ`/`SERIALIZABLE`, MySQL-family `REPEATABLE READ`, or a stable SQLite
+transaction with `read_uncommitted = 0`. Joined snapshots must prove the actual current transaction's accepted
+isolation on the same connection; weak or unknown isolation raises `SnapshotIsolationError` before an authorization
+read. MySQL-family tables must use InnoDB.
 
 **D5. Lookup is discovery plus independent checks.** Candidate discovery may share metadata and candidate sets.
 Every candidate's final evaluation gets a fresh memo and full per-check budget, while a separate page budget may
@@ -63,12 +64,20 @@ transaction and locking boundaries.
 inert to the engine but remain visible to raw reads and verification. Physically malformed SQL rows instead raise
 `StorageFormatError` and require deliberate manual repair.
 
-**D8. Explicit integration.** `Engine` is the plain-Ruby wiring point. The provider performs cheap validation and
-registration, has an explicit no-op `stop`, and does not own application connections. Core and SQL CLI files use
-direct Hanami registration under one prefix and load only when Hanami's CLI base class is already present.
+**D8. Explicit integration.** `Engine` is the plain-Ruby wiring point. The provider implements `prepare`, `start`,
+and an explicit no-op `stop` (`Mankai/ProviderLifecycle`): `prepare` validates `notifications_key` and registers
+the four `mankai.authz.*` events up front without touching any store or thread; `start` performs cheap validation
+and registration (retry-safe); `stop` does not own or close application connections. Core and SQL CLI files use
+direct `Hanami::CLI.register "authz"` registration under one prefix (intentionally choosing direct registration
+over `CLI.installers`, matching `mankai-sockets` and avoiding class-level installer state) and load only when
+Hanami's CLI base class is already present. `mankai-authz-sql` ships `Hanami::Diagnostics` missing-table
+integration (principle 20).
 
-**D9. Id-free notifications.** Four events are registered up front. Payloads contain only documented counts,
-namespaces, permissions, reasons, completeness, failure symbols, exception class names, and monotonic timing.
+**D9. Id-free notifications and structured warnings.** Four events (`EVENTS = %i[check expand lookup write].freeze`)
+are registered up front in `prepare`. Payloads contain only documented counts, namespaces, permissions, reasons,
+completeness, failure symbols, exception class names, and monotonic timing. Diagnostic warnings (such as SQLite's
+missing busy-handler advisory) use `Hanami::UniversalLogger`-compatible structured kwargs with `$stderr.write`
+fallback and never call `Kernel#warn`.
 
 **D10. Phase 1 documentation is executable where safety depends on it.** Adoption covers drift prevention and
 rolling renames. The optional application-policy cache uses versioned privacy-safe keys and bounded TTLs, and its
@@ -82,10 +91,19 @@ public APIs.
 - A store-owned SQL snapshot adds transaction statements to each public read. Joining an accepted application
   transaction avoids a second connection and includes uncommitted application writes, but requires stable
   isolation.
+- **MySQL/MariaDB joined-snapshot `INNODB_TRX` prerequisites (intentional P17 trade-off).** Proving actual open
+  transaction isolation on MySQL/MariaDB via `INFORMATION_SCHEMA.INNODB_TRX` requires the server-global `PROCESS`
+  privilege (which exposes `SHOW FULL PROCESSLIST` / `TRX_QUERY` across the server and may be disallowed on managed
+  least-privilege roles) and requires an InnoDB statement to have executed before `store.snapshot` (because InnoDB
+  starts transactions lazily). Apps without `PROCESS` or running check-before-write transactions use store-owned
+  `REPEATABLE READ` snapshots instead.
 - Large recursive or public lookups can be incomplete. Sentinel-based candidate limits, frontiers, page-scoped
   completeness, and explicit stop reasons prevent an incomplete listing from masquerading as success.
-- Memory transactions serialize work but cannot roll back. Applications needing domain-and-tuple rollback must
-  use a transactional store.
+- **Memory store synchronization (intentional P3 trade-off).** `Stores::Memory` holds its reentrant `Monitor`
+  across `transaction` blocks to serialize multi-batch mutations in tests/development (and cannot roll back).
+  `Stores::Memory#snapshot` avoids holding the monitor across caller blocks by capturing a shallow copy-on-write
+  view under the monitor before yielding (or, where serialized-writer tests require lock serialization, documenting
+  that exact behavior). Applications needing domain-and-tuple rollback must use a transactional SQL store.
 - Sorted writes reduce deadlocks but do not eliminate them. Only a whole idempotent application transaction may
   be retried by application code.
 - The documented application-policy cache can serve stale decisions until its short TTL after missed
@@ -111,38 +129,46 @@ so implementation tasks can cite them directly.
 
 Add:
 
-- `gems/mankai-authz`: immutable values, schema validation, check/expand/lookup, Writer, memory store, Engine,
-  provider, action helper, notifications, direct CLI registration, and opt-in testing helpers.
-- `gems/mankai-authz-sql`: the public Sequel Store and Migration APIs, migration template, direct `install`
-  command, and an unpackaged deterministic benchmark.
-- Demo, repository tooling, CI, database matrix, documentation, changie state, and lockfile updates.
+- `gems/mankai-authz`: immutable `Data.define` values, schema validation, check/expand/lookup, Writer, memory
+  store, Engine, provider (`prepare`/`start`/`stop`), action helper, notifications, direct CLI registration, and
+  opt-in testing helpers (including RSpec `store_examples.rb` and Minitest `store_contract.rb`).
+- `gems/mankai-authz-sql`: the public Sequel Store and Migration APIs, `Hanami::Diagnostics` missing-table
+  integration, migration template, direct `install` command, and an unpackaged deterministic benchmark.
+- Demo, repository tooling (`tools/principles/checks/docs_and_repo_checks.rb`, Makefile, CI, database matrix),
+  documentation, changie state, and lockfile updates.
 
 Ground rules:
 
-1. Follow every principle and review item in `PRINCIPLES.md`. Business rules stay out of providers and CLI
-   classes. The core loads and runs without Hanami.
-2. Keep `openspec/config.yaml` unchanged. Do all change work in the existing `add-mankai-authz` worktree. Git
-   operations require owner permission; current permission covers only that existing branch/worktree and
-   uncommitted work. Do not commit, push, merge, rebase, tag, or create another branch.
+1. Follow every one of the 20 principles and review items in `PRINCIPLES.md` and pass `make lint/all` (including
+   all `Mankai/*` RuboCop cops and `scripts/principles-check.rb` at zero baseline). Business rules stay out of
+   providers and CLI classes. The core loads and runs without Hanami.
+2. Keep `openspec/config.yaml` unchanged. Follow the repository's branch/worktree workflow and never commit, push,
+   tag, or release without owner approval.
 3. Local database work uses SQLite only. Do not start Docker, Podman, or a database server. Server-adapter and
    PostgreSQL demo gates belong to owner or CI.
-4. Ruby is `>= 3.3`; every new Ruby file starts with `# frozen_string_literal: true`. Every constant and method
-   has YARD `@api public` or `@api private` and `@since 0.1.0`. Only sections 4.13 and 5.1 define the new public
-   API.
+4. Ruby is `>= 3.3`; every new Ruby file starts with `# frozen_string_literal: true`. Every class, module,
+   `Data.define` constant, `attr_reader`, constant, and method has YARD `@api public` or `@api private` and
+   `@since 0.1.0` (`Mankai/YardApiAndSince`, never tagging private methods `@api public`). Freeze every constant
+   collection (`Mankai/FrozenConstantCollections`), check optional keys with `Hash#key?` / `!val.nil?`
+   (`Mankai/KeyPresenceCheck`), guard any `rescue LoadError` with an exact `exception.path == ...` check
+   (`Mankai/ExactLoadErrorGuard`), never use `Struct.new` (`Mankai/NoStructNew`), `Sequel.lit`
+   (`Mankai/NoSequelLit`), `eval` (`Mankai/NoUnsafeEval`), or `Kernel#warn` (`Mankai/NoKernelWarn`). Only sections
+   4.13 and 5.1 define the new public API.
 5. Do not add mutable class-level registries, globals, monkey patches, arbitrary method dispatch, or speculative
-   APIs. Do not add names excluded by the project's ground rules or generated-by/attribution markers.
-6. New gemspecs use `authors = ["Mankai contributors"]`, MIT licensing, the standard repository homepage and
-   metadata, `rubygems_mfa_required`, and no personal-author template. Copy the contributor LICENSE from
-   `gems/mankai-sockets/LICENSE`, not an older personal-copyright LICENSE. The SQL gemspec depends on
-   `mankai-authz`, `~> 0.1.0`.
-7. Each gem owns `.changie.yaml`, `.changes/header.tpl.md`, `.changes/unreleased/`, version replacement state,
-   and a generated `CHANGELOG.md`. Add an unreleased fragment for each gem with
-   `make changie/new GEM_NAME=<gem>`; never hand-edit generated changelog output. Refresh both `Gemfile.lock` and
-   `examples/demo_app/Gemfile.lock` after dependency changes.
+   APIs. Follow repository naming and attribution rules (no competing-framework names or AI attribution markers).
+6. New gemspecs use `authors = ["Mankai contributors"]`, `required_ruby_version = ">= 3.3"`, MIT licensing,
+   `homepage`, `source_code_uri`, `changelog_uri`, `github_repo`, `rubygems_mfa_required = "true"`, explicit
+   `files` excluding `spec/` and `bench/`, and no personal-author template. Copy the contributor LICENSE from
+   `gems/mankai-sockets/LICENSE`. The SQL gemspec declares `mankai-authz` (`~> 0.1.0`), `sequel` (`~> 5.70`),
+   `zeitwerk` (`~> 2.6`), and `spec.metadata["hanami_diagnostics"] = "lib/mankai/authz/sql/hanami_diagnostics.rb"`.
+7. Each gem owns `.changie.yaml` (with explicit `versionFormat: '## [{{.Version}}] - {{.Time.Format "2006-01-02"}}'`),
+   `.changes/header.tpl.md`, `.changes/unreleased/`, version replacement state, and a generated `CHANGELOG.md`. Add
+   an unreleased fragment for each gem with `make changie/new GEM_NAME=<gem>`; never hand-edit generated changelog
+   output. Refresh both `Gemfile.lock` and `examples/demo_app/Gemfile.lock` after dependency changes.
 
 ### 1. The repository today
 
-The audited `6301016` baseline contains exactly these seven gems:
+Current `main` contains these seven gems:
 
 ```text
 mankai-id
@@ -154,34 +180,36 @@ mankai-sockets    mankai-sockets-sql
 Relevant current layout, relative to the worktree root:
 
 ```text
-Gemfile, Gemfile.lock             root path dependencies and development/test bundle
+Gemfile, Gemfile.lock             root path dependencies and development/test bundle (no hanami)
 Makefile, tasks/Makefile.*       build, lint, test, database, docs, changie and release targets
-scripts/                         build-gems, test-matrix, db-matrix, CI and changelog helpers
+tools/principles/                 27 Mankai/* RuboCop cops and cross-file CI checks (zero baseline)
+scripts/                         build-gems, test-matrix, db-matrix, lint-principles, principles-check.rb
 .github/workflows/               lint.yml, test.yml, docs.yml, db-matrix.yml, release.yml
-PRINCIPLES.md, AGENTS.md         principles and current contributor commands
+PRINCIPLES.md, AGENTS.md         20 Hanakai principles and current contributor commands
 README.md                        repository gem table
 docs/, zensical.toml              Diátaxis documentation and navigation
-examples/demo_app/               separate Hanami bundle and PostgreSQL-backed specs
+examples/demo_app/               separate Hanami 3 bundle (including hanami-cli) and PostgreSQL specs
 openspec/config.yaml             current OpenSpec configuration; leave unchanged
 gems/<gem>/                      .rspec, pinned .rubocop.yml, gemspec, changie state, lib/, spec/
 ```
 
-Use these existing patterns:
+Use these existing post-alignment patterns on `main`:
 
 | Source | Pattern to reuse |
 |---|---|
 | `gems/mankai-cache/lib/mankai/cache.rb` | Zeitwerk setup, manual requires for ignored files, provider-source registration |
-| `gems/mankai-cache/lib/mankai/cache/instrumenter.rb` | Up-front notification registration and null instrumenter shape |
-| `gems/mankai-cache/lib/mankai/cache/provider_source.rb` | dry-system settings and provider lifecycle |
-| `gems/mankai-cache/lib/mankai/cache/testing/store_examples.rb` | Explicitly required shared RSpec examples packaged under `lib/` |
+| `gems/mankai-cache/lib/mankai/cache/instrumenter.rb` | Thread-safe up-front notification registration (`EVENTS = %i[...]`) and `Instrumenter::NULL` |
+| `gems/mankai-cache/lib/mankai/cache/provider_source.rb` | dry-system settings and `prepare`/`start`/`stop` provider lifecycle |
+| `gems/mankai-cache/lib/mankai/cache/testing/{store_examples,store_contract}.rb` | Explicitly required RSpec shared examples and Minitest contract module under `lib/` |
 | `gems/mankai-jobs/lib/mankai/jobs/testing.rb` | Minitest assertion style and useful diagnostics |
-| `gems/mankai-jobs/lib/mankai/jobs/cli.rb` | CLI output and provider/slice selection only; do not copy any mutable installer registry |
-| `gems/mankai-cache-sql/lib/mankai/cache/sql.rb` | Gateway resolution and SQLite busy-handler warning |
-| `gems/mankai-cache-sql/lib/mankai/cache/sql/store.rb` | Sequel upsert adaptation |
-| `gems/mankai-cache-sql/lib/mankai/cache/sql/migration.rb`, `templates/` | Migration render/install/apply and packaged template |
+| `gems/mankai-sockets/lib/mankai/sockets/cli.rb` | Direct CLI registration and `out`/`stdout`, `err`/`stderr` Hanami 3.0/3.1 output helper |
+| `gems/mankai-cache-sql/lib/mankai/cache/sql.rb` | Gateway resolution, `hanami_diagnostics.rb` Zeitwerk ignore, structured SQLite busy-handler warning (`$stderr.write` fallback, no `Kernel#warn`) |
+| `gems/mankai-cache-sql/lib/mankai/cache/sql/{hanami_diagnostics,diagnostics}.rb` | `Hanami::Diagnostics` missing-table diagnostic and unit spec |
+| `gems/mankai-cache-sql/lib/mankai/cache/sql/store.rb` | Sequel upsert adaptation with zero `Sequel.lit` |
+| `gems/mankai-cache-sql/lib/mankai/cache/sql/migration.rb`, `templates/` | `ALLOWED_DSLS` validation, no-`eval` Ruby `Sequel.migration` in `apply`, and packaged ERB template |
 | `gems/mankai-cache-sql/spec/support/database.rb` | SQLite default, empty URL handling, busy handler, adapter setup |
-| `gems/mankai-sockets/{mankai-sockets.gemspec,LICENSE}` | Current contributor gemspec/LICENSE convention |
-| `tasks/Makefile.test`, `scripts/test-matrix`, workflows | Existing aggregate and matrix wiring |
+| `gems/mankai-sockets/{mankai-sockets.gemspec,LICENSE}` | Current contributor gemspec/LICENSE metadata (`github_repo`, `rubygems_mfa_required`) |
+| `tasks/Makefile.test`, `tools/principles/checks/docs_and_repo_checks.rb`, `scripts/test-matrix`, workflows | Aggregate, principles-check, and matrix wiring |
 
 Run gem specs from their gem directories, or use `make test/authz` and `make test/authz-sql` from the worktree
 root. SQL specs default to SQLite; empty `DATABASE_URL` is unset.
@@ -192,34 +220,41 @@ Runtime dependencies are limited to:
 
 | Gem | Constraint | Used by |
 |---|---|---|
-| `dry-system` | `~> 1.1` | core provider source |
-| `dry-monads` | `~> 1.6` | core Writer results |
-| `zeitwerk` | `~> 2.6` | both loaders |
-| `sequel` | `~> 5.70` | SQL gem |
+| `dry-system` | `~> 1.1` | `mankai-authz` provider source |
+| `dry-monads` | `~> 1.6` | `mankai-authz` Writer results |
+| `zeitwerk` | `~> 2.6` | **both** `mankai-authz` and `mankai-authz-sql` loaders (declared in both gemspecs) |
+| `sequel` | `~> 5.70` | `mankai-authz-sql` |
 
-Do not add dry-schema. Application actions validate request input; value objects validate references. Add
-`hanami`, `~> 3.0.0`, and `hanami-cli`, `~> 3.0.0`, only to the root `:development, :test` group for integration
-specs. The demo keeps its own Hanami dependencies.
+Do not add `dry-schema`. Application actions validate request input; value objects validate references. Do **not**
+add `hanami` or `hanami-cli` to the root `Gemfile`, preserving standalone Hanami-free unit suites across all gems
+(principle 12). Unit CLI specs in `gems/mankai-authz` and `gems/mankai-authz-sql` use lightweight CLI test stubs
+(matching `mankai-jobs` and `mankai-sockets`), while real `hanami authz ...` subprocess CLI smoke tests run through
+`examples/demo_app` (which already bundles Hanami 3 and `hanami-cli`).
 
 Core and SQL have `lib/mankai-authz.rb` and `lib/mankai-authz-sql.rb` entry shims in addition to their namespaced
-entry files. Loaders ignore version, errors, CLI, testing, and SQL template paths as appropriate and require them
-explicitly. `require "mankai/authz"` does not load testing frameworks, shared examples, or CLI code. SQL requires
-core before applying the same conditional CLI rule, making either external require order deterministic.
+entry files. Loaders ignore version, errors, CLI, testing, SQL `hanami_diagnostics.rb`, and SQL template paths as
+appropriate and require them explicitly. `require "mankai/authz"` does not load testing frameworks, shared
+examples, Minitest contracts, or CLI code. SQL requires core before applying the same conditional CLI rule, making
+either external require order deterministic. Any optional `rescue LoadError` checks exact `exception.path`.
 
-Gemspec file lists include licenses, READMEs, changelogs, gemspecs, runtime entry points, provider/CLI files,
-packaged testing helpers, and SQL templates. `bench/` remains outside the SQL gem package. Package verification
-uses the built artifacts, not source-tree paths.
+Gemspec file lists include licenses, READMEs, changelogs, gemspecs, runtime entry points, provider/CLI/diagnostics
+files, packaged testing helpers (`testing.rb`, `store_examples.rb`, `store_contract.rb` — none unconditionally
+requiring `rspec` or `minitest`), and SQL templates. `bench/` and `spec/` remain outside the gem packages. Package
+verification uses the built artifacts, not source-tree paths.
 
 ### 3. Concepts and semantics
 
 #### 3.1 References, exact encoding, wildcards and expiry
 
-`Ref`, `SubjectSet`, and `Tuple` are frozen `Data` values. Constructors and parsers accept only their documented
-types; they never call arbitrary `to_s`.
+`Ref`, `SubjectSet`, and `Tuple` are frozen `Data.define` values. Constructors and parsers accept only their
+documented types; they never call arbitrary `to_s`.
 
-- `Ref.new(namespace, id)` takes a String namespace and a String or Integer id. Integer ids become decimal frozen
-  UTF-8 Strings. `SubjectSet.new(namespace, id, relation)` takes Strings. Tuple object and subject must already be
-  value objects; `writer.tuple` is the domain-object coercion edge.
+- `Ref.new(namespace, id)` takes a String namespace and a String or Integer id. Integer ids are range-checked
+  before `.to_s` (`id >= 10**255 || id <= -(10**254)` raises `InvalidRefError` immediately without allocating huge
+  strings) and become decimal frozen UTF-8 Strings. `SubjectSet.new(namespace, id, relation)` takes Strings. Tuple
+  object and subject must already be value objects (with `Tuple.new(object:, relation:, subject:, expires_at: nil)`
+  defaulting `expires_at` to `nil` and raising `ArgumentError` for non-`Time`/non-`nil` `expires_at`);
+  `writer.tuple` is the domain-object coercion edge.
 - Text forms are exactly `ns:id`, `ns:id#relation`, and `ns:id#relation@subject`. Parsers reject missing, empty,
   or extra components. `Tuple#to_s` omits expiry. `Tuple#key` is
   `[object_namespace, object_id, relation, subject_namespace, subject_id, subject_relation]`, with `""` for a
@@ -227,16 +262,18 @@ types; they never call arbitrary `to_s`.
 - Schema namespaces and relation/permission names match `/\A[a-z][a-z0-9_]{0,63}\z/`. Ids contain 1–255 Unicode
   codepoints, not bytes. Reject U+0000, every Unicode `Cc` control, every Unicode `White_Space` codepoint, `#`,
   `@`, and `:`.
-- Validate encoding before length or regular expressions. Accept well-formed UTF-8 and 7-bit US-ASCII; copy
-  US-ASCII bytes unchanged and expose frozen UTF-8. Reject malformed UTF-8, ASCII-8BIT even when its bytes could
-  be valid UTF-8, UTF-16, and every other encoding. Never transcode, scrub, retag arbitrary bytes, normalize
-  Unicode, or case-fold. References raise `InvalidRefError`; the schema DSL raises `SchemaError`.
+- Validate `valid_encoding?` (including on `US-ASCII`, because Ruby permits invalid high-bit bytes tagged
+  `US-ASCII`) before length or regular expressions. Accept well-formed UTF-8 and valid 7-bit US-ASCII; copy
+  US-ASCII bytes unchanged and expose frozen UTF-8. Reject malformed UTF-8, invalid US-ASCII, ASCII-8BIT even when
+  its bytes could be valid UTF-8, UTF-16, and every other encoding. Never transcode, scrub, retag arbitrary bytes,
+  normalize Unicode, or case-fold. References raise `InvalidRefError`; the schema DSL raises `SchemaError`.
 - Comparison is exact, including case and Unicode composition. Ordering is ascending unsigned UTF-8 bytes of each
   key component. Thus composed and decomposed spellings differ and `"10"` precedes `"9"`.
-- Deep-copy and recursively freeze all public Strings, Arrays, and Hashes, including nested Hash keys and values.
-  This applies to constructor input, tuple keys, schema maps and operands, subject entries, tree children and
-  subjects, lookup ids, page tuples, stats, and returned query collections. Caller mutation and mutation through
-  an exposed component cannot change a value or its hash.
+- Deep-copy and recursively freeze all public Strings, Arrays, and Hashes, including nested Hash keys and values,
+  never freezing caller-supplied collections in place (`Mankai/NoInPlaceFreeze`). This applies to constructor
+  input, tuple keys, schema maps and operands, subject entries, tree children and subjects, lookup ids, page
+  tuples, stats, and returned query collections. Caller mutation and mutation through an exposed component cannot
+  change a value or its hash.
 
 `expires_at` is converted to UTC and truncated to whole seconds. `live?(now)` is false when
 `expires_at <= now`. Tuple identity excludes expiry. Upsert replaces expiry in either direction without changing
@@ -390,15 +427,22 @@ source read are still allowed; only deeper targets are refused.
 For relation `r` on object `o` and subject `s`:
 
 1. If `s == SubjectSet(o, r)`, return `:yes` without reads.
-2. If schema allows the exact subject, issue `direct?(..., wildcard: false)`. For an ordinary object subject whose
-   wildcard is declared, issue a separate exact wildcard `direct?` only when needed. Either live tuple proves
-   `:yes`. Wildcards never match subject-set subjects.
-3. If neither grants, evaluate live schema-allowed subject-set tuples in `(namespace,id,relation)` byte order, one
-   hop deeper. Stop at `:yes`; otherwise any `:unknown` beats `:no`.
+2. Check schema allowance for `s` on `(o.namespace, r)`:
+   - For an ordinary `Ref` when **both** exact `s.namespace` and wildcard `"#{s.namespace}:*"` are declared,
+     issue one `direct?(o, r, s, now, wildcard: true)` (one query, one budget unit).
+   - When **only** exact `s.namespace` is declared (or when `s` is a `SubjectSet` whose `ns#rel` is declared),
+     issue `direct?(o, r, s, now, wildcard: false)`.
+   - When **only** wildcard `"#{s.namespace}:*"` is declared for an ordinary `Ref`, issue
+     `direct?(o, r, Ref.wildcard(s.namespace), now, wildcard: false)`.
+   - When neither is declared, issue no `direct?` read. Wildcards never match subject-set subjects.
+3. If neither grants and the schema declares at least one `"ns#rel"` subject-set type for `(o.namespace, r)`,
+   evaluate live schema-allowed subject-set tuples in `(namespace,id,relation)` byte order, one hop deeper. Stop
+   at `:yes`; otherwise any `:unknown` beats `:no`. If no subject-set type is declared on `r`, skip
+   `store.subject_sets` completely.
 
-Never issue a direct read already known to be schema-disallowed. Broader row reads discard disallowed returned
-rows without following or raising, but those rows still count toward row caps and budget. Expiry filtering occurs
-in the store before its limit.
+Never issue a direct or subject-set read already known to be schema-disallowed. Broader row reads discard
+disallowed returned rows without following or raising, but those rows still count toward row caps and budget.
+Expiry filtering occurs in the store before its limit.
 
 Expression truth rules, in declaration or target order:
 
@@ -433,11 +477,12 @@ allow proof.
 
 `check_many` deduplicates objects by exact `Ref` equality, retaining first occurrences and returning a deeply frozen
 `Ref`-keyed Hash in that order. All objects share one namespace, clock reading, snapshot, memo, and budget. Empty input
-is a special fast path: validate subject coercion and permission-name syntax, skip namespace-local permission
-resolution, return `{}` without reading the clock or entering a snapshot, and emit the check event with
-`namespace: ""`, the normalized permission String, and zero aggregates. Each object's reason is fixed when it
-finishes, so shared-budget outcomes are order dependent. After exhaustion, every unstarted object immediately
-gets `deny(:limit)` without memo access or reads, even if a memo entry could otherwise apply.
+is a special fast path: validate subject coercion (including subject namespace existence and subject-set-is-relation)
+and permission-name syntax, skip object namespace-local permission resolution, return `{}` without reading the clock
+or entering a snapshot, and emit the check event with `namespace: ""`, the normalized permission String, and zero
+aggregates. Each object's reason is fixed when it finishes, so shared-budget outcomes are order dependent. After
+exhaustion, every unstarted object immediately gets `deny(:limit)` without memo access or reads, even if a memo entry
+could otherwise apply.
 
 #### 3.4 Expand: complete static skeletons and observed-data truncation
 
@@ -499,9 +544,10 @@ an error. Emit one lookup event and no check events for internal evaluations.
 **Normalized logical subject reads.** Both `memberships` and `objects_with` first represent subjects as
 `(subject_namespace, subject_id, subject_relation)` triples. `memberships` adds `(ns,"*","")` for every ordinary
 `Ref(ns,id)` and never infers a wildcard from a SubjectSet. `objects_with` matches exactly the triples supplied and
-does not infer a wildcard from an ordinary Ref; discovery explicitly adds an allowed `Ref.wildcard` when needed.
-Deduplicate, binary-sort, and chunk normalized triples into at most 500 per physical query. After argument
-validation, an empty normalized list returns no results and issues no physical query.
+does not infer a wildcard from an ordinary Ref; discovery explicitly filters `reachable_subjects` through
+`schema.allows_subject?` for the queried `(namespace, relation)` and adds `Ref.wildcard(ns)` only when the schema
+allows `"#{ns}:*"` on that relation. Deduplicate, binary-sort, and chunk normalized triples into at most 500 per
+physical query. After argument validation, an empty normalized list returns no results and issues no physical query.
 
 Each physical memberships chunk selects distinct logical `(object_namespace,object_id,relation)` results in that
 binary order before its limit. Each objects_with chunk selects distinct `object_id`, applies eligible `after`,
@@ -546,14 +592,20 @@ For each recursive group:
 A truncated recursive delta follows the same safe-prefix rule as memberships: current-round propagation only,
 global cut, no subsequent recursive-from round. A non-after-eligible objects_with truncation is also a global cut.
 
-**After pushdown and retained frontier.** An objects_with read is after-eligible only when it directly produces
+**After pushdown and retained frontier.** An `objects_with` read is after-eligible only when it directly produces
 candidates for the target `(namespace,name)`, or for a non-recursive same-namespace name feeding the target solely
-through Symbol references, `any`, first `all`, or `but_not` base. Eligibility never crosses `from`; it is disabled
-for every read when the target belongs to a recursive group. It is positional even when `after` is nil. All
-intermediate-namespace, from-source, and recursive reads omit `after`. Discovery memo keys include
-`(namespace,name,after_mode)`, where `after_mode` records after-eligible pushdown mode even when its value is nil;
-it does not merely record whether the caller supplied a cursor. Always apply the final `id > original_after` filter
-independently.
+through Symbol references, `any`, first `all`, or `but_not` base. Specifically, for a non-recursive `from(r, n)` in
+an after-eligible position:
+- the **inner target discovery** of `n` crosses `from` and is **never** after-eligible (all intermediate-namespace,
+  `from`-source, and recursive reads omit `after`);
+- the **outer relation read** `objects_with(target_namespace, r, discovered_target_refs)` directly produces target
+  ids and **is** after-eligible (so paginating a folder containing more than `max_lookup_candidates` documents
+  advances cleanly via `after` and its retained frontier).
+
+After-eligibility is disabled for every read when the target belongs to a recursive group. It is positional even
+when `after` is nil. Discovery memo keys include `(namespace,name,after_mode)`, where `after_mode` records
+after-eligible pushdown mode even when its value is nil; it does not merely record whether the caller supplied a
+cursor. Always apply the final `id > original_after` filter independently.
 
 For every discovery row read (memberships and objects_with), decrement the lookup budget by one before querying;
 below zero exhausts it without a query. After that call charge let `N = min(lookup_budget_remaining,
@@ -651,12 +703,12 @@ gems/mankai-authz/
   lib/mankai/authz/engine.rb checker.rb writer.rb
   lib/mankai/authz/stores/memory.rb
   lib/mankai/authz/action.rb instrumenter.rb provider_source.rb cli.rb
-  lib/mankai/authz/testing.rb testing/store_examples.rb
+  lib/mankai/authz/testing.rb testing/store_examples.rb testing/store_contract.rb
   spec/...
 ```
 
 Private file splits may be smaller if needed for lint, but public names stay fixed. There is no Store base class;
-the contract and packaged shared examples define backend behavior.
+the contract, packaged RSpec shared examples, and Minitest contract module define backend behavior.
 
 #### 4.2 Errors
 
@@ -673,12 +725,13 @@ StorageFormatError < Error
 ```
 
 `SnapshotIsolationError` names the required stable levels and actual/unknown joined isolation without leaking
-application data. `StorageFormatError` identifies table and primary id for a physically malformed row. Neither is
-converted into a denial or verification finding.
+application data, preserving any underlying driver error as `Exception#cause`. `StorageFormatError` identifies
+table and primary id for a physically malformed row (preserving any underlying parse error as `Exception#cause`).
+Neither is converted into a denial or verification finding.
 
 #### 4.3 Public values
 
-All are deeply frozen `Data` values with constructor validation:
+All are deeply frozen `Data.define` values with constructor validation (never `Struct.new`):
 
 | Value | Fields and public behavior |
 |---|---|
@@ -770,10 +823,10 @@ not replaced in that call; return actual affected rows.
 
 `Stores::Memory` uses object/relation and subject indexes guarded by one reentrant `Monitor`. Every public read and
 mutation, including empty/no-op calls, synchronizes through it. `snapshot` holds it for the entire block; `write`
-holds it across deletes and inserts; `transaction` holds it for the whole block and returns the block value.
-Nested public calls are reentrant. Memory cannot roll back earlier mutations on exception or Writer Failure; its
-documentation must say so and direct transactional requirements to SQL. Sequence comparisons are numeric after
-cursor validation.
+holds it across deletes and inserts; `transaction` holds it for the whole block and returns the block value
+(an intentional principle-3 serialization trade-off documented in Risks). Nested public calls are reentrant. Memory
+cannot roll back earlier mutations on exception or Writer Failure; its documentation must say so and direct
+transactional requirements to SQL. Sequence comparisons are numeric after cursor validation.
 
 #### 4.5 Evaluator, Expander and Lookuper
 
@@ -811,9 +864,9 @@ ref(value)                                                    # Ref or SubjectSe
 ```
 
 Coercion and schema-name checks happen before snapshot and instrumentation. Each nonempty public read has one
-clock and snapshot as defined in section 3. The empty `check_many` fast path validates only subject coercion and
-permission-name syntax, performs no clock or snapshot access, and still emits exactly one check event with
-`namespace: ""` and zero aggregates. Checker freezes itself.
+clock and snapshot as defined in section 3. The empty `check_many` fast path validates subject coercion (including
+subject namespace existence and subject-set-is-relation) and permission-name syntax, performs no clock or snapshot
+access, and still emits exactly one check event with `namespace: ""` and zero aggregates. Checker freezes itself.
 
 #### 4.8 Writer
 
@@ -830,16 +883,18 @@ Public signatures:
 | `delete_expired(limit: 1_000)` | Success(actual count) |
 | `ref(value)` | Coerced Ref or SubjectSet |
 
-`write`/`delete` flatten Array arguments. Expected failures are `Failure[:too_many_tuples,count]`,
-`Failure[:invalid_tuple,tuple,reason]`, and `Failure[:conflicting_tuple,tuple]`. Malformed references raise
-`InvalidRefError`; bad call shape, batch size outside `1..max_write_size`, cleanup limit outside `1..100_000`, or
-both/neither bulk selectors raise `ArgumentError`. Database, unique, deadlock, lock-timeout, serialization, and
-busy errors propagate.
+`write`/`delete` flatten Array arguments with a bounded/shallow traversal (stopping as soon as raw count exceeds
+`max_write_size` so deeply nested arrays cannot exhaust memory before the limit check). Expected failures are
+`Failure[:too_many_tuples,count]`, `Failure[:invalid_tuple,tuple,reason]`, and
+`Failure[:conflicting_tuple,tuple]`. Malformed references raise `InvalidRefError`; bad call shape, batch size
+outside `1..max_write_size`, cleanup limit outside `1..100_000`, or both/neither bulk selectors raise
+`ArgumentError`. Database, unique, deadlock, lock-timeout, serialization, and busy errors propagate.
 
 For write/delete/transact, processing order is exact:
 
-1. After flattening write/delete Array arguments, count raw insert and delete inputs before parsing or
-   deduplication; more than `max_write_size` returns too-many without parsing or storage.
+1. Flatten write/delete Array arguments incrementally (bounded by `max_write_size + 1`) and count raw insert and
+   delete inputs before parsing or deduplication; more than `max_write_size` returns too-many without parsing or
+   storage.
 2. Obtain the public call's one UTC instant and parse/coerce every input. Any malformed input raises before an
    earlier schema Failure can be returned.
 3. Validate inserts in original order. Run `schema.validate_tuple` first, then expiry; schema-invalid and expired
@@ -887,9 +942,15 @@ reason in the body and never rescues halt or application exceptions.
 
 #### 4.11 Instrumentation
 
-`Instrumenter.new(bus)` registers exactly `mankai.authz.check`, `.expand`, `.lookup`, and `.write` once before use.
-`Instrumenter::NULL` returns the block result without a bus or publication. The provider uses a bus only when its
-configured key exists; absence selects NULL without a container error.
+`Instrumenter` declares `EVENTS = %i[check expand lookup write].freeze` (matching `tools/principles/` event
+extraction and 1:1 README parity). `Instrumenter.new(bus)` registers `mankai.authz.check`, `.expand`, `.lookup`,
+and `.write` up front under an instance `Mutex` (without exposing bare mutable `@registered` via `attr_reader`).
+`Instrumenter#instrument(event, payload = {}) { |final_payload| ... }` times `yield` directly with
+`Process.clock_gettime(Process::CLOCK_MONOTONIC)` and publishes to `bus` **after** `yield` completes (and once in
+`rescue StandardError` with `exception_class: error.class.name` before re-raising), avoiding double-publication on
+subscriber exceptions and requiring zero `Lint/RescueException` disables. `Instrumenter::NULL` returns the block
+result without a bus, registration, or payload allocation. The provider resolves the bus in `prepare` (when
+`notifications_key` exists in `target`); absence selects `Instrumenter::NULL` without a container error.
 
 Every operation measures non-negative milliseconds with `Process::CLOCK_MONOTONIC`. Exact success key sets and
 values are:
@@ -901,18 +962,20 @@ values are:
 | lookup | `namespace`, `permission`, `count`, `complete`, `time` | `count == ids.length`, Boolean page completeness |
 | write | `inserted`, `deleted`, `failure`, `time` | Whole-operation totals; nil failure on success |
 
-An empty `check_many` event uses `namespace: ""`, the normalized permission String, `count: 0`, `allowed: 0`, and `reasons: {}`. One public call emits one event, not one per object, candidate, or batch. Expected Writer Failure emits zero
-inserted/deleted and the Failure's first Symbol, with no exception key, then returns the original result.
+An empty `check_many` event uses `namespace: ""`, the normalized permission String, `count: 0`, `allowed: 0`, and
+`reasons: {}`. One public call emits one event, not one per object, candidate, or batch. Expected Writer Failure
+emits zero inserted/deleted and the Failure's first Symbol, with no exception key, then returns the original result.
 
-On a raised instrumented operation, publish the event's normal keys plus `exception_class`, then re-raise the same
-exception. Unresolved result fields are nil; failure remains nil. `exception_class` is only the class-name String.
-Never include exception object/message/backtrace, SQL, ids, Refs, SubjectSets, Tuples, domain objects, raw cache
-keys, or an `exception`/`message` key. Argument coercion, parsing, schema-name checks, and pre-operation argument
-validation happen before instrumentation and publish nothing on failure.
+On a raised `StandardError` during an instrumented operation, publish the event's normal keys plus `exception_class`,
+then re-raise the same exception. Unresolved result fields are nil; failure remains nil. `exception_class` is only
+the class-name String. Never include exception object/message/backtrace, SQL, ids, Refs, SubjectSets, Tuples,
+domain objects, raw cache keys, or an `exception`/`message` key. Argument coercion, parsing, schema-name checks,
+and pre-operation argument validation happen before instrumentation and publish nothing on failure.
 
 #### 4.12 Provider and CLI
 
-**Provider settings and lifecycle.** Register provider source `:authz` in group `:mankai_authz`.
+**Provider settings and lifecycle.** Register provider source `:authz` in group `:mankai_authz`, implementing all
+three `prepare`, `start`, and `stop` hooks (`Mankai/ProviderLifecycle`):
 
 | Setting | Default and accepted value |
 |---|---|
@@ -930,23 +993,32 @@ validation happen before instrumentation and publish nothing on failure.
 | `notifications_key` | `"notifications"`; nonempty String |
 | `clock` | `-> { Time.now.utc }`; callable returning Time |
 
-Validate every setting before registering any component. Resolve `:memory`, then an object implementing the full
-Store contract, then a factory; any other Symbol/String/object, or invalid factory result, raises
-`ConfigurationError` naming `store`. Never substitute memory for invalid configuration. Callable refs are checked
-without invocation. Invalid schema, refs, limits, notifications key, or clock names its setting.
-
-`start` only constructs store, Refs, Limits, instrumenter, and Engine. It performs no store inspection/query,
-migration, connection test, thread, or background work. With `namespace: true`, register relative `engine`,
-`checker`, `writer`, `store`, and `schema`, producing the five `authz.*` keys. App and slice providers remain
-independent. `stop` explicitly returns nil and never closes/disconnects the store or app-owned gateway. Schema,
-refs, limits, and store changes require full application restart; provider restart is not code reloading.
+- **`prepare`** validates `notifications_key` and constructs `@instrumenter` (registering the four `mankai.authz.*`
+  events up front when `target.key?(notifications_key)`, or selecting `Instrumenter::NULL` when absent), with zero
+  store, DB, or thread work. This allows apps and other providers to subscribe to `mankai.authz.*` during
+  `Hanami.prepare` before `start`.
+- **`start`** validates every setting before registering any component (checking `:memory`, then an object
+  implementing the full Store contract, then a factory; any other Symbol/String/object, or invalid factory result,
+  raises `ConfigurationError` naming `store`; never substituting memory for invalid configuration; checking
+  callable refs without invocation; naming invalid settings for schema, refs, limits, notifications key, or clock).
+  `start` only constructs store, `Refs`, `Limits`, `@instrumenter || build_instrumenter`, and `Engine`. It performs
+  no store inspection/query, migration, connection test, thread, or background work, and is retry-safe if a factory
+  raises partway through. With `namespace: true`, it registers relative `engine`, `checker`, `writer`, `store`, and
+  `schema`, producing the five `authz.*` keys.
+- **`stop`** explicitly returns `nil` (idempotent) and never closes/disconnects the store or app-owned gateway.
+  When a slice provider shares the app's store (`config.store = Hanami.app["authz.store"]`), stopping the slice
+  leaves the shared app store intact. App and slice providers remain independent, and booting a subset of slices
+  with `HANAMI_SLICES=<slice>` works cleanly without requiring unloaded slices. Schema, refs, limits, and store
+  changes require full application restart; provider restart is not code reloading.
 
 **Direct CLI discovery.** Core entry requires ignored `cli.rb` only when
 `Hanami::CLI::Commands::App::Command` is already defined. That file directly registers `check`, `expand`,
 `tuples`, `doctor`, `verify`, and `cleanup` with `Hanami::CLI.register "authz"`; it has no mutable installer
 registry and no SQL reference. SQL requires core, then conditionally loads ignored `sql/cli.rb` and directly
 registers `install` under the same prefix. Repeated requires do not duplicate commands. Ordinary runtime requires
-load neither CLI file. Core-only CLI has six commands and reports install as unknown; both gems have seven.
+load neither CLI file. Core-only CLI has six commands and reports install as unknown; both gems have seven. CLI
+commands use a small stream helper (`out`/`stdout` and `err`/`stderr`, falling back to `$stdout`/`$stderr`,
+matching `mankai-sockets/lib/mankai/sockets/cli.rb`) for compatibility with both Hanami 3.0 and 3.1.
 
 Exact syntax:
 
@@ -994,9 +1066,9 @@ Successful output and domain statuses:
 | cleanup | `deleted <n>`; exit 0 including zero |
 | install | Migration path and ``Run `hanami db migrate` to create the table.``; repeated install preserves bytes and exits 0 |
 
-Doctor enumerates the `@api private` `Schema#relation_keys` pairs to include every declared relation; a zero-count declared relation is information, not failure. Clean verify prints no findings and prints
-`deleted 0` only with --fix. Every call path explicitly exits 0, 1, or 2; success goes to stdout and diagnostics
-to stderr.
+Doctor enumerates declared relations (via `Schema#relation_keys`) to include every declared relation; a zero-count
+declared relation is information, not failure. Clean verify prints no findings and prints `deleted 0` only with
+`--fix`. Every call path explicitly exits 0, 1, or 2; success goes to stdout and diagnostics to stderr.
 
 Error classification is complete:
 
@@ -1009,9 +1081,10 @@ Error classification is complete:
 | Expected Writer Failure during verify --fix | Operational error, exit 1; do not claim successful fix |
 | SystemExit, Interrupt, and other non-StandardError exceptions | Not swallowed |
 
-Core achieves this classification without requiring Sequel or SQL constants. Real subprocess smoke uses the
-installed `hanami` executable and built gems for discovery, allowed/denied check, invalid numeric input, and
-idempotent install.
+Core achieves this classification without requiring Sequel or SQL constants. Unit CLI specs run in the Hanami-free
+root bundle with lightweight CLI stubs, while real subprocess smoke tests run through `examples/demo_app` (which
+bundles `hanami` and `hanami-cli`) and against isolated installed gem packages for discovery, allowed/denied check,
+invalid numeric input, and idempotent install.
 
 #### 4.13 Public API
 
@@ -1020,7 +1093,7 @@ Public core API consists only of:
 - `Mankai::Authz`, its version, and every error in 4.2;
 - Schema.define and the Schema query methods in 3.2;
 - values and methods in 4.3;
-- Engine, Checker, Writer, Stores::Memory, Action, Instrumenter (`new`, `NULL`), ProviderSource settings;
+- Engine, Checker, Writer, Stores::Memory, Action, Instrumenter (`EVENTS`, `new`, `instrument`, `NULL`), ProviderSource settings;
 - Testing entry points in 4.14.
 
 Everything else, including Coerce, evaluators, discovery internals, CLI classes, and schema graph internals, is
@@ -1031,7 +1104,10 @@ private API.
 Explicit loading is mandatory:
 
 - `require "mankai/authz/testing"` defines Sandbox, Matchers, and Assertions without requiring RSpec or Minitest.
-- `require "mankai/authz/testing/store_examples"` is the only way to register `"a mankai-authz store"`.
+- `require "mankai/authz/testing/store_examples"` is the only way to register RSpec `"a mankai-authz store"`.
+- `require "mankai/authz/testing/store_contract"` defines `Mankai::Authz::Testing::StoreContract`, a Minitest
+  contract module covering the complete Store contract with zero RSpec dependency (matching `mankai-cache` and
+  `mankai-jobs`, principle 16).
 - Core loads none of these. Child-process specs prove framework independence and no implicit shared-example
   registration.
 
@@ -1102,8 +1178,9 @@ gems/mankai-authz-sql/
   mankai-authz-sql.gemspec .rspec .rubocop.yml LICENSE README.md CHANGELOG.md
   .changie.yaml .changes/header.tpl.md .changes/unreleased/
   lib/mankai-authz-sql.rb
-  lib/mankai/authz/sql.rb                 loader and SQL.store
+  lib/mankai/authz/sql.rb                 loader, hanami_diagnostics ignore, and SQL.store
   lib/mankai/authz/sql/version.rb store.rb rows.rb migration.rb cli.rb
+  lib/mankai/authz/sql/diagnostics.rb hanami_diagnostics.rb
   lib/mankai/authz/sql/templates/create_authz_tuples.rb.erb
   bench/data.rb bench/run.rb              not packaged
   spec/...
@@ -1111,42 +1188,58 @@ gems/mankai-authz-sql/
 
 Exactly this SQL surface is public:
 
-- `Mankai::Authz::SQL` and `.store(gateway: "db.gateway", table: :authz_tuples)`;
+- `Mankai::Authz::SQL` and `.store(gateway: "db.gateway", table: :authz_tuples, logger_key: "logger")`;
 - `SQL::Store.new(db:, table: :authz_tuples)` and the Store contract methods;
 - `SQL::Migration.render(table: :authz_tuples, migration_dsl: "ROM::SQL")`;
 - `SQL::Migration.install(root:, out: $stdout, table: :authz_tuples, now: Time.now.utc)`;
 - `SQL::Migration.apply(db, direction = :up, table: :authz_tuples)`;
 - SQL version plus inherited public errors and values.
 
-`SQL.database`, row conversion, CLI classes, and template internals are private. Store table accepts a Symbol or
-qualified Sequel identifier; Migration table is a validated simple name. Plain Sequel use applies Migration,
-constructs Store, and passes it to Engine without loading Hanami or CLI.
+`SQL.database`, row conversion, CLI classes, diagnostics (`Diagnostics::MissingTables`, `hanami_diagnostics.rb`),
+and template internals are private. `Store.new` strictly validates `table` as a `Symbol` or
+`Sequel::SQL::QualifiedIdentifier` with valid identifier components (raising `ConfigurationError` otherwise);
+`Migration` table is a validated simple name. Plain Sequel use applies Migration, constructs Store, and passes it
+to Engine without loading Hanami or CLI. `mankai-authz-sql.gemspec` declares
+`spec.metadata["hanami_diagnostics"] = "lib/mankai/authz/sql/hanami_diagnostics.rb"` (Zeitwerk-ignored in
+`sql.rb`), registering `Mankai::Authz::SQL::Diagnostics::MissingTables` matching missing `authz_tuples` (or custom
+table) errors across SQLite, PostgreSQL, MySQL, and MariaDB with remediation hints (`hanami authz install`,
+`hanami db migrate`), verified by `spec/unit/mankai/authz/sql/diagnostics_spec.rb` (principle 20).
 
-The factory resolves a container key, ROM gateway, or Sequel::Database and returns a callable that builds Store on
-that exact db/table. SQLite without an after-connect busy handler gets the established warning adapted to authz;
-the connection is never replaced or mutated to hide the missing setting.
+The factory resolves a container key, ROM gateway, or `Sequel::Database` and returns a callable that builds `Store`
+on that exact db/table. On SQLite without an after-connect busy handler, `SQL.store` resolves `logger_key` when
+present in the container and logs a structured warning (`Hanami::UniversalLogger`-compatible kwargs tagged
+`"mankai-authz-sql"` with stdlib `Logger` fallback, or `$stderr.write(...)` when no logger is available — never
+`Kernel#warn`, per `Mankai/NoKernelWarn` and `Mankai/StructuredLogging`, matching live `mankai-cache-sql`); the
+connection is never replaced or mutated to hide the missing setting.
 
 #### 5.2 Table, exact collations and Migration
 
-The template creates big integer primary key `id`; `object_namespace`, `object_key`, `relation`,
-`subject_namespace`, `subject_key`, `subject_relation` (default `""`, not NULL); nullable `expires_at`; and
-non-null `created_at`. Index names derive from table:
+The template creates big integer primary key `id`; four identifier-name columns `object_namespace`, `relation`,
+`subject_namespace`, `subject_relation` (default `""`, not NULL, **`size: 64`**); two key columns `object_key` and
+`subject_key` (not NULL, **`size: 255`**); nullable `expires_at`; and non-null `created_at`. Index names derive
+from table:
 
 - `<table>_key`: unique `(object_namespace,object_key,relation,subject_namespace,subject_key,subject_relation)`;
 - `<table>_by_subject`: `(subject_namespace,subject_key,subject_relation,object_namespace,relation,object_key)`;
 - `<table>_expires_at`: `(expires_at,id)`.
 
-All six text columns compare exactly and use the adapter's byte-exact, no-padding collation:
+Explicit column sizes (`64` for the four strictly ASCII `/\A[a-z][a-z0-9_]{0,63}\z/` name columns and `255` for the
+two key columns) are mandatory: Sequel's default `String` is `VARCHAR(255)`, which under `utf8mb4` would make the
+six-column composite index `6 × 255 × 4 = 6,120 bytes > 3,072 bytes` and fail immediately with `ER_TOO_LONG_KEY`
+on MySQL 8 and MariaDB. On MySQL and MariaDB, using `CHARACTER SET ascii COLLATE ascii_bin` for the four ASCII name
+columns and `CHARACTER SET utf8mb4` with the adapter's byte-exact no-padding collation for `object_key` and
+`subject_key` reduces the composite index key to `(4 × 64 × 1) + (2 × 255 × 4) = 2,296 bytes` (well under 3,072
+bytes even with overhead), while preserving exact byte comparison across every column:
 
 | Adapter | Required selection |
 |---|---|
-| MySQL | `utf8mb4_0900_bin`, table charset `utf8mb4` |
-| MariaDB | `utf8mb4_nopad_bin`, table charset `utf8mb4`; select by calling `mariadb?`, not by treating it as MySQL |
-| PostgreSQL | `COLLATE "C"` |
-| SQLite | `BINARY` |
+| MySQL | `ascii` / `ascii_bin` on the 4 name columns (`size: 64`); `utf8mb4` / `utf8mb4_0900_bin` on `object_key`, `subject_key` (`size: 255`); table charset `utf8mb4` |
+| MariaDB | `ascii` / `ascii_bin` on the 4 name columns (`size: 64`); `utf8mb4` / `utf8mb4_nopad_bin` on `object_key`, `subject_key` (`size: 255`); select via `mariadb?`, never treating MariaDB as MySQL |
+| PostgreSQL | `COLLATE "C"` on all 6 text columns (`size: 64` for names, `size: 255` for keys) |
+| SQLite | `BINARY` on all 6 text columns (`size: 64` for names, `size: 255` for keys) |
 
 MySQL-family DDL also includes `ENGINE=InnoDB` explicitly; server defaults are never relied on. Existing or custom
-MySQL-family tables must satisfy the per-operation InnoDB prerequisite in 5.4.
+MySQL-family tables must satisfy the InnoDB prerequisite in 5.4.
 
 No case-insensitive, locale-dependent, normalizing, or trailing-space-padding collation is permitted. Composed vs
 decomposed, upper/lower case, and trailing-space pairs coexist under unique keys and remain distinct in exact raw
@@ -1154,16 +1247,24 @@ SQL SELECTs and binary ordering. Store-level distinction examples use only valid
 trailing-space fixtures exercise the database collation only; any Store operation that decodes such a malformed row
 raises StorageFormatError instead of returning it.
 
-`render` rejects table names outside `/\A[a-z][a-z0-9_]*\z/` or derived index names over 63 characters with
-ConfigurationError. `install` writes one migration into app root, reports an existing file without replacing it,
-and prints the migration next step. It does not boot a provider or connect. `apply` supports up/down and qualified
-runtime Store tables remain application-owned.
+`render` validates `table` against `/\A[a-z][a-z0-9_]*\z/`, derived index names `<= 63` characters, and
+`migration_dsl` against `ALLOWED_DSLS = %w[ROM::SQL Sequel].freeze` (raising `ConfigurationError` otherwise)
+before ERB rendering, and includes a header comment marking the generated migration as app-owned and editable.
+`install` writes one migration into app root, reports an existing file without replacing it, and prints the
+migration next step. It does not boot a provider or connect. `apply` builds and applies `Sequel.migration` directly
+in Ruby (never calling `eval`, per `Mankai/NoUnsafeEval`, sharing column/collation/index definitions with `render`
+and asserting parity in `migration_spec.rb`), supports up/down, and leaves qualified runtime Store tables
+application-owned.
 
 #### 5.3 Rows, UTC and physical format errors
 
 Validate every input String's encoding before SELECT or mutation; invalid input raises ArgumentError and is never
-scrubbed or repaired. Convert supplied `now`, new `created_at`, and expiry to UTC before binding. Timestamp columns
-represent UTC wall-clock fields, with whole-second expiry precision.
+scrubbed or repaired. Convert supplied `now`, new `created_at`, and expiry to UTC before binding. Because every
+stored `expires_at` has whole-second UTC precision (`E`), floor `now` to whole UTC seconds
+(`Time.at(now.getutc.to_i).utc`) for all SQL expiry predicates (`E > now ⟺ E > floor(now)` and
+`E <= now ⟺ E <= floor(now)`), preventing MySQL/MariaDB `DATETIME(0)` round-up of sub-second `.500+` values and
+SQLite `TEXT` `.000000` suffix format drift. Timestamp columns represent UTC wall-clock fields with consistent
+whole-second formatting on SQLite.
 
 Row conversion accepts String and Time-like driver values and rebuilds calendar fields with `Time.utc(...)` or an
 equivalent zone-independent operation. Never assign `ENV["TZ"]` or Sequel application/database/typecast timezone
@@ -1172,69 +1273,82 @@ value classes.
 
 Physical row decoding is distinct from schema validation. Invalid UTF-8, wrong physical types or required NULLs,
 invalid reference grammar (including leading or trailing whitespace), inconsistent plain/wildcard/set encoding, and
-unparseable timestamps raise public StorageFormatError naming table and primary id. Do not substitute replacement values. A row that decodes to a
-well-formed Tuple is then eligible for `schema.validate_tuple`; its unknown/disallowed schema parts are verify
-findings, not storage corruption. Verify --fix deletes only the latter through Writer.
+unparseable timestamps raise public `StorageFormatError` naming table and primary `id` (preserving any underlying
+parse error as `cause`). On `SELECT DISTINCT` or covering reads (`memberships`, `objects_with`, `subjects`,
+`subject_sets`) that do not select `id` on the hot path, a rare decode failure performs a targeted error-path
+`MIN(id)` query matching the malformed column value(s) before raising `StorageFormatError`. Do not substitute
+replacement values. A row that decodes to a well-formed Tuple is then eligible for `schema.validate_tuple`; its
+unknown/disallowed schema parts are verify findings, not storage corruption. Verify --fix deletes only the latter
+through Writer.
 
 Reconciliation docs require backup, inspection of the identified row, deliberate app-owned SQL repair or deletion,
 and a rerun of read-only verify. Cleanup and verify --fix are not corruption-repair tools.
 
 #### 5.4 Reads, writes, locks and snapshots
 
-SQL implements 4.4 exactly:
+SQL implements 4.4 with **zero `Sequel.lit` calls** (`Mankai/NoSequelLit` — use structured Sequel DSL helpers such
+as `Sequel.function`, `Sequel.case`, `:collate` options, `Sequel[:col]`, and `db.fetch` with bound parameters):
 
-- Live predicates are `(expires_at IS NULL OR expires_at > now)` with bound UTC values; expired:true omits only the
-  live filter. Direct uses one `SELECT 1 ... LIMIT 1` for exact and eligible wildcard alternatives.
+- Live predicates are `(expires_at IS NULL OR expires_at > floored_now)` with bound whole-second UTC values;
+  `expired: true` omits only the live filter. Direct uses one `SELECT 1 ... LIMIT 1` for exact and eligible
+  wildcard alternatives.
 - Normalized subject chunks use one query per at most 500 triples, per-chunk distinct logical results and order,
-  then merge/dedupe/sort/global limit. Empty input performs no tuple SELECT. Objects_with applies binary
-  `object_key > after` before per-chunk and merged limits and never treats after numerically.
-- Read uses numeric primary-key `id > cursor ORDER BY id LIMIT limit+1`. Stats is one grouped query with explicit
-  binary order and conditional live/expired counts.
-- Write deletes by unique key, then upserts in batches of at most 500 inside one transaction. Inserts set UTC now;
-  conflict updates change only expires_at using the excluded/new value, never id or created_at. Inserted count is
-  deduplicated input count.
-- Each delete_all call opens/joins a transaction. Server adapters select matching ids with the complete predicate,
-  `ORDER BY id`, `LIMIT`, and `FOR UPDATE`, then delete by those ids AND the same full predicate. The Writer outer
-  transaction retains locks through the final exhaustion probe. Standalone SQLite uses `BEGIN IMMEDIATE` instead
-  of row locks. Return actual affected rows, guaranteeing selected-equals-deleted.
-- delete_expired selects ids by `expires_at,id` with the expired predicate and limit, locks on servers or uses an
-  immediate SQLite transaction, and deletes by ids AND the same `expires_at IS NOT NULL AND expires_at <= now`
-  guard. A renewal committed before selection or the repeated guard survives; a permanent or later expiry fails the
-  guard. If cleanup locks and deletes first, a later Writer renewal is a new upsert and MAY insert a fresh row with
-  a new insertion position and `created_at`, which survives as the later write. Cleanup never backfills or replaces
-  rows and reports only its own affected deletions.
+  then merge/dedupe/sort/global limit. Empty input performs no tuple SELECT. `objects_with` applies binary
+  `object_key > after` before per-chunk and merged limits and never treats `after` numerically.
+- `read` validates canonical positive decimal cursors; if `cursor.to_i >= (1 << 63) - 1`, it returns an empty
+  `Page` immediately in Ruby without binding an out-of-range integer to `WHERE id > ?` (avoiding
+  `PG::NumericValueOutOfRange` / `RangeError`). Otherwise it runs numeric primary-key
+  `id > cursor ORDER BY id LIMIT limit+1`. `stats` is one grouped query with explicit binary order and conditional
+  `Sequel.case` live/expired counts coerced with `.to_i` (so MySQL/PostgreSQL `BigDecimal` sums become `Integer`).
+- `write` deletes by unique key, then upserts in batches of at most 500 inside one transaction (using Sequel's
+  `on_duplicate_key_update(:expires_at)` on MySQL/MariaDB as in `mankai-cache-sql`, `insert_conflict` on
+  PostgreSQL/SQLite). Inserts set UTC `now`; conflict updates change only `expires_at` using the excluded/new
+  value, never `id` or `created_at`. Inserted count is deduplicated input count.
+- Each `delete_all` call opens/joins a transaction. Server adapters select matching ids with the complete
+  predicate, `ORDER BY id`, `LIMIT`, and `FOR UPDATE`, then delete by those ids AND the same full predicate. The
+  Writer outer transaction retains locks through the final exhaustion probe. Standalone SQLite uses
+  `BEGIN IMMEDIATE` instead of row locks. Return actual affected rows, guaranteeing selected-equals-deleted.
+- `delete_expired` selects ids by `expires_at,id` with the expired predicate (`expires_at IS NOT NULL AND
+  expires_at <= floored_now`) and limit, locks on servers or uses an immediate SQLite transaction, and deletes by
+  ids AND the same guard. A renewal committed before selection or the repeated guard survives; a permanent or later
+  expiry fails the guard. If cleanup locks and deletes first, a later Writer renewal is a new upsert and MAY insert
+  a fresh row with a new insertion position and `created_at`, which survives as the later write. Cleanup never
+  backfills or replaces rows and reports only its own affected deletions.
 
 A store-owned SQLite write transaction, including read-then-write deletes, uses immediate mode. A joined deferred
 SQLite application transaction cannot be upgraded; docs require beginning immediate before its first statement
 when it will mutate authz tuples. Busy errors propagate without hidden retry.
 
-**Storage prerequisites.** Before the first tuple SELECT or mutation in any public Store operation that accesses
-tuples, a MySQL-family Store queries `INFORMATION_SCHEMA.TABLES` with the configured schema and table as bound
-values and requires exactly one row whose engine is `InnoDB`. A missing, ambiguous, or different-engine table raises
-ConfigurationError before tuple access. Probe once per tuple-accessing public operation, with no provider-start
-query, class/global cache, or assumption that a previous operation proved the current table. Documented empty/no-op
-fast paths, including empty normalized subject lists, empty write lists, and conflicting read filters, return before
-both metadata and tuple queries. Metadata probes appear in physical query logs and benchmark accounting, never in
-logical tuple-budget arithmetic.
+**Storage prerequisites.** On MySQL-family adapters, the Store verifies `ENGINE=InnoDB` lazily once per `Store`
+instance (guarded by an instance `Mutex`, never class/global state) before its first tuple-accessing SELECT or
+mutation, querying `INFORMATION_SCHEMA.TABLES` with bound table name and `TABLE_SCHEMA = DATABASE()` for
+unqualified tables (or the explicit bound schema name for qualified `Sequel[:schema][:table]`) and requiring
+exactly one row with `ENGINE = 'InnoDB'`. A missing, ambiguous, or non-InnoDB table raises `ConfigurationError`
+before tuple access (and does not mark the Store verified). Provider start performs no query, and documented
+empty/no-op fast paths (empty normalized subject lists, empty write lists, conflicting read filters, and
+out-of-int64-range cursors) return before both metadata and tuple queries. Metadata probes appear in physical query
+logs and benchmark accounting, never in logical tuple-budget arithmetic.
 
 **Stable snapshots.** Store-owned transactions and joined application transactions use this adapter matrix:
 
 | Adapter | Store-owned snapshot | Joined snapshot proof before the first tuple SELECT |
 |---|---|---|
-| PostgreSQL | `REPEATABLE READ` or `SERIALIZABLE` | `current_setting('transaction_isolation')` is exactly `repeatable read` or `serializable` |
-| MySQL/MariaDB | `REPEATABLE READ` only | Exactly one `INFORMATION_SCHEMA.INNODB_TRX` row with `TRX_MYSQL_THREAD_ID = CONNECTION_ID()` and `TRX_ISOLATION_LEVEL = 'REPEATABLE READ'` |
-| SQLite | Stable read transaction | `PRAGMA read_uncommitted` returns Integer 0 |
+| PostgreSQL | `REPEATABLE READ` or `SERIALIZABLE` | `Sequel.function(:current_setting, "transaction_isolation")` is exactly `repeatable read` or `serializable` |
+| MySQL/MariaDB | `REPEATABLE READ` only | Exactly one `INFORMATION_SCHEMA.INNODB_TRX` row where `Sequel[:TRX_MYSQL_THREAD_ID] => Sequel.function(:CONNECTION_ID)` and `TRX_ISOLATION_LEVEL = 'REPEATABLE READ'` |
+| SQLite | Stable read transaction | `db.fetch("PRAGMA read_uncommitted").single_value` returns Integer 0 |
 
 For MySQL/MariaDB, the InnoDB row must describe the actual open transaction. Session/default variables are not
 proof: one-transaction settings and later session changes can disagree with them. Missing or ambiguous rows,
-transactions that have not yet accessed InnoDB, unsupported transaction metadata, and metadata permission failures
-are unknown and raise SnapshotIsolationError. The app role needs the metadata privilege (normally `PROCESS`) and an
-InnoDB access before a joined authorization snapshot; without them, joined snapshots are unsupported while
-store-owned `REPEATABLE READ` snapshots remain available. Joined `SERIALIZABLE` is rejected, so plain SELECTs never
-become shared-lock reads. For SQLite, both owned and joined snapshots require the zero pragma; enabled or
-undeterminable values raise SnapshotIsolationError without mutating the connection.
+transactions that have not yet accessed InnoDB, unsupported transaction metadata, and metadata access-denied errors
+(strictly MySQL/MariaDB error codes `1227`, `1142`, and `1044` — never broad `Sequel::DatabaseError`, so connection
+drops, timeouts, and network errors propagate unchanged) raise `SnapshotIsolationError` (preserving `cause`). The
+app role needs the metadata privilege (normally `PROCESS`) and an InnoDB access before a joined authorization
+snapshot; without them, joined snapshots are unsupported while store-owned `REPEATABLE READ` snapshots remain
+available. Joined `SERIALIZABLE` is rejected, so plain SELECTs never become shared-lock reads. For SQLite, both
+owned and joined snapshots require the zero pragma; enabled or undeterminable values raise `SnapshotIsolationError`
+without mutating the connection.
 
-Every weak or unknown joined isolation, including `READ COMMITTED`, raises SnapshotIsolationError before an
+Every weak or unknown joined isolation, including `READ COMMITTED`, raises `SnapshotIsolationError` before an
 authorization SELECT. Authorization reads remain ordinary non-locking SELECTs at every accepted level. Never
 borrow, open, or switch to another connection to avoid these checks.
 
@@ -1399,7 +1513,10 @@ Input enumeration order never chooses expiry. Use public values and Writer, not 
 This is a recipe using mankai-cache, not Engine behavior. A Decision key logically contains separate components
 for schema release, persistent tuple version, HMAC-derived subject token, HMAC-derived object token, and permission.
 Canonical subject/object identity is digested with a keyed HMAC; raw personal ids and the secret never appear in
-keys or logs. Cache notifications may expose full keys, so subscribers must avoid sensitive decision-key logging.
+keys or logs. Every README and guide provider snippet reads the HMAC secret and settings from `target["settings"]`
+(`Hanami::Settings` with a `dry-types` minimum-size constraint, never `ENV[...]` inside provider snippets, per
+`DocsAndRepoChecks#check_readme_env_in_providers`). Cache notifications may expose full keys, so subscribers must
+avoid sensitive decision-key logging.
 
 Schema release changes on every deploy affecting schema, refs, limits, or policy semantics even with no tuple
 write. Tuple version is an Integer in the same shared persistent cache, incremented with
@@ -1433,12 +1550,18 @@ Add both path dependencies in `[:default, :cli]` and refresh the demo lockfile. 
 
 - `lib/demo_app/authz_schema.rb` with user, group member, greeting owner/viewer, group grants, explicit public user
   wildcard, edit=owner and view=any(edit,viewer);
-- memory-in-test/SQL-otherwise provider that resolves checker and greeting policy without a database connection or
-  thread in test;
-- explicit greeting Struct mapped in refs, greeting policy, minimal show action/route/escaped view;
+- `config/providers/authz.rb` using `Hanami.env?(:test)` (never `ENV[...]` inside providers, per
+  `Mankai/NoEnvInProviders`) for memory-in-test / SQL-otherwise so checker and greeting policy resolve without a
+  database connection or thread in test;
+- explicit greeting struct at `app/structs/greeting.rb` inheriting from `DemoApp::DB::Struct` (never `Struct.new`)
+  mapped in refs, greeting policy, minimal show action/route/escaped view (and `# auto_register: false` on any
+  base class under `app/*.rb`, per `demo_app_checks.rb`);
 - authz table migration, nullable archived greeting migration, and regenerated reviewed `config/db/structure.sql`;
-- `app/operations/authz/backfill_greetings.rb` constructing real Tuples with `Ref.wildcard("user")` and passing
-  them to write_each, never production wildcard fixture text.
+- `app/operations/authz/backfill_greetings.rb` inheriting from `DemoApp::Operation` (`< Dry::Operation`, composing
+  with `step`, per principle 6) constructing real Tuples with `Ref.wildcard("user")` and passing them to
+  `write_each`, never production wildcard fixture text;
+- real `hanami authz ...` subprocess CLI smoke specs running through `examples/demo_app` (which bundles `hanami`
+  and `hanami-cli`).
 
 Both view and edit deny `:archived`. Show validates `id` as a positive Integer and requires one String `user` query
 id of 1–255 codepoints satisfying reference rules. Reject wildcard, whitespace, controls, `#`, `@`, `:`, malformed
@@ -1462,10 +1585,13 @@ leaves these as explicit owner/CI gates and starts no server.
 
 Repository changes:
 
-- Root Gemfile: both path gems and development/test Hanami CLI dependencies; no per-gem Gemfiles. Refresh root and
-  demo lockfiles.
+- Root `Gemfile`: both path gems only (no `hanami` or `hanami-cli` in the root bundle; no per-gem Gemfiles).
+  Refresh root and demo lockfiles.
 - `Makefile`: add both to `GEMS` and any descriptive gem lists.
 - `tasks/Makefile.lint`: add both package directories to `LINT_PACKAGES`.
+- `tools/principles/checks/docs_and_repo_checks.rb`: add `"mankai-authz"` to `CORE_PLUGGABLE_GEMS`, both gem
+  directories to `RUBOCOP_PACKAGES`, and `"mankai-authz" => ["lib/mankai/authz/instrumenter.rb", "mankai.authz"]`
+  to `EVENT_FILES`.
 - `tasks/Makefile.test`: add `test/authz`, `test/authz-sql` to `.PHONY` and `test/all`; add authz-sql to
   `test/sql-all`; update matrix descriptions; add independent `bench/authz`, not a test/all dependency.
 - `scripts/test-matrix`: include mankai-authz-sql in every SQLite/server loop and retain aggregate failure logs.
@@ -1491,8 +1617,8 @@ Documentation changes:
   completeness, linked from concepts material.
 - `zensical.toml` adds guides, explanation, and both reference pages to navigation.
 - `docs/reference/compatibility.md` records the resulting nine gems and four SQL gems for this change (seven and
-  three at the audited baseline, plus two and one), Hanami 3 provider/CLI support, and authz-sql in the tested
-  database matrix without changing established version-support rules. Do not infer any other repository totals.
+  three at the baseline, plus two and one), Hanami 3 provider/CLI support, and authz-sql in the tested database
+  matrix without changing established version-support rules. Do not infer any other repository totals.
 - `AGENTS.md`, `CONTRIBUTING.md`, and `docs/contributing/development.md` document the resulting gem layout, root
   bundle/worktree conventions, `test/authz`, `test/authz-sql`, four-gem `test/sql-all` and matrix, `bench/authz`,
   demo migration/structure requirements, and docs inputs.
@@ -1509,13 +1635,13 @@ integration tests.
 | references and schema | Exact constructor/parser matrix, UTF-8/US-ASCII and malformed encodings, codepoint boundaries, Unicode whitespace/control, deep input/result immutability, wildcard positions, callable refs, tuple precedence, deterministic Tarjan/SCC edge selection and BFS cycle paths |
 | evaluator | Ordered direct/wildcard/set/from reads, full truth tables, depth-before-cycle/memo/store, max-depth own reads, positive-proof cuts, depth-aware yes/no memo, truncated reads, shared check_many budget and post-exhaustion behavior, programming errors before storage |
 | expander | Every node kind, full static skeleton after depth/budget failures, exact read cap versus list caps and flags, disallowed-row accounting, ordered data, exact to_h key order and to_text suffixes |
-| lookuper | Fresh per-candidate memo/full budget including standalone :limit agreement, normalized wildcard triples and chunk counts, per-chunk distinct/order/global merge limit, identity candidates, deterministic semi-naive SCC and confirmation rounds, safe-prefix cuts, after eligibility/memo key, sentinel/frontier handling, every stop/cursor/completeness case including unchanged original cursor and terminal incomplete |
+| lookuper | Fresh per-candidate memo/full budget including standalone :limit agreement, normalized wildcard triples and chunk counts, per-chunk distinct/order/global merge limit, identity candidates, deterministic semi-naive SCC and confirmation rounds, safe-prefix cuts, after eligibility/memo key (including outer `from` read), sentinel/frontier handling, every stop/cursor/completeness case including unchanged original cursor and terminal incomplete |
 | Writer | Raw-count/parse/schema/expiry/conflict precedence, duplicate-last validation, sorted atomic writes, stable upserts, lazy backfill and joined partial-commit semantics, whole delete_all transaction and exhaustion probe, guarded cleanup, one clock/event and no internal retry |
-| Store shared examples | All argument failures before empty returns, concrete empty values, exact subject/read filters, expiry, binary order, normalized chunks, canonical cursors including huge values, stable upsert position, delete batches, snapshot/transaction block values, Queue/latch concurrency |
+| Store contracts | RSpec `store_examples.rb` and Minitest `store_contract.rb`: all argument failures before empty returns, concrete empty values, exact subject/read filters, expiry, binary order, normalized chunks, canonical cursors including huge values, stable upsert position, delete batches, snapshot/transaction block values, Queue/latch concurrency |
 | Memory | Reentrant Monitor over every public operation, no half writes, explicit no-rollback behavior |
-| SQL | Shared contract plus raw distinction pairs, all collations, UTC String/Time drivers without global changes, immediate writes, repeated delete predicates/guards, stable same-connection isolation checks and one-connection pool, storage corruption table/id, adapter-labelled locks/MVCC/EXPLAIN |
-| provider/action/observability | Every setting boundary and invalid factory/store, five keys with no boot storage work, independent slices, explicit no-op stop, Engine validation/readers, action argument/halt behavior, exact success/failure/exception event key sets and id-free values |
-| CLI/testing/loading | Direct discovery in both require orders and core-only unknown install, exact options/stdout/stderr/SystemExit matrix, one-snapshot raw reads and multi-page exports/verify, corruption abort barriers, real executable smoke, child-process testing load boundaries, Sandbox/matchers/assertions/shared examples |
+| SQL | Shared RSpec + Minitest contracts plus raw distinction pairs, all collations/sizes, UTC String/Time drivers without global changes, floored UTC `now` predicates, immediate writes, repeated delete predicates/guards, stable same-connection isolation checks and one-connection pool, storage corruption table/id (including `DISTINCT` `MIN(id)` path), `Hanami::Diagnostics::MissingTables` unit spec, adapter-labelled locks/MVCC/EXPLAIN |
+| provider/action/observability | Every setting boundary and invalid factory/store, `prepare` event registration, five keys with no boot storage work, independent & shared-store slices, `HANAMI_SLICES` partial boot, explicit no-op stop, Engine validation/readers, action argument/halt behavior, exact success/failure/exception event key sets and id-free values |
+| CLI/testing/loading | Direct discovery in both require orders and core-only unknown install, exact options/stdout/stderr/SystemExit matrix, one-snapshot raw reads and multi-page exports/verify, corruption abort barriers, real executable smoke in demo/isolated install, child-process testing load boundaries, `loading_spec.rb` (`gem_loader.eager_load(force: true)`), Sandbox/matchers/assertions/shared examples/Minitest contract |
 | documentation recipes | Executable cache key/release/version/TTL and missed-invalidation examples, deterministic rename merge, backfill drift examples, demo request/backfill isolation |
 
 Local gates cover memory and SQLite. Owner/CI runs every real server adapter/isolation/collation/lock/MVCC/query-plan
@@ -1524,10 +1650,10 @@ cell and the migrated PostgreSQL demo; no local skipped test is relabelled as se
 ### 10. Code smells to avoid
 
 - Keep schema building, graph validation, evaluation, expansion, discovery, storage conversion, and CLI adapters in
-  small components that satisfy the pinned RuboCop configuration. Allow only two scoped disable comments:
-  `Lint/RescueException` in `instrumenter.rb` solely to publish before re-raising the original exception, and
-  `Security/Eval` in `Migration.apply` solely to evaluate the migration source generated by this gem. Scope each to
-  the smallest possible line or block; every other offense requires refactoring, not another disable.
+  small components that satisfy the pinned RuboCop configuration and all 27 `Mankai/*` cops with **zero**
+  `# rubocop:disable` comments (neither `Lint/RescueException` in `instrumenter.rb` nor `Security/Eval` in
+  `Migration.apply` is needed under the designs in 4.11 and 5.2). Every offense requires refactoring, not a
+  disable.
 - Pass Ref/SubjectSet/Tuple/Limits/Evaluation values rather than primitive argument clusters. Keep text and domain
   objects at Coerce and SQL rows at the storage decoder.
 - Centralize expiry predicates per store, SQL row conversion, budget arithmetic, normalized subject triples, and
@@ -1542,28 +1668,31 @@ cell and the migrated PostgreSQL demo; no local skipped test is relabelled as se
 
 Run focused specs and lint after each step; do not layer new work on failures.
 
-1. Scaffold both gems with current contributor/changie conventions, root and demo dependency wiring, build/test/lint
-   targets, and direct conditional loading.
-2. Implement immutable values, Coerce/refs, Limits, errors, and schema builder/validator/deterministic graph.
-3. Implement Store contract shared examples and synchronized Memory store.
+1. Scaffold both gems with current contributor/changie conventions, root and demo dependency wiring,
+   `tools/principles/` registry entries, build/test/lint targets, and direct conditional loading.
+2. Implement immutable `Data.define` values, Coerce/refs, Limits, errors, and schema builder/validator/deterministic
+   graph.
+3. Implement RSpec `store_examples.rb`, Minitest `store_contract.rb`, and synchronized Memory store.
 4. Implement check budget/evaluation and expander; then lookup normalized discovery, SCC fixpoint, independent final
    checks, and cursor state machine.
-5. Implement Instrumenter, Checker, Writer, Engine, Action, provider, and opt-in testing helpers.
+5. Implement Instrumenter, Checker, Writer, Engine, Action, provider (`prepare`/`start`/`stop`), and opt-in testing
+   helpers.
 6. Implement direct core CLI commands and their snapshot/error/exit behavior.
-7. Implement SQL Migration, UTC rows, Store reads/writes/locks/snapshot isolation, direct install, and adapter-aware
-   specs.
+7. Implement SQL Migration (no-`eval`), `Hanami::Diagnostics`, UTC rows, Store reads/writes/locks/snapshot
+   isolation, direct install, and adapter-aware specs.
 8. Implement deterministic benchmark and bench target.
 9. Complete READMEs, life cycle recipes, docs/navigation/compatibility/contributor wiring, demo and request/backfill
-   specs.
+   specs, and real CLI smoke tests.
 10. Run package/CLI/local gates, record explicit owner/CI server and demo gates, and address all findings.
 
 ### 12. Verification commands and release gates
 
-Run local commands from the `add-mankai-authz` worktree root:
+Run local commands from the repository/worktree root:
 
 ```bash
 openspec validate --all --strict
-make lint/all
+make lint/all                                     # RuboCop, all Mankai/* cops, principles-check.rb, ShellCheck
+make test/principles
 scripts/changelog-check origin/<actual-pr-base>   # full history available
 make test/all                                     # three consecutive passing runs
 make build PKG_DIR=<scratch-directory>
@@ -1571,17 +1700,15 @@ make bench/authz                                  # once on SQLite; retain compa
 make docs/build                                   # strict
 ```
 
-The owner-supplied Mankai handoff is the authoritative source for the excluded-name list (section 2, rule 5) and
-attribution prohibitions (section 2, rules 1–2). If that handoff is unavailable, stop and ask the owner rather than
-inventing a list. Extract its patterns into an untracked scratch file outside the change artifacts, then search only
-files introduced or changed by this change for those patterns and the documented attribution markers. Do not copy
-the excluded literals into new artifacts or rewrite pre-existing documentation. Review every hit; completion
-requires no unreviewed matches.
+Verify that new code, comments, and docs follow repository naming and attribution standards (no competing-framework
+names or AI attribution markers), without rewriting pre-existing documentation.
 
-After `make build`, inspect both gem packages for licenses, READMEs, provider/CLI entry points, testing helpers and
-SQL template, and confirm bench is absent. Install both into an isolated gem location and, without source-tree
-paths, require and Zeitwerk eager-load core and SQL. Run the real Hanami CLI smoke against those built/installed
-gems: core-only and combined discovery, allowed/denied checks, malformed numeric status, and install twice.
+After `make build`, inspect both gem packages for licenses, READMEs, generated CHANGELOGs, provider/CLI/diagnostics
+entry points, testing helpers (`testing.rb`, `store_examples.rb`, `store_contract.rb`), and SQL template, and
+confirm `bench/` and `spec/` are absent. Install both into an isolated gem location and, without source-tree
+paths, require and Zeitwerk eager-load core and SQL. Run real Hanami CLI smoke against those built/installed gems
+(using `examples/demo_app`'s Hanami bundle or an isolated Hanami CLI bundle): core-only and combined discovery,
+allowed/denied checks, malformed numeric status, and install twice.
 
 Local verification uses SQLite only and must not invoke `db/up` or provision a server. Owner or CI additionally
 runs the full four-SQL-gem matrix on SQLite and every configured PostgreSQL/MySQL/MariaDB version, all real adapter
@@ -1590,33 +1717,40 @@ release gates, not silent skips.
 
 ### 13. Report back
 
-Report files added/changed by area; per-suite test counts and the three full-suite results; lint, OpenSpec,
-changelog and strict docs results; package contents/install/eager-load and real CLI smoke results; the complete
-comparative benchmark table and metadata; and each owner/CI matrix/demo gate with its result or explicit pending
-owner. List any deviation from a delta with rationale. Do not invent totals for unaudited repository state.
+Report files added/changed by area; per-suite test counts and the three full-suite results; lint, principles-check,
+OpenSpec, changelog and strict docs results; package contents/install/eager-load and real CLI smoke results; the
+complete comparative benchmark table and metadata; and each owner/CI matrix/demo gate with its result or explicit
+pending owner. List any deviation from a delta with rationale. Do not invent totals for unaudited repository state.
 
 ### 14. Definition of done
 
 - [ ] Every rule in the 13 deltas has an implementation and a focused test home, with no duplicate competing
       algorithm.
-- [ ] References and schemas are deeply immutable, encoding is exact, and wildcard acceptance matches the matrix.
+- [ ] References and schemas are deeply immutable `Data.define` values, encoding is exact, and wildcard acceptance
+      matches the matrix.
 - [ ] Check, expand, and lookup implement their single normative algorithms, including depth/cycle/memo/budget
       ordering, static expansion skeletons, independent lookup checks, and explicit stop/cursor/completeness rules.
-- [ ] Every nonempty public read uses one clock and stable snapshot; the documented empty `check_many` fast path uses neither, and weak/unknown joined SQL isolation raises before an
-      authorization read on the same connection.
+- [ ] Every nonempty public read uses one clock and stable snapshot; the documented empty `check_many` fast path
+      uses neither, and weak/unknown joined SQL isolation raises before an authorization read on the same
+      connection.
 - [ ] Writes are validated and atomic at their documented boundaries; bulk deletion is one outer transaction,
       cleanup is guarded, upserts preserve identity, and no database error is internally retried.
-- [ ] Physical corruption raises StorageFormatError with table/id and is never auto-deleted; well-formed schema
+- [ ] Physical corruption raises `StorageFormatError` with table/id and is never auto-deleted; well-formed schema
       drift follows verify/Writer behavior.
-- [ ] Provider boot is cheap and validated, stop releases no app resource, direct CLI discovery works in either
-      require order, and every CLI branch has exact output and explicit status.
-- [ ] Event key sets and counts are exact and contain no object/subject ids or sensitive exception content.
-- [ ] Testing helpers are packaged and opt-in; shared Store and concurrency examples are deterministic without
-      sleeps.
+- [ ] Provider implements `prepare`, `start`, and `stop` cleanly; boot is cheap, validated, and retry-safe; stop
+      releases no app/shared resource; direct CLI discovery works in either require order; and every CLI branch has
+      exact output and explicit status.
+- [ ] `mankai-authz-sql` wires `Hanami::Diagnostics::MissingTables` with unit specs and Zeitwerk ignore.
+- [ ] Event key sets and counts are exact and contain no object/subject ids or sensitive exception content; READMEs
+      match `EVENTS` 1:1.
+- [ ] Testing helpers (`testing.rb`, RSpec `store_examples.rb`, Minitest `store_contract.rb`) are packaged and
+      opt-in; `loading_spec.rb` eager-loads both gems; shared Store and concurrency examples are deterministic
+      without sleeps.
 - [ ] READMEs, adoption/drift/rename/cache guidance, docs/navigation/compatibility/contributor files, demo and
       benchmark are complete.
-- [ ] Local lint, OpenSpec, changelog, three full suites, package install/eager-load, real CLI, SQLite benchmark,
-      and strict docs gates pass. Owner/CI full matrix and migrated PostgreSQL demo are passed or explicitly
-      recorded as pending release gates.
-- [ ] Both changie configurations/fragments and both lockfiles are updated; generated changelogs are not hand-
-      edited, `openspec/config.yaml` is unchanged, and all work remains uncommitted in `add-mankai-authz`.
+- [ ] Local `make lint/all`, `make test/principles`, OpenSpec validation, changelog check, three full test runs,
+      package install/eager-load, real CLI smoke, SQLite benchmark, and strict docs gates pass. Owner/CI full
+      matrix and migrated PostgreSQL demo are passed or explicitly recorded as pending release gates.
+- [ ] Both changie configurations (`2006-01-02` date format) and fragments, `tools/principles/` registry entries,
+      and both lockfiles are updated; generated changelogs are not hand-edited and `openspec/config.yaml` is
+      unchanged.

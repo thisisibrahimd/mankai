@@ -12,9 +12,11 @@ service to run and a second database to keep in sync.
 - Add `gems/mankai-authz`: a Ruby schema language for namespaces, relations and permissions (`any`, `all`,
   `but_not`, `from`); relation tuples as value objects; an engine with `check`, `check_many`, `expand` and
   paged `lookup_objects`; a validating Writer; an in-memory store; a public `Engine`; a dry-system provider;
-  an action helper; Hanami CLI commands; test helpers; dry-monitor events.
+  an action helper; Hanami CLI commands; opt-in test helpers (Sandbox, RSpec matchers, Minitest assertions,
+  RSpec shared store examples, and a Minitest store contract); dry-monitor events.
 - Add `gems/mankai-authz-sql`: a Sequel store keeping tuples in one table of the app's own database
-  (SQLite, PostgreSQL, MySQL, MariaDB), its migration and `hanami authz install`, and a benchmark script.
+  (SQLite, PostgreSQL, MySQL, MariaDB), its migration, `Hanami::Diagnostics` missing-table integration,
+  `hanami authz install`, and a benchmark script.
 - Domain objects can be passed directly through an explicit `refs` map in the provider.
 - Safety by default: an allow requires a genuine positive path; depth limits, budgets, truncated reads,
   store errors and tuples the current schema no longer allows never manufacture one. Data-cycle cuts are
@@ -40,25 +42,25 @@ service to run and a second database to keep in sync.
 - `authz/lookup`: listing the objects of a namespace a subject has a permission on, with paging.
 - `authz/writes`: writing, deleting and expiring relation tuples with validation and transactions.
 - `authz/stores`: the store contract, its snapshot and transaction semantics, and the memory store.
-- `authz/sql-store`: keeping tuples in a SQL table, its migration and install command.
+- `authz/sql-store`: keeping tuples in a SQL table, its migration, diagnostics, and install command.
 - `authz/hanami-integration`: the Engine, provider, action helper and CLI commands.
 - `authz/observability`: events on the notifications bus.
-- `authz/testing`: the Sandbox, matchers, assertions and shared store examples.
+- `authz/testing`: the Sandbox, matchers, assertions, RSpec shared store examples, and Minitest store contract.
 - `authz/benchmark`: a repeatable measurement of query counts and timings.
 - `authz/documentation`: the READMEs, including the life cycle, multi-tenant and caching recipes.
-
-### Modified Capabilities
 
 ## Impact
 
 - New: `gems/mankai-authz`, `gems/mankai-authz-sql`, and `openspec/changes/add-mankai-authz/`.
 - Changed: root `Gemfile` and `Gemfile.lock`, `Makefile` (`GEMS`), `tasks/Makefile.lint`
   (`LINT_PACKAGES`), `tasks/Makefile.test` (`test/authz`, `test/authz-sql`, `test/sql-all`, `bench/authz`),
-  `scripts/test-matrix`, `.github/workflows/db-matrix.yml`, root `README.md`, `AGENTS.md`, the docs site and
-  `zensical.toml`, and `examples/demo_app` (bundle lockfile, schema, provider, policy, route, action, view,
-  migrations and backfill operation).
-- Dependencies: dry-system, dry-monads, zeitwerk; sequel for the SQL gem. Hanami and hanami-cli are
-  development/test-only dependencies. No new services.
+  `tools/principles/checks/docs_and_repo_checks.rb`, `scripts/test-matrix`, `.github/workflows/db-matrix.yml`,
+  root `README.md`, `AGENTS.md`, the docs site and `zensical.toml`, and `examples/demo_app` (bundle lockfile,
+  schema, provider, policy, route, action, view, migrations, backfill operation, and real Hanami CLI smoke).
+- Dependencies: `mankai-authz` depends on `dry-system`, `dry-monads`, and `zeitwerk`; `mankai-authz-sql`
+  depends on `mankai-authz` (`~> 0.1.0`), `sequel`, and `zeitwerk`. Neither `hanami` nor `hanami-cli` is added
+  to the root `Gemfile`, preserving standalone Hanami-free unit test execution for every gem (principle 12);
+  real `hanami authz` CLI smoke tests run through `examples/demo_app` (which bundles Hanami 3). No new services.
 - Apps adopting it add one table to their database and must use ids that are unique within each namespace
   across all tenants. Authorization reads that join an app transaction require stable-snapshot isolation.
 - Local verification uses SQLite only. PostgreSQL, MySQL, MariaDB and the demo app require the owner or CI;

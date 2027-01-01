@@ -7,20 +7,20 @@ Define the opt-in testing helpers apps use to test their schema and policies: a 
 ## ADDED Requirements
 
 ### Requirement: Opt-in loading without framework coupling
-Testing helpers and shared examples SHALL load only through explicit requires and MUST work for Minitest without loading RSpec.
+Testing helpers, RSpec shared examples, and the Minitest store contract SHALL load only through explicit requires and MUST work for Minitest without loading RSpec.
 
 #### Scenario: Loading contract
-- **WHEN** core, testing helpers or shared examples are required in separate child processes
+- **WHEN** core, testing helpers, shared examples, or Minitest store contract are required in separate child processes
 - **THEN** these framework and loader boundaries apply:
-`require "mankai/authz"` MUST NOT load `Mankai::Authz::Testing`, RSpec, Minitest or the shared examples. `require "mankai/authz/testing"` SHALL define Sandbox, Matchers and Assertions without requiring or referencing an autoload that loads RSpec or Minitest. A Minitest application MUST be able to require the testing entry point while `RSpec` is undefined, require `minitest/autorun` itself, and use Assertions. `require "mankai/authz/testing/store_examples"` is the only supported way to register `"a mankai-authz store"`; it is loaded by the including store's RSpec setup, not by the core or testing entry points. Loader and child-process specs MUST prove these boundaries rather than infer them from constants already loaded in the parent process.
+`require "mankai/authz"` MUST NOT load `Mankai::Authz::Testing`, RSpec, Minitest, the shared examples, or the store contract. `require "mankai/authz/testing"` SHALL define Sandbox, Matchers and Assertions without requiring or referencing an autoload that loads RSpec or Minitest. A Minitest application MUST be able to require the testing entry point (and `mankai/authz/testing/store_contract`) while `RSpec` is undefined, require `minitest/autorun` itself, and use Assertions or `Testing::StoreContract`. `require "mankai/authz/testing/store_examples"` is the only supported way to register `"a mankai-authz store"`; it is loaded by the including store's RSpec setup, not by the core or testing entry points. Loader and child-process specs MUST prove these boundaries rather than infer them from constants already loaded in the parent process.
 
 #### Scenario: Core require in a child process
 - **WHEN** a fresh Ruby child process requires only `mankai/authz`
 - **THEN** `Mankai::Authz::Testing` and `RSpec` remain undefined and the shared example name is not registered
 
 #### Scenario: Minitest without RSpec
-- **WHEN** a fresh child process requires `mankai/authz/testing` while RSpec is not loaded, then requires Minitest and runs Assertions
-- **THEN** loading and the assertions succeed without any RSpec constant or matcher DSL
+- **WHEN** a fresh child process requires `mankai/authz/testing` and `mankai/authz/testing/store_contract` while RSpec is not loaded, then requires Minitest and runs Assertions and `StoreContract`
+- **THEN** loading, assertions, and the store contract succeed without any RSpec constant or matcher DSL
 
 #### Scenario: Explicit shared example loading
 - **WHEN** an RSpec suite requires `mankai/authz/testing/store_examples` and runs `it_behaves_like "a mankai-authz store"`
@@ -105,16 +105,16 @@ The opt-in RSpec matchers SHALL execute real checks and explain failed expectati
 - **WHEN** `assert_permitted` fails with `deny(:archived)` and `refute_permitted` fails with an allowed Decision
 - **THEN** each failure message contains the actual reason, requested values and expanded tree, with no RSpec constant loaded
 
-### Requirement: Shared store examples interface
-The explicitly loaded shared examples SHALL exercise the Store contract through the documented host-spec interface without backend-specific assumptions.
+### Requirement: Shared store examples and Minitest contract interface
+The explicitly loaded RSpec shared examples (`mankai/authz/testing/store_examples`) and Minitest store contract module (`mankai/authz/testing/store_contract`, `Mankai::Authz::Testing::StoreContract`) SHALL exercise the Store contract through the documented host-spec interface without backend-specific assumptions.
 
 #### Scenario: Shared example contract
-- **WHEN** a memory, SQL or third-party store includes the shared examples
+- **WHEN** a memory, SQL or third-party store includes the RSpec shared examples or Minitest `StoreContract`
 - **THEN** this coverage, fixture and concurrency contract applies:
-The explicitly required shared examples SHALL exercise the complete Store contract from `authz/stores`: expiry with a fake clock, atomic deletes-first writes, duplicate and no-op counts, `delete_all` matching and batching, every `read` filter and cursor, stats, `objects_with` after-cursors and order, and a stable snapshot during a concurrent write. The including spec defines `let(:store)` as a fresh empty store and `let(:new_store)` as a lambda returning another handle to the same storage. Examples assert database-independent results only and leave backend-specific malformed persisted rows to that backend's storage specs.
+The explicitly required RSpec shared examples and Minitest `StoreContract` SHALL exercise the complete Store contract from `authz/stores`: expiry with a fake clock, atomic deletes-first writes, duplicate and no-op counts, `delete_all` matching and batching, every `read` filter and cursor, stats, `objects_with` after-cursors and order, and a stable snapshot during a concurrent write. The including suite defines `store` as a fresh empty store and `new_store` as a lambda returning another handle to the same storage. Examples assert database-independent results only and leave backend-specific malformed persisted rows to that backend's storage specs.
 
 #### Scenario: Third-party store contract
-- **WHEN** an app's store suite defines `store` and `new_store` and includes the shared examples after the explicit require
+- **WHEN** an app's store suite defines `store` and `new_store` and includes the RSpec shared examples or Minitest `StoreContract` after the explicit require
 - **THEN** every contract area above runs against that store without loading the Sandbox or matcher helpers implicitly
 
 #### Scenario: Concurrent snapshot shape

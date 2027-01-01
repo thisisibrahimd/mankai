@@ -148,30 +148,30 @@ After exhaustion, every required read SHALL yield unknown without querying. An i
 - **THEN** alice is denied `view` with `:limit`, never allowed
 
 ### Requirement: Current schema filters stored tuples
-Exact and wildcard direct reads SHALL be separate and issued only when allowed. Subject-set subjects are queried exactly only when their `ns#rel` is allowed. Ignore disallowed stored tuples without following or raising. Disallowed rows returned by a broader row read still consume budget, but the evaluator must not issue a read already known to be disallowed.
+Direct reads SHALL match only the subject forms declared for the relation on the current schema: for an ordinary `Ref` subject, when both exact (`ns`) and wildcard (`ns:*`) are declared, issue one `direct?(o, r, s, now, wildcard: true)` read; when only exact is declared, issue `direct?(o, r, s, now, wildcard: false)`; when only wildcard is declared, issue `direct?(o, r, Ref.wildcard(s.namespace), now, wildcard: false)`; when neither is declared, issue no `direct?` read. Subject-set subjects are queried with `direct?(o, r, s, now, wildcard: false)` only when their `ns#rel` is allowed. `store.subject_sets(o, r, now)` SHALL be skipped when the relation declares no `ns#rel` subject type. Ignore disallowed stored tuples without following or raising. Disallowed rows returned by a broader row read still consume budget, but the evaluator must not issue a read already known to be disallowed.
 
 #### Scenario: Removed wildcard
 - **WHEN** a stored viewer wildcard is no longer declared
-- **THEN** it is not queried and cannot grant view
+- **THEN** `direct?` runs with `wildcard: false`, the wildcard tuple is not matched, and it cannot grant view
 
 #### Scenario: Plain subject removed but wildcard kept
 - **WHEN** subjects change from `["user", "user:*"]` to `["user:*"]` and only alice's exact tuple remains
-- **THEN** alice is denied because that exact tuple is not queried
+- **THEN** alice is denied because `direct?` queries only `Ref.wildcard("user")` with `wildcard: false` and never matches alice's exact tuple
 
 #### Scenario: Renamed subject-set relation
 - **WHEN** a stored subject set names a removed relation
 - **THEN** it is ignored without raising
 
 ### Requirement: check_many preserves first occurrence and shares state
-`check_many` SHALL deduplicate objects by exact `Ref` equality, keeping first occurrences, and return a `Ref`-keyed Hash in that order. All objects must share one namespace. Nonempty input shares one clock reading, snapshot, memo and budget. Empty input validates subject coercion and permission-name syntax, skips namespace-local resolution, and returns `{}` without clock, snapshot or store access.
+`check_many` SHALL deduplicate objects by exact `Ref` equality, keeping first occurrences, and return a `Ref`-keyed Hash in that order. All objects must share one namespace. Nonempty input shares one clock reading, snapshot, memo and budget. Empty input validates subject coercion (including subject namespace existence and that any `SubjectSet` names a declared relation rather than a permission) and permission-name syntax, skips only object-namespace-local permission resolution, and returns `{}` without clock, snapshot or store access.
 
 #### Scenario: Duplicates preserve first occurrence
 - **WHEN** objects are `[document:2, document:1, document:2]`
 - **THEN** the result has two entries ordered `document:2`, `document:1` and evaluates the duplicate once
 
 #### Scenario: Empty input
-- **WHEN** objects is empty after valid subject coercion and permission-name syntax validation
-- **THEN** the result is `{}`, namespace-local permission resolution is skipped, no clock or snapshot is read, no store query runs, and the check event uses `namespace: ""`, the normalized permission String, and zero aggregates
+- **WHEN** objects is empty after valid subject coercion (including declared subject namespace and relation checks) and permission-name syntax validation
+- **THEN** the result is `{}`, object-namespace-local permission resolution is skipped, no clock or snapshot is read, no store query runs, and the check event uses `namespace: ""`, the normalized permission String, and zero aggregates
 
 #### Scenario: Mixed namespaces
 - **WHEN** objects contains a document and folder

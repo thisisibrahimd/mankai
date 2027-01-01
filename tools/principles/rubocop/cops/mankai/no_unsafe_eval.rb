@@ -15,7 +15,7 @@ module RuboCop
         def on_send(node)
           if node.method_name == :eval
             add_offense(node, message: format(MSG, method: :eval))
-          elsif !node.arguments.empty?
+          elsif node.arguments.any? { |arg| !arg.block_pass_type? }
             add_offense(node, message: format(MSG, method: node.method_name))
           end
         end

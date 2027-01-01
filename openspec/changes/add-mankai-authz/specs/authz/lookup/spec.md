@@ -90,7 +90,7 @@ Candidate reads SHALL use design §3.5’s N+1/frontier rules and two-limit budg
 - **THEN** `next_after` for the frontier stop is `"100"`, not `"101"`, and `"101"` is checked on the following page
 
 ### Requirement: Cursor validation and after pushdown are position-sensitive
-`after` SHALL be nil or a String valid as an ordinary non-wildcard Ref id; the object need not exist. Malformed or non-String values raise `InvalidRefError` before snapshot or store access. Apply design §3.5, “After pushdown and retained frontier”: eligibility is positional, never crosses `from` or namespaces, and is disabled for recursive targets. Memo keys include after mode even when nil; the final `id > after` filter always applies independently.
+`after` SHALL be nil or a String valid as an ordinary non-wildcard Ref id; the object need not exist. Malformed or non-String values raise `InvalidRefError` before snapshot or store access. Apply design §3.5, “After pushdown and retained frontier”: eligibility is positional, never crosses `from` or namespaces, and is disabled for recursive targets. Specifically, for a non-recursive `from(r, n)` in an after-eligible position, the inner target discovery of `n` crosses `from` and is never after-eligible, while the outer relation read `objects_with(target_namespace, r, discovered_target_refs)` directly produces target ids and is after-eligible. Memo keys include after mode even when nil; the final `id > after` filter always applies independently.
 
 #### Scenario: Malformed cursor touches no store
 - **WHEN** lookup is called with `after: "*"` or `after: "bad:id"`
@@ -106,14 +106,14 @@ Candidate reads SHALL use design §3.5’s N+1/frontier rules and two-limit budg
 
 #### Scenario: One name needs both after modes
 - **WHEN** `document.view = any(:owner, from(:parent_doc, :owner))`, `document:1#owner@user:alice` and `document:5#parent_doc@document:1` exist, and lookup is called with `after: "3"`
-- **THEN** the direct target `owner` read is after-eligible, the `from`-source `owner` read is not, their discovery memo entries differ by the after-applied flag, and the lookup returns `["5"]` rather than losing the source candidate `"1"`
+- **THEN** the direct target `owner` read and the outer `parent_doc` read are after-eligible, the inner `from`-source `owner` read is not, their discovery memo entries differ by the after-applied flag, and the lookup returns `["5"]` rather than losing the source candidate `"1"`
 
 #### Scenario: After never crosses an intermediate namespace
 - **WHEN** a document target reaches folder candidates through `from` and a folder id greater than the document cursor could otherwise be pushed into the folder read
 - **THEN** that folder read receives no document `after` predicate, because id ordering in one namespace cannot bound ids in another
 
 ### Requirement: Candidate propagation uses only over-approximating expression positions
-Discovery SHALL traverse only candidate-producing positions in design §3.5: relation reads, Symbols, every `any`, first `all`, `but_not` base, and eligible `from(r,n)` (target `n`, then objects pointing through `r`). Other `all` operands and exclusions contribute no candidates or discovery work. This restricts discovery only; each final check evaluates every operand with normal three-valued semantics.
+Discovery SHALL traverse only candidate-producing positions in design §3.5: relation reads, Symbols, every `any`, first `all`, `but_not` base, and eligible `from(r,n)` (target `n`, then objects pointing through `r`). For relation reads, discovery filters `reachable_subjects` through `schema.allows_subject?(ns, rel, subj)` before calling `objects_with`, and adds `Ref.wildcard(subject.namespace)` only when allowed by the schema for that relation. Other `all` operands and exclusions contribute no candidates or discovery work. This restricts discovery only; each final check evaluates every operand with normal three-valued semantics.
 
 #### Scenario: Recursive from in a check-only operand
 - **WHEN** `folder.view = any(:viewer, from(:parent, :view))`, `document.edit = all(:owner, from(:parent, :view))`, document 1 has both an owner tuple for alice and a readable parent folder, and document 2 has only the readable parent folder

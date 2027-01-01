@@ -195,9 +195,9 @@ The SQL README SHALL document its complete public and operational surface, and t
 #### Scenario: SQL and demo integration contract
 - **WHEN** the SQL documentation and demo diff are inspected
 - **THEN** this documentation, dependency, migration and backfill contract applies:
-The SQL README SHALL cover the exact public SQL API, both requires and CLI groups, `hanami authz install [--table=NAME]` followed by `hanami db migrate`, provider config, why the table lives in the app database, snapshots and their BEGIN/COMMIT cost, SQLite busy handling, indexes, byte collations, UTC whole-second expiry, cleanup scheduling, one table per schema, qualified tables and large-table migrations. It MUST say that install only writes an idempotent migration and neither starts a provider nor connects to the database.
+The SQL README SHALL cover the exact public SQL API (including `SQL.store(..., logger_key: "logger")`), `Hanami::Diagnostics::MissingTables` integration, both requires and CLI groups, `hanami authz install [--table=NAME]` followed by `hanami db migrate`, provider config (reading secrets from `target["settings"]`, never `ENV[...]`), why the table lives in the app database, snapshots and their BEGIN/COMMIT cost, MySQL `INNODB_TRX` `PROCESS` privilege and first-InnoDB-statement caveats, per-`Store`-instance MySQL InnoDB table probing (`TABLE_SCHEMA = DATABASE()`), structured SQLite warning (never `Kernel#warn`), SQLite busy handling, `size: 64`/`255` columns and `ascii_bin` / `utf8mb4_*_bin` byte collations, indexes, floored UTC whole-second expiry, cleanup scheduling, one table per schema, qualified tables and large-table migrations. It MUST say that install only writes an idempotent migration and neither starts a provider nor connects to the database.
 
-The demo app SHALL include both path dependencies and refreshed `examples/demo_app/Gemfile.lock`; `lib/demo_app/authz_schema.rb`; the memory-in-test and SQL-otherwise provider; an explicit greeting Struct mapped in refs; owner, viewer and group relations and public wildcard support; the greeting policy; the authz table migration and the nullable `archived` greeting migration; an updated `config/db/structure.sql`; a minimal show action, route and escaped view; and `app/operations/authz/backfill_greetings.rb`. The backfill constructs real `Tuple` values with `Ref.wildcard("user")` and passes them to `write_each`; it MUST NOT pass a `user:*` fixture String to production `write_each` parsing.
+The demo app SHALL include both path dependencies and refreshed `examples/demo_app/Gemfile.lock`; `lib/demo_app/authz_schema.rb`; the memory-in-test (`Hanami.env?(:test)`, never `ENV[...]`) and SQL-otherwise provider; an explicit `app/structs/greeting.rb` subclassing `DemoApp::DB::Struct` (never `Struct.new`) mapped in refs; owner, viewer and group relations and public wildcard support; the greeting policy; the authz table migration and the nullable `archived` greeting migration; an updated `config/db/structure.sql`; a minimal show action, route and escaped view; `app/operations/authz/backfill_greetings.rb` subclassing `DemoApp::Operation` (`Dry::Operation` with `step`); `# auto_register: false` on any non-registered `app/*.rb` files; and real `hanami authz` CLI smoke specs running through `examples/demo_app`'s Hanami bundle (keeping the root `Gemfile` Hanami-free). The backfill constructs real `Tuple` values with `Ref.wildcard("user")` and passes them to `write_each`; it MUST NOT pass a `user:*` fixture String to production `write_each` parsing.
 
 #### Scenario: Demo boots cheaply in test
 - **WHEN** the demo app is prepared in the test environment with a parseable but unavailable PostgreSQL URL
@@ -209,7 +209,7 @@ The demo app SHALL include both path dependencies and refreshed `examples/demo_a
 
 #### Scenario: Demo integration files are complete
 - **WHEN** the demo diff is inspected
-- **THEN** route, view, both migrations, schema, provider, Struct, policy, backfill operation, path dependencies, lockfile and regenerated structure.sql are all present and consistent
+- **THEN** route, view, both migrations, schema, provider, `DemoApp::DB::Struct` subclass, policy, `DemoApp::Operation` backfill, path dependencies, lockfile and regenerated structure.sql are all present and consistent
 
 ### Requirement: Demo request validation prevents wildcard and encoding exploits
 The demo SHALL validate ids and user identity before constructing references, return 4xx for malformed input and hide denied or archived resources without reasons.
@@ -288,14 +288,14 @@ Delivery SHALL run every local package, CLI, test, changelog, OpenSpec, benchmar
 Delivery SHALL run and record all locally available gates:
 
 1. `openspec validate --all --strict`;
-2. `make lint/all` and `scripts/changelog-check origin/<base>` with the actual pull-request base and full history;
+2. `make lint/all`, `make test/principles`, and `scripts/changelog-check origin/<base>` with the actual pull-request base and full history;
 3. `make test/all` three consecutive times, all passing in random order;
 4. `make build PKG_DIR=<scratch>` followed by inspection of both built gem contents and installation into an isolated gem location, then require and Zeitwerk eager-load smoke for core and SQL;
-5. the real Hanami CLI subprocess smoke required by `authz/hanami-integration`, using the built and installed gems rather than only direct command instantiation;
+5. the real Hanami CLI subprocess smoke required by `authz/hanami-integration`, using the built and installed gems (through `examples/demo_app`'s Hanami bundle or an isolated Hanami install while keeping the root `Gemfile` Hanami-free) rather than only direct command instantiation;
 6. `make bench/authz` once on SQLite, retaining its comparative report without applying performance thresholds; and
 7. `make docs/build` in strict mode.
 
-Package inspection MUST include licenses, READMEs, provider and CLI entry points and the SQL migration template, and exclude `bench/` from the packaged SQL gem. Changelog fragments exist for both gems. Local verification uses SQLite and MUST NOT run `db/up`, start Docker or Podman, or provision PostgreSQL, MySQL or MariaDB. The owner or CI MUST additionally run the full four-SQL-gem matrix on SQLite and every supported database version and the migrated demo gate above; those are release gates, not unreported skips.
+Package inspection MUST include licenses, READMEs, provider, testing (`store_examples.rb` and `store_contract.rb`), `hanami_diagnostics.rb`, CLI entry points and the SQL migration template, and exclude `bench/` from the packaged SQL gem. Changelog fragments exist for both gems. Local verification uses SQLite and MUST NOT run `db/up`, start Docker or Podman, or provision PostgreSQL, MySQL or MariaDB. The owner or CI MUST additionally run the full four-SQL-gem matrix on SQLite and every supported database version and the migrated demo gate above; those are release gates, not unreported skips.
 
 #### Scenario: Built package install smoke
 - **WHEN** both newly built gem files are installed into the isolated location and a fresh process requires and eager-loads them
@@ -314,8 +314,8 @@ Package inspection MUST include licenses, READMEs, provider and CLI entry points
 - **THEN** all four SQL gems run against SQLite and every configured PostgreSQL, MySQL and MariaDB version, and the migrated demo suite and strict docs build pass before release
 
 ### Requirement: Excluded names
-Code, comments and documentation introduced by this change MUST NOT mention names excluded by the owner handoff's section 2 rule 5 or add attribution prohibited by its rules 1–2. The handoff is authoritative; if unavailable, the implementer MUST stop and ask the owner rather than inventing a list.
+Code, comments, commit messages, PR descriptions, and documentation introduced by this change MUST follow repository naming and attribution policy: no competing-framework names or AI attribution markers, without rewriting pre-existing documentation.
 
 #### Scenario: Search
-- **WHEN** patterns from that handoff are held in an untracked scratch file outside the change artifacts and introduced files are searched
-- **THEN** there are no unreviewed matches, no excluded literal is copied into a new artifact, and pre-existing documentation is not rewritten
+- **WHEN** introduced files are searched for excluded competing-framework names and AI attribution markers
+- **THEN** there are no unreviewed matches and pre-existing documentation is not rewritten
