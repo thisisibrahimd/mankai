@@ -600,7 +600,7 @@ module Mankai
         # @api private
         # @since 0.1.0
         def metadata_update(outcome)
-          outcome.metadata ? {metadata: JSON.generate(outcome.metadata)} : {}
+          outcome.metadata ? {metadata: Records.safe_json(outcome.metadata)} : {}
         end
 
         # @api private
@@ -619,7 +619,7 @@ module Mankai
           )
         end
 
-        # Recorded output, unless it is too large to store.
+        # Recorded output, unless it is too large or cannot be encoded as JSON.
         #
         # @api private
         # @since 0.1.0
@@ -627,9 +627,16 @@ module Mankai
           return {} if output.nil?
 
           json = JSON.generate(output)
+          unless Records.valid_utf8_json?(json)
+            event(:output_dropped, job: record.job, id: record.uuid, bytes: nil)
+            return {}
+          end
           return {output: json} if json.bytesize <= Records::MAX_BYTES
 
           event(:output_dropped, job: record.job, id: record.uuid, bytes: json.bytesize)
+          {}
+        rescue StandardError, SystemStackError
+          event(:output_dropped, job: record.job, id: record.uuid, bytes: nil)
           {}
         end
 

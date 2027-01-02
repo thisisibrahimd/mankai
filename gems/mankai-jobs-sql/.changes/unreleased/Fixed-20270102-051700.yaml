@@ -1,0 +1,3 @@
+kind: Fixed
+body: Sanitize binary, invalid-UTF-8, non-UTF-8, non-finite float, and cyclic values in `Mankai::Jobs::SQL::Records.error_json` and `Store#metadata_update`, and gracefully drop unserializable outputs in `Store#output_update` so `Store#finish` never crashes workers into an infinite poison-pill loop.
+time: 2027-01-02T05:17:00.000000000Z
