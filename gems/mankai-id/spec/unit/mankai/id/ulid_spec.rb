@@ -155,6 +155,11 @@ RSpec.describe Mankai::ID::ULID do
       with_method_attr = Struct.new(:method) { def bytes(count) = "\x04" * count }.new(:custom)
       expect(ulid_module.decode(ulid_module.generate(time: time, random: with_method_attr)) & ((1 << 80) - 1))
         .to eq(0x04040404040404040404)
+
+      require "delegate"
+      delegated = SimpleDelegator.new(Random.new(1))
+      expect(ulid_module.generate(time: time, random: delegated))
+        .to eq(ulid_module.generate(time: time, random: Random.new(1)))
     end
 
     it "rejects random#bytes returning non-Strings or the wrong byte count" do

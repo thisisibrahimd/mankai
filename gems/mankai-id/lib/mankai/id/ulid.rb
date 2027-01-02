@@ -295,13 +295,25 @@ module Mankai
         # @api private
         # @since 0.1.0
         def accepts_one_argument?(object, method_name)
-          return false unless kind?(object, Object) && object.respond_to?(method_name)
+          return false unless responds_to?(object, method_name)
 
-          parameters_accept_one_argument?(
-            Kernel.instance_method(:method).bind_call(object, method_name).parameters
-          )
+          method =
+            if kind?(object, Kernel)
+              Kernel.instance_method(:method).bind_call(object, method_name)
+            else
+              object.method(method_name)
+            end
+          parameters_accept_one_argument?(method.parameters)
         rescue NameError
           true
+        end
+
+        # @api private
+        # @since 0.1.0
+        def responds_to?(object, method_name)
+          object.respond_to?(method_name)
+        rescue NoMethodError
+          false
         end
 
         # @api private
@@ -348,7 +360,9 @@ module Mankai
         # @api private
         # @since 0.1.0
         def describe(value)
-          kind?(value, Object) ? value.inspect : "#<BasicObject>"
+          value.inspect
+        rescue NoMethodError
+          "#<BasicObject>"
         end
       end
     end
