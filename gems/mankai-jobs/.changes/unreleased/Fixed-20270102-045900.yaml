@@ -1,0 +1,3 @@
+kind: Fixed
+body: Prevent `Mankai::Jobs::Steps#step` from marking steps completed or clearing their cursor when the block returns a `Dry::Monads::Result::Failure` (including `snooze`, `retry_later`, and `discard`), and make `Steps::Step#cursor=` persist cursor progress via `#set!`.
+time: 2027-01-02T04:59:00.000000000Z
