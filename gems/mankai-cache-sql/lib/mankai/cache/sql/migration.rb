@@ -23,6 +23,11 @@ module Mankai
         # @since 0.2.0
         ALLOWED_DSLS = %w[ROM::SQL Sequel].freeze
 
+        # @api private
+        # @since 0.2.0
+        GATEWAY_PATTERN = /\A[a-z_][a-z0-9_]*\z/
+        private_constant :GATEWAY_PATTERN
+
         module_function
 
         # @param migration_dsl ["ROM::SQL", "Sequel"] the object whose .migration builds it.
@@ -49,13 +54,14 @@ module Mankai
         #   config/db/<gateway>_migrate, where `hanami db migrate` looks for that gateway's
         #   migrations
         # @return [String] the migration's path
+        # @raise [Mankai::Cache::ConfigurationError] when `table` or `gateway` is invalid
         #
         # @api public
         # @since 0.1.0
         def install(root:, out: $stdout, table: Store::DEFAULT_TABLE, gateway: nil, now: Time.now.utc)
           validated = Store.validate_table!(table)
           dir = File.join(root.to_s, "config", "db", migrations_dir(gateway))
-          existing = Dir.glob(File.join(dir, "*_#{NAME}.rb")).min
+          existing = find_existing(dir)
           if existing
             out.puts "Migration already exists: #{existing}"
             return existing
@@ -70,9 +76,38 @@ module Mankai
         end
 
         # @api private
+        # @since 0.2.0
+        def find_existing(dir)
+          return nil unless Dir.exist?(dir)
+
+          match = Dir.glob("*_#{NAME}.rb", base: dir).min
+          match && File.join(dir, match)
+        end
+
+        # @api private
         # @since 0.1.0
         def migrations_dir(gateway)
-          gateway.nil? || gateway.to_s == "default" ? "migrate" : "#{gateway}_migrate"
+          return "migrate" if gateway.nil?
+
+          name = validate_gateway!(gateway)
+          name == "default" ? "migrate" : "#{name}_migrate"
+        end
+
+        # @api private
+        # @since 0.2.0
+        def validate_gateway!(gateway)
+          unless gateway.is_a?(String) || gateway.is_a?(Symbol)
+            raise ConfigurationError,
+              "invalid gateway #{gateway.inspect}; use a Symbol or String of lowercase letters, digits and underscores"
+          end
+
+          name = gateway.to_s
+          unless name.encoding.ascii_compatible? && name.valid_encoding? && name.match?(GATEWAY_PATTERN)
+            raise ConfigurationError,
+              "invalid gateway #{gateway.inspect}; use lowercase letters, digits and underscores"
+          end
+
+          name
         end
 
         # Applies the migration directly to a Sequel database. For tests and non-Hanami use.

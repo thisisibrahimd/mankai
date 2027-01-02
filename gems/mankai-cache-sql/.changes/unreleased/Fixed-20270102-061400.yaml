@@ -1,0 +1,3 @@
+kind: Fixed
+body: Validate `gateway:` against `/\A[a-z_][a-z0-9_]*\z/` in `Mankai::Cache::SQL::Migration.install` to prevent path traversal and pass `base:` to `Dir.glob` so root paths with glob metacharacters work safely.
+time: 2027-01-02T06:14:00.000000000Z
