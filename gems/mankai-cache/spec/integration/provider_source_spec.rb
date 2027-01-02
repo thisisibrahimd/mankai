@@ -138,17 +138,135 @@ RSpec.describe Mankai::Cache::ProviderSource do
     expect(events).to contain_exactly(include(key: "a", hit: false, time: kind_of(Numeric)))
   end
 
-  it "closes the store when the container stops" do
+  it "does not close a caller-provided or shared store when the container stops" do
     store = Mankai::Cache::Stores::Null.new
     allow(store).to receive(:close)
     app = container { |config| config.store = store }
     app.start(:cache)
     app.stop(:cache)
-    expect(store).to have_received(:close)
+    expect(store).not_to have_received(:close)
   end
 
-  it "raises ConfigurationError on start when expires_in is non-finite, Complex, or non-numeric" do
-    [Float::NAN, Float::INFINITY, -Float::INFINITY, Complex(1, 0), false, "60"].each do |bad|
+  it "closes an owned built-in or factory-created store when the container stops" do
+    factory_store = Mankai::Cache::Stores::Null.new
+    allow(factory_store).to receive(:close)
+    app = container { |config| config.store = ->(_target) { factory_store } }
+    app.start(:cache)
+    app.stop(:cache)
+    expect(factory_store).to have_received(:close)
+
+    memory_app = container { |config| config.store = :memory }
+    memory_app.start(:cache)
+    memory_store = memory_app["cache"].store
+    allow(memory_store).to receive(:close).and_call_original
+    memory_app.stop(:cache)
+    expect(memory_store).to have_received(:close)
+  end
+
+  it "allows notifications_key: nil without raising NoMethodError" do
+    app = container { |config| config.notifications_key = nil }
+    expect { app.prepare(:cache) }.not_to raise_error
+    cache = app["cache"]
+    expect(cache.instrumenter.notifications).to be_nil
+    expect(cache.fetch("a") { |_key| 1 }).to eq(1)
+  end
+
+  it "raises ConfigurationError for invalid notifications_key, clock, compress_threshold, and store_options" do
+    [123, "", :"", ".", ".."].each do |bad_key|
+      expect { container { |config| config.notifications_key = bad_key }.prepare(:cache) }
+        .to raise_error(Mankai::Cache::ConfigurationError, /notifications_key/)
+    end
+    expect { container { |config| config.clock = :not_callable }["cache"] }
+      .to raise_error(Mankai::Cache::ConfigurationError, /clock/)
+    expect { container { |config| config.compress_threshold = -1 }["cache"] }
+      .to raise_error(Mankai::Cache::ConfigurationError, /compress_threshold/)
+    expect { container { |config| config.compress_threshold = nil }["cache"] }
+      .to raise_error(Mankai::Cache::ConfigurationError, /compress_threshold/)
+    expect { container { |config| config.store_options = {unknown_option: true} }["cache"] }
+      .to raise_error(Mankai::Cache::ConfigurationError, /invalid store_options/)
+    Dir.mktmpdir do |dir|
+      expect {
+        container { |config|
+          config.store = :file
+          config.store_options = {path: dir, unknown_option: true}
+        }["cache"]
+      }.to raise_error(Mankai::Cache::ConfigurationError, /invalid store_options/)
+    end
+    expect {
+      container { |config|
+        config.store = :null
+        config.store_options = {unknown_option: true}
+      }["cache"]
+    }.to raise_error(Mankai::Cache::ConfigurationError, /invalid store_options/)
+    expect { container { |config| config.store_options = "not a hash" }["cache"] }
+      .to raise_error(Mankai::Cache::ConfigurationError, /store_options/)
+    expect { container { |config| config.store_options = {"size" => 1024} }["cache"] }
+      .to raise_error(Mankai::Cache::ConfigurationError, /store_options/)
+    expect { container { |config| config.store = ->(_target) { Object.new } }["cache"] }
+      .to raise_error(Mankai::Cache::ConfigurationError, /store factory/)
+  end
+
+  it "validates coder and cache settings before invoking a store factory so no store leaks on error" do
+    built = false
+    factory = ->(_target) {
+      built = true
+      Mankai::Cache::Stores::Null.new
+    }
+    bad_numeric = Class.new(Numeric).new
+
+    [
+      ->(c) { c.serializer = :bogus },
+      ->(c) { c.max_key_size = 10 },
+      ->(c) { c.expires_in = Float::NAN },
+      ->(c) { c.expires_in = bad_numeric }
+    ].each do |configure_bad|
+      built = false
+      expect {
+        container { |config|
+          config.store = factory
+          configure_bad.call(config)
+        }["cache"]
+      }.to raise_error(Mankai::Cache::ConfigurationError)
+      expect(built).to be(false)
+    end
+  end
+
+  it "closes an owned store (but not a caller-owned store) if Cache.new fails and supports double stop and retry" do
+    owned_store = Mankai::Cache::Stores::Null.new
+    allow(owned_store).to receive(:close)
+    allow(Mankai::Cache).to receive(:new).and_raise(RuntimeError, "init boom")
+
+    expect { container { |config| config.store = ->(_target) { owned_store } }.start(:cache) }
+      .to raise_error(RuntimeError, "init boom")
+    expect(owned_store).to have_received(:close).once
+
+    caller_store = Mankai::Cache::Stores::Null.new
+    allow(caller_store).to receive(:close)
+    expect { container { |config| config.store = caller_store }.start(:cache) }
+      .to raise_error(RuntimeError, "init boom")
+    expect(caller_store).not_to have_received(:close)
+
+    allow(Mankai::Cache).to receive(:new).and_call_original
+    minimal_store = Class.new do
+      def read(_key) = nil
+      def write(_key, _value, **_opts) = true
+    end.new
+    app = container { |config| config.store = ->(_target) { minimal_store } }
+    app.start(:cache)
+    expect { app.stop(:cache) }.not_to raise_error
+    expect { app.stop(:cache) }.not_to raise_error
+  end
+
+  it "raises ConfigurationError on start when expires_in is non-finite, Complex, or malformed Numeric" do
+    no_to_f = Class.new(Numeric).new
+    raising_to_f = Class.new(Numeric) { def to_f = raise("boom") }.new
+    non_float_to_f = Class.new(Numeric) { def to_f = "60" }.new
+    fake_finite = Class.new(Numeric) do
+      def to_f = Struct.new(:finite?).new(true)
+    end.new
+
+    [Float::NAN, Float::INFINITY, -Float::INFINITY, Complex(1, 0), false, "60",
+     no_to_f, raising_to_f, non_float_to_f, fake_finite].each do |bad|
       expect { container { |config| config.expires_in = bad }["cache"] }
         .to raise_error(Mankai::Cache::ConfigurationError, /expires_in/)
     end

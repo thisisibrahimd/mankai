@@ -1,0 +1,3 @@
+kind: Fixed
+body: Track store ownership in `Mankai::Cache::ProviderSource` so `#stop` only closes stores it owns, validate all settings before allocating the store in `#start`, accept `notifications_key: nil`, and wrap invalid `store_options` errors in `Mankai::Cache::ConfigurationError`.
+time: 2027-01-02T06:01:30.000000000Z
