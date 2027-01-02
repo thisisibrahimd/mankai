@@ -266,12 +266,16 @@ module Mankai
     # another version starts again from 0, and the new value is written with this version, so
     # #read finds it.
     #
+    # @param amount [Integer]
     # @param version [#to_s, nil] see #read
     # @return [Integer] the new value
+    # @raise [ArgumentError] if `amount` is not an Integer
+    # @raise [InvalidValueError] if the existing cached value is not an Integer
     #
     # @api public
     # @since 0.1.0
     def increment(key, amount = 1, expires_in: self.expires_in, version: nil)
+      validate_increment_amount!(amount)
       expiry(expires_in, nil)
       name = key_for(key)
       version = version_for(key, version)
@@ -280,7 +284,8 @@ module Mankai
         store.update(name) do |data|
           entry = data && coder.load(data)
           entry = nil unless usable?(entry, version)
-          value = Integer(entry&.value || 0) + amount
+          current = counter_value(entry, name)
+          value = current + amount
           expires_at = entry ? entry.expires_at : expiry(expires_in, nil)
           [coder.dump(Entry.new(value: value, expires_at: expires_at, version: version)), expires_at]
         end
@@ -288,12 +293,17 @@ module Mankai
       end
     end
 
+    # @param amount [Integer]
+    # @param version [#to_s, nil] see #read
     # @return [Integer] the new value
+    # @raise [ArgumentError] if `amount` is not an Integer
+    # @raise [InvalidValueError] if the existing cached value is not an Integer
     #
     # @api public
     # @since 0.1.0
-    def decrement(key, amount = 1, **options)
-      increment(key, -amount, **options)
+    def decrement(key, amount = 1, expires_in: self.expires_in, version: nil)
+      validate_increment_amount!(amount)
+      increment(key, -amount, expires_in: expires_in, version: version)
     end
 
     # Deletes every entry in the store, including other namespaces' entries.
@@ -456,6 +466,24 @@ module Mankai
       return false unless value.respond_to?(:to_f)
 
       (allow_time && value.is_a?(Time)) || (value.is_a?(Numeric) && value.real?)
+    end
+
+    # @api private
+    # @since 0.2.0
+    def validate_increment_amount!(amount)
+      return if amount.is_a?(Integer)
+
+      raise ArgumentError, "amount must be an Integer, got #{amount.inspect}"
+    end
+
+    # @api private
+    # @since 0.2.0
+    def counter_value(entry, name)
+      return 0 if entry.nil?
+      return entry.value if entry.value.is_a?(Integer)
+
+      raise InvalidValueError,
+        "cannot increment non-integer value of class #{entry.value.class} for key #{name.inspect}"
     end
 
     # @api private

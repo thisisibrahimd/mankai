@@ -227,6 +227,25 @@ RSpec.describe Mankai::Cache do
       expect(cache.read("n", version: "v1")).to eq(6)
       expect(cache.increment("n")).to eq(1)
     end
+
+    it "rejects non-Integer amounts on increment and decrement" do
+      [1.5, "1", nil, true, Complex(1, 0), Rational(1, 2)].each do |bad|
+        expect { cache.increment("n", bad) }.to raise_error(ArgumentError, /amount/)
+        expect { cache.decrement("n", bad) }.to raise_error(ArgumentError, /amount/)
+      end
+      expect(cache.read("n")).to be_nil
+    end
+
+    it "raises InvalidValueError for non-Integer cached values including octal strings, false, and nil" do
+      ["010", "42", false, nil, 1.5, {"count" => 1}].each_with_index do |stored, idx|
+        key = "bad:#{idx}"
+        cache.write(key, stored)
+
+        expect { cache.increment(key) }.to raise_error(Mankai::Cache::InvalidValueError)
+        expect { cache.decrement(key) }.to raise_error(Mankai::Cache::InvalidValueError)
+        expect(cache.read(key)).to eq(stored)
+      end
+    end
   end
 
   describe "#clear and #cleanup" do
