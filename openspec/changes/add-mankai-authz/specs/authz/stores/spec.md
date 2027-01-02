@@ -222,7 +222,7 @@ A raw `read` call SHALL provide only the consistency of its own page. Callers pa
 - **THEN** the identical exception propagates, the earlier mutation remains, and the documentation does not claim transactional rollback
 
 ### Requirement: Shared store examples and deterministic concurrency
-The gem SHALL ship opt-in RSpec shared examples `"a mankai-authz store"` (`mankai/authz/testing/store_examples`) and an opt-in Minitest contract module `Mankai::Authz::Testing::StoreContract` (`mankai/authz/testing/store_contract`) covering the complete value-level Store contract in design §§4.4 and 4.14. Hosts define fresh `let(:store)` and same-storage `let(:new_store)` in RSpec (or `build_store` / `new_store` in Minitest); only physical query counts may be adapter-specific. Concurrency examples use Queues or latches, never sleeps, distinguish serialized from committed-MVCC writers, and require identical repeated reads with writes visible only in later snapshots.
+The gem SHALL ship opt-in RSpec `"a mankai-authz store"` (`mankai/authz/testing/store_examples`) and Minitest `Mankai::Authz::Testing::StoreContract` (`mankai/authz/testing/store_contract`) covering design §§4.4 and 4.14. Hosts define fresh `store` and same-storage `new_store` in both RSpec and Minitest; only query counts may be adapter-specific. Concurrency uses Queues/latches, never sleeps, distinguishes serialized from MVCC writers, and requires stable repeated reads.
 
 #### Scenario: Third-party store
 - **WHEN** an app writes its own store and runs `it_behaves_like "a mankai-authz store"` or includes `Mankai::Authz::Testing::StoreContract`

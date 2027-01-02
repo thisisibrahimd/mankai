@@ -7,7 +7,7 @@ Define immutable object, subject-set and tuple values, their exact text and UTF-
 ## ADDED Requirements
 
 ### Requirement: Reference constructors and exact text forms
-`Ref`, `SubjectSet` and `Tuple` SHALL be frozen `Data` values written `ns:id`, `ns:id#relation` and `ns:id#relation@subject`. Namespaces/relation names are Strings; ids are Strings or Integers converted to decimal. Tuple object/subject are value objects. Invalid types raise `InvalidRefError` without arbitrary `to_s`. Parsers accept only exact forms, rejecting missing, empty or extra components.
+`Ref`, `SubjectSet` and `Tuple` SHALL be frozen `Data` values written `ns:id`, `ns:id#relation` and `ns:id#relation@subject` (`Tuple#to_s` omits expiry). Namespaces/relation names are Strings; `Ref`/`SubjectSet` ids are Strings or range-checked Integers converted to decimal. `Tuple.new(object:, relation:, subject:, expires_at: nil)` requires value objects. Invalid types raise `InvalidRefError` (non-`Time`/non-`nil` `expires_at` raises `ArgumentError`). Parsers accept only exact forms.
 
 #### Scenario: Round trip
 - **WHEN** `Tuple.parse("folder:7#viewer@group:eng#member").to_s` is called
@@ -139,7 +139,7 @@ A `Tuple` SHALL be unique on `(object, relation, subject)`, exposed as `key`, wh
 - **THEN** it returns false
 
 ### Requirement: Domain objects through an explicit refs map
-Reference APIs SHALL accept domain objects whose classes are listed in `refs`. A String mapping selects that namespace and reads `#id`. Matching tries the object's class then ancestors, with the first listed mapping winning. Conversion occurs only in `Coerce`; domain objects never fall back to `to_s` or name-based method discovery. Unmapped classes raise `InvalidRefError` naming the class and setting.
+Reference APIs SHALL accept domain objects whose classes are listed in `refs`. `Coerce` recognizes `Ref`/`SubjectSet` and exact `String` text before consulting `refs` ancestor mappings. A String mapping selects that namespace and reads `#id`; matching tries class then ancestors, first listed wins. Conversion never falls back to `to_s` or name-based discovery. Unmapped classes raise `InvalidRefError` naming the class and setting.
 
 #### Scenario: Mapped object
 - **WHEN** `refs` maps `Structs::Document => "document"` and `checker.ref(document)` is called for id 42
@@ -154,7 +154,7 @@ Reference APIs SHALL accept domain objects whose classes are listed in `refs`. A
 - **THEN** `InvalidRefError` names the class and `refs` setting
 
 ### Requirement: Callable refs are boot-checked and use-checked
-At boot, String mappings SHALL name declared namespaces and callables SHALL be checked without invocation. On use, invoke `mapping.call(domain_object)` with exactly one positional argument. Arity errors and callable exceptions propagate unchanged before store access. Require a `Ref` and validate its shape, schema namespace and wildcard position; non-Refs or forbidden wildcards raise `InvalidRefError`, unknown namespaces raise `UnknownNamespaceError`.
+At boot, String mappings SHALL name declared namespaces and callables SHALL be checked without invocation. On use, invoke `mapping.call(domain_object)` with one positional argument; arity errors and callable exceptions propagate unchanged before store access. Require a `Ref` and validate shape, schema namespace and wildcard position across Checker and Writer (`InvalidRefError` / `UnknownNamespaceError`); non-callable namespace checks follow design §3.6.
 
 #### Scenario: Callable is not invoked at boot
 - **WHEN** an engine boots with a callable mapping that records invocations

@@ -53,10 +53,13 @@ service to run and a second database to keep in sync.
 
 - New: `gems/mankai-authz`, `gems/mankai-authz-sql`, and `openspec/changes/add-mankai-authz/`.
 - Changed: root `Gemfile` and `Gemfile.lock`, `Makefile` (`GEMS`), `tasks/Makefile.lint`
-  (`LINT_PACKAGES`), `tasks/Makefile.test` (`test/authz`, `test/authz-sql`, `test/sql-all`, `bench/authz`),
-  `tools/principles/checks/docs_and_repo_checks.rb`, `scripts/test-matrix`, `.github/workflows/db-matrix.yml`,
-  root `README.md`, `AGENTS.md`, the docs site and `zensical.toml`, and `examples/demo_app` (bundle lockfile,
-  schema, provider, policy, route, action, view, migrations, backfill operation, and real Hanami CLI smoke).
+  (`LINT_PACKAGES`), `tasks/Makefile.test` (`test/authz`, `test/authz-sql`, `test/sql-all` preserving
+  `test/hardening-sql`, `bench/authz`), `.reek.yml` (`exclude_paths` for both new `spec/` directories),
+  `tools/principles/checks/docs_and_repo_checks.rb`, `tools/principles/rubocop/cops/mankai/no_unsafe_eval.rb`
+  (and its unit spec, permitting zero-arg `Schema.define` block `instance_eval`), `scripts/test-matrix`,
+  `.github/workflows/db-matrix.yml`, root `README.md`, `AGENTS.md`, the docs site and `zensical.toml`, and
+  `examples/demo_app` (bundle lockfile, schema, provider, policy, route, action, view, migrations, backfill
+  operation, and real Hanami CLI smoke).
 - Dependencies: `mankai-authz` depends on `dry-system`, `dry-monads`, and `zeitwerk`; `mankai-authz-sql`
   depends on `mankai-authz` (`~> 0.1.0`), `sequel`, and `zeitwerk`. Neither `hanami` nor `hanami-cli` is added
   to the root `Gemfile`, preserving standalone Hanami-free unit test execution for every gem (principle 12);

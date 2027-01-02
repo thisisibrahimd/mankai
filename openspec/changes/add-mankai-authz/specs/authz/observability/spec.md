@@ -52,7 +52,7 @@ The Instrumenter SHALL declare `EVENTS = %i[check expand lookup write].freeze`, 
 - **THEN** one write event still reports `inserted: 0`, `deleted: 0`, `failure: nil` and a millisecond time
 
 ### Requirement: Expected write failures
-An expected Writer `Failure` SHALL publish one write event with `inserted: 0`, `deleted: 0`, `failure` set to the Failure's first element, `time` in milliseconds, and no `exception_class`. The original dry-monads result SHALL be returned unchanged. This payload describes the rejected operation, not any earlier batches documented by `write_each` as already committed.
+An expected Writer `Failure` (including `:too_many_tuples`) SHALL publish one write event with `inserted: 0`, `deleted: 0`, `failure` set to the Failure's first element, `time` in milliseconds, and no `exception_class`. The original dry-monads result SHALL be returned unchanged. This payload describes the rejected operation, not any earlier batches documented by `write_each` as already committed.
 
 #### Scenario: Invalid tuple
 - **WHEN** a write returns `Failure[:invalid_tuple, tuple, :already_expired]`
@@ -68,7 +68,7 @@ Raised operations (`StandardError`) SHALL publish only timing and the exception 
 #### Scenario: Exception publication contract
 - **WHEN** an instrumented block raises or argument validation fails
 - **THEN** this exact publication and propagation contract applies:
-If an instrumented operation raises a `StandardError`, the Instrumenter SHALL publish one event with `time` and `exception_class`, the exception class name as a String, then re-raise the original exception unchanged. The exception payload's exact keys are the event's normal keys plus `exception_class`: unresolved `allowed`, `reasons`, `count`, `complete`, `inserted` and `deleted` result fields are nil rather than fabricated totals; `failure` remains nil. The payload MUST NOT contain the exception object, exception message, `exception`, `message`, `backtrace`, object, subject, tuple or ids. Argument coercion, parsing and schema-name validation happen before instrumentation, so those validation failures publish nothing.
+If an instrumented operation raises a `StandardError` (including a lazy batch-`k` `InvalidRefError` inside `write_each`), the Instrumenter SHALL publish one event with `time` and `exception_class`, the exception class name as a String, then re-raise the original exception unchanged. The exception payload's exact keys are the event's normal keys plus `exception_class`: unresolved `allowed`, `reasons`, `count`, `complete`, `inserted` and `deleted` result fields are nil rather than fabricated totals; `failure` remains nil. The payload MUST NOT contain the exception object, exception message, `exception`, `message`, `backtrace`, object, subject, tuple or ids. Pre-instrumentation argument coercion, parsing (including step-2 `InvalidRefError` in `write`/`delete`/`transact`), and schema-name validation happen before instrumentation, so those failures publish nothing.
 
 #### Scenario: Store exception with sensitive message
 - **WHEN** a store raises `RuntimeError, "failed for user:alice document:42"` during a check

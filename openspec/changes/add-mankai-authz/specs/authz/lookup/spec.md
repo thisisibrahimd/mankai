@@ -90,7 +90,7 @@ Candidate reads SHALL use design §3.5’s N+1/frontier rules and two-limit budg
 - **THEN** `next_after` for the frontier stop is `"100"`, not `"101"`, and `"101"` is checked on the following page
 
 ### Requirement: Cursor validation and after pushdown are position-sensitive
-`after` SHALL be nil or a String valid as an ordinary non-wildcard Ref id; the object need not exist. Malformed or non-String values raise `InvalidRefError` before snapshot or store access. Apply design §3.5, “After pushdown and retained frontier”: eligibility is positional, never crosses `from` or namespaces, and is disabled for recursive targets. Specifically, for a non-recursive `from(r, n)` in an after-eligible position, the inner target discovery of `n` crosses `from` and is never after-eligible, while the outer relation read `objects_with(target_namespace, r, discovered_target_refs)` directly produces target ids and is after-eligible. Memo keys include after mode even when nil; the final `id > after` filter always applies independently.
+`after` SHALL be nil or a valid ordinary non-wildcard Ref id String (object need not exist); invalid values raise `InvalidRefError` before snapshot/store access. Per design §3.5, `after` pushdown is positional and disabled for recursive targets: for non-recursive `from(r, n)` in an after-eligible position, inner `n` discovery is never after-eligible, while the single combined outer `objects_with` read is after-eligible. Memo keys include after mode even when nil; `id > after` always runs.
 
 #### Scenario: Malformed cursor touches no store
 - **WHEN** lookup is called with `after: "*"` or `after: "bad:id"`
@@ -113,7 +113,7 @@ Candidate reads SHALL use design §3.5’s N+1/frontier rules and two-limit budg
 - **THEN** that folder read receives no document `after` predicate, because id ordering in one namespace cannot bound ids in another
 
 ### Requirement: Candidate propagation uses only over-approximating expression positions
-Discovery SHALL traverse only candidate-producing positions in design §3.5: relation reads, Symbols, every `any`, first `all`, `but_not` base, and eligible `from(r,n)` (target `n`, then objects pointing through `r`). For relation reads, discovery filters `reachable_subjects` through `schema.allows_subject?(ns, rel, subj)` before calling `objects_with`, and adds `Ref.wildcard(subject.namespace)` only when allowed by the schema for that relation. Other `all` operands and exclusions contribute no candidates or discovery work. This restricts discovery only; each final check evaluates every operand with normal three-valued semantics.
+Discovery SHALL traverse only candidate-producing positions in design §3.5: relation reads, Symbols, every `any`, first `all`, `but_not` base, and eligible `from(r, n)` (combining all allowed target namespaces into one outer `objects_with`). Relation reads filter `reachable_subjects` via `schema.allows_subject?` and add `Ref.wildcard(subject.namespace)` only when input `subject` is an ordinary `Ref` (never a `SubjectSet`) and `allows_wildcard?` holds. Check-only operands run in final checks.
 
 #### Scenario: Recursive from in a check-only operand
 - **WHEN** `folder.view = any(:viewer, from(:parent, :view))`, `document.edit = all(:owner, from(:parent, :view))`, document 1 has both an owner tuple for alice and a readable parent folder, and document 2 has only the readable parent folder

@@ -42,8 +42,8 @@ The change SHALL integrate authorization into the existing documentation set, no
 - task guides under `docs/guides/authz/` cover checks and policies, SQL operation, adoption and life cycle, caching and testing, with links from `docs/guides/index.md`;
 - `docs/explanation/authz.md` explains tuples, schema evaluation, wildcards, globally unique ids, snapshots, denial on limits, and lookup completeness, with a link from the concepts material;
 - `zensical.toml` adds the guides, explanation and both reference pages to navigation;
-- `docs/reference/compatibility.md` changes the totals to nine gems and four SQL gems, documents Hanami 3 provider and CLI support, and includes mankai-authz-sql in the tested database matrix without changing the established version-support rules;
-- `AGENTS.md`, `CONTRIBUTING.md` and `docs/contributing/development.md` update gem counts, root-bundle and worktree conventions, `test/authz`, `test/authz-sql`, four-gem `test/sql-all` and matrix coverage, `bench/authz`, demo migration requirements and docs inputs.
+- `docs/reference/compatibility.md` changes the totals to eleven gems and five SQL gems, documents Hanami 3 provider and CLI support, and includes mankai-authz-sql in the tested database matrix without changing the established version-support rules;
+- `AGENTS.md`, `CONTRIBUTING.md` and `docs/contributing/development.md` update gem counts, root-bundle and worktree conventions, `test/authz`, `test/authz-sql`, five-gem `test/sql-all` (plus `test/hardening-sql`) and matrix coverage, `bench/authz`, demo migration requirements and docs inputs.
 
 README links included by reference pages MUST be absolute URLs or resolve from the including page. `make docs/build` (strict mode) MUST pass with the new snippets and navigation.
 
@@ -53,7 +53,7 @@ README links included by reference pages MUST be absolute URLs or resolve from t
 
 #### Scenario: Contributor discovers commands
 - **WHEN** a contributor reads AGENTS or the development guide
-- **THEN** it finds both new test targets, the four-SQL-gem matrix, the non-gating benchmark and the owner/CI demo migration requirement
+- **THEN** it finds both new test targets, the five-SQL-gem matrix (plus `test/hardening-sql`), the non-gating benchmark and the owner/CI demo migration requirement
 
 #### Scenario: Strict documentation build
 - **WHEN** `make docs/build` runs after all documentation edits
@@ -195,7 +195,7 @@ The SQL README SHALL document its complete public and operational surface, and t
 #### Scenario: SQL and demo integration contract
 - **WHEN** the SQL documentation and demo diff are inspected
 - **THEN** this documentation, dependency, migration and backfill contract applies:
-The SQL README SHALL cover the exact public SQL API (including `SQL.store(..., logger_key: "logger")`), `Hanami::Diagnostics::MissingTables` integration, both requires and CLI groups, `hanami authz install [--table=NAME]` followed by `hanami db migrate`, provider config (reading secrets from `target["settings"]`, never `ENV[...]`), why the table lives in the app database, snapshots and their BEGIN/COMMIT cost, MySQL `INNODB_TRX` `PROCESS` privilege and first-InnoDB-statement caveats, per-`Store`-instance MySQL InnoDB table probing (`TABLE_SCHEMA = DATABASE()`), structured SQLite warning (never `Kernel#warn`), SQLite busy handling, `size: 64`/`255` columns and `ascii_bin` / `utf8mb4_*_bin` byte collations, indexes, floored UTC whole-second expiry, cleanup scheduling, one table per schema, qualified tables and large-table migrations. It MUST say that install only writes an idempotent migration and neither starts a provider nor connects to the database.
+The SQL README SHALL cover the exact public SQL API (including `SQL.store(..., logger_key: "logger")`), `Hanami::Diagnostics::MissingTables` integration, both requires and CLI groups, `hanami authz install [--table=NAME]` followed by `hanami db migrate`, provider config (reading secrets from `target["settings"]`, never `ENV[...]`), why the table lives in the app database, snapshots and their BEGIN/COMMIT cost, MySQL `INNODB_TRX` `PROCESS` privilege and first-InnoDB-statement caveats, per-`Store`-instance MySQL InnoDB table probing (`TABLE_SCHEMA = DATABASE()`), structured SQLite warning (never `Kernel#warn`), SQLite busy handling, `size: 64`/`255` columns and exact byte collations (`ascii_bin`/`utf8mb4_0900_bin` on MySQL, `ascii_nopad_bin`/`utf8mb4_nopad_bin` on MariaDB, `:C` on PostgreSQL, `BINARY` on SQLite), indexes, formatted whole-second UTC expiry binding, cleanup scheduling, one table per schema, qualified tables and large-table migrations. It MUST say that install only writes an idempotent migration and neither starts a provider nor connects to the database.
 
 The demo app SHALL include both path dependencies and refreshed `examples/demo_app/Gemfile.lock`; `lib/demo_app/authz_schema.rb`; the memory-in-test (`Hanami.env?(:test)`, never `ENV[...]`) and SQL-otherwise provider; an explicit `app/structs/greeting.rb` subclassing `DemoApp::DB::Struct` (never `Struct.new`) mapped in refs; owner, viewer and group relations and public wildcard support; the greeting policy; the authz table migration and the nullable `archived` greeting migration; an updated `config/db/structure.sql`; a minimal show action, route and escaped view; `app/operations/authz/backfill_greetings.rb` subclassing `DemoApp::Operation` (`Dry::Operation` with `step`); `# auto_register: false` on any non-registered `app/*.rb` files; and real `hanami authz` CLI smoke specs running through `examples/demo_app`'s Hanami bundle (keeping the root `Gemfile` Hanami-free). The backfill constructs real `Tuple` values with `Ref.wildcard("user")` and passes them to `write_each`; it MUST NOT pass a `user:*` fixture String to production `write_each` parsing.
 
@@ -245,7 +245,7 @@ Demo request specs SHALL exercise allow, deny, hidden, archived, invalid-input a
 - **THEN** this coverage and isolation contract applies:
 Demo request specs SHALL cover an allowed owner or viewer, a denied unrelated user, hidden-resource 404, an archived greeting, invalid ids and user params including wildcard and malformed UTF-8, and public access before and after running the backfill. They also rerun the backfill and assert one public Tuple per greeting. Archived edit policy behavior has a direct policy assertion in addition to its request coverage.
 
-Each example MUST start with empty authz memory state. The spec helper either supplies a fresh memory store before boot or, in an `ensure` block, pages `authz.store.read(..., expired: true)` and deletes all returned Tuples through the Writer; it MUST NOT assume a nonexistent `clear` method. Cleanup includes wildcard and expired Tuples so one example cannot leak access into another.
+Each example MUST start with empty authz memory state via `examples/demo_app/spec/support/authz.rb`. The spec helper either supplies a fresh memory store before boot or, in an `after`/`ensure` hook, pages `authz.store.read(..., expired: true)` and deletes all returned Tuples through the Writer; it MUST NOT assume a nonexistent `clear` method. Cleanup includes wildcard and expired Tuples so one example cannot leak access into another.
 
 #### Scenario: Allow and deny requests
 - **WHEN** an owner requests their greeting and an unrelated valid user requests a non-public greeting
@@ -288,14 +288,14 @@ Delivery SHALL run every local package, CLI, test, changelog, OpenSpec, benchmar
 Delivery SHALL run and record all locally available gates:
 
 1. `openspec validate --all --strict`;
-2. `make lint/all`, `make test/principles`, and `scripts/changelog-check origin/<base>` with the actual pull-request base and full history;
+2. `make lint/all` (covering RuboCop, `lint/principles`, `lint/quality`, `lint/reek`, `lint/tools`, and `lint/shell`), `make test/principles`, `make test/quality`, and `scripts/changelog-check origin/<base>` with the actual pull-request base and full history;
 3. `make test/all` three consecutive times, all passing in random order;
 4. `make build PKG_DIR=<scratch>` followed by inspection of both built gem contents and installation into an isolated gem location, then require and Zeitwerk eager-load smoke for core and SQL;
 5. the real Hanami CLI subprocess smoke required by `authz/hanami-integration`, using the built and installed gems (through `examples/demo_app`'s Hanami bundle or an isolated Hanami install while keeping the root `Gemfile` Hanami-free) rather than only direct command instantiation;
 6. `make bench/authz` once on SQLite, retaining its comparative report without applying performance thresholds; and
 7. `make docs/build` in strict mode.
 
-Package inspection MUST include licenses, READMEs, provider, testing (`store_examples.rb` and `store_contract.rb`), `hanami_diagnostics.rb`, CLI entry points and the SQL migration template, and exclude `bench/` from the packaged SQL gem. Changelog fragments exist for both gems. Local verification uses SQLite and MUST NOT run `db/up`, start Docker or Podman, or provision PostgreSQL, MySQL or MariaDB. The owner or CI MUST additionally run the full four-SQL-gem matrix on SQLite and every supported database version and the migrated demo gate above; those are release gates, not unreported skips.
+Package inspection MUST include licenses, READMEs, provider, testing (`store_examples.rb` and `store_contract.rb`), `hanami_diagnostics.rb`, CLI entry points and the SQL migration template, and exclude `bench/` from the packaged SQL gem. Changelog fragments exist for both gems. Local verification uses SQLite and MUST NOT run `db/up`, start Docker or Podman, or provision PostgreSQL, MySQL or MariaDB. The owner or CI MUST additionally run the full five-SQL-gem matrix (plus `test/hardening-sql`) on SQLite and every supported database version and the migrated demo gate above; those are release gates, not unreported skips.
 
 #### Scenario: Built package install smoke
 - **WHEN** both newly built gem files are installed into the isolated location and a fresh process requires and eager-loads them
@@ -311,7 +311,7 @@ Package inspection MUST include licenses, READMEs, provider, testing (`store_exa
 
 #### Scenario: Full delivery matrix
 - **WHEN** owner or CI performs the remaining release gates
-- **THEN** all four SQL gems run against SQLite and every configured PostgreSQL, MySQL and MariaDB version, and the migrated demo suite and strict docs build pass before release
+- **THEN** all five SQL gems (plus `test/hardening-sql`) run against SQLite and every configured PostgreSQL, MySQL and MariaDB version, and the migrated demo suite and strict docs build pass before release
 
 ### Requirement: Excluded names
 Code, comments, commit messages, PR descriptions, and documentation introduced by this change MUST follow repository naming and attribution policy: no competing-framework names or AI attribution markers, without rewriting pre-existing documentation.

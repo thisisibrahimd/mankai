@@ -7,7 +7,7 @@ Define the Writer, the only object that changes tuples: validation and failure p
 ## ADDED Requirements
 
 ### Requirement: Public Writer API and error mapping
-The Writer SHALL expose exactly the eight signatures and results in design §4.8. `write` and `delete` flatten Arrays; `write_each` consumes lazily. Expected failures are `:too_many_tuples`, `:invalid_tuple` (including `:already_expired`), and `:conflicting_tuple` with documented payloads. Bad shape, ranges, or selectors raise `ArgumentError`; malformed references raise `InvalidRefError`. Database, unique, deadlock, lock-timeout, serialization, and busy errors propagate unchanged.
+The Writer SHALL expose design §4.8’s eight methods. `write`/`delete` flatten Arrays incrementally (cycle-checked, depth-capped at 64, bounded by `max_write_size + 1`); `transact` requires flat Arrays; `write_each` is lazy. Expected failures are `:too_many_tuples`, `:invalid_tuple` (including `:already_expired`), and `:conflicting_tuple` (first conflicting insert by key). Bad shape/ranges/selectors raise `ArgumentError`; bad refs raise `InvalidRefError`; DB errors propagate.
 
 #### Scenario: Success counts
 - **WHEN** `write("document:42#owner@user:alice")` succeeds
@@ -26,7 +26,7 @@ The Writer SHALL expose exactly the eight signatures and results in design §4.8
 - **THEN** `ArgumentError` is raised before the store is called
 
 ### Requirement: Validation and failure precedence
-`write`, `delete`, and `transact` SHALL follow design §4.8’s exact precedence: count raw inputs before parse or deduplication (`max_write_size`, default 1_000); obtain one instant and parse all; validate inserts in input order with schema before expiry; then collapse duplicates keeping last and detect insert/delete key conflicts. Validation failures write nothing. Empty `transact` or `write()` returns zero Success without store access.
+`write`, `delete`, and `transact` SHALL follow design §4.8: count raw inputs first (`max_write_size`, default 1_000; `:too_many_tuples` emits its write Failure event without parsing or reading the clock); parse inputs pre-instrumentation without reading the clock; inside instrumentation read one UTC instant, validate inserts in order (schema before expiry), collapse duplicates keeping last, and detect conflicts. Empty calls return zero Success without store access.
 
 #### Scenario: Count precedes parsing and de-duplication
 - **WHEN** 1_001 raw inputs include duplicates or malformed text and the default maximum is 1_000
@@ -179,7 +179,7 @@ An object selector SHALL match every relation and subject on exactly that object
 - **THEN** the renewed row survives, the result reports one deletion, and no third row is selected to fill the limit
 
 ### Requirement: Clock reads and one event per public writer
-Public Writer calls SHALL read `now` at most once and exactly once for `write`, `delete`, `transact`, `write_each`, and `delete_expired`, reusing it across batches; `delete_all` reads none. Every public write emits exactly one `mankai.authz.write` event after the operation, never per batch, with whole-operation totals. Failure events carry the first failure Symbol and zero counts even after partial `write_each` commits; pre-instrumentation ArgumentErrors emit none. See design §§4.8 and 4.11.
+Public Writer calls SHALL read `now` at most once: zero for `delete_all`, `:too_many_tuples`, or pre-instrumentation errors; once for executed `write`, `delete`, `transact`, `write_each`, and `delete_expired` (reused across batches). Emit one `mankai.authz.write` event with whole-operation totals; Failure events report the first Symbol and zero counts even after partial `write_each` commits; pre-instrumentation errors emit none. See design §§4.8 and 4.11.
 
 #### Scenario: Backfill uses one instant and one event
 - **GIVEN** three batches and a clock that changes on every call

@@ -7,7 +7,7 @@ Define mankai-authz-sql: the Sequel store, exact table and collation rules, port
 ## ADDED Requirements
 
 ### Requirement: Store factory and constructor
-`Mankai::Authz::SQL.store(gateway: "db.gateway", table: :authz_tuples, logger_key: "logger")` SHALL return a factory `->(container) { Store.new(db:, table:) }`, resolving the gateway from a container key, ROM gateway, or `Sequel::Database`. On SQLite without an `after_connect` busy handler, it SHALL emit a structured warning (`Hanami::UniversalLogger`-compatible kwargs tagged `"mankai-authz-sql"` via `logger_key` when present, falling back to `$stderr.write` — never `Kernel#warn`, matching `mankai-cache-sql`) without replacing the connection. `Store.new(db:, table:)` is public and strictly validates `table` as a `Symbol` or `Sequel::SQL::QualifiedIdentifier` with valid identifier components (raising `ConfigurationError` otherwise). Every operation on one Store instance MUST use its configured `db` and table.
+`Mankai::Authz::SQL.store(gateway: "db.gateway", table: :authz_tuples, logger_key: "logger")` SHALL return `->(container) { Store.new(db:, table:) }`, resolving a container key, ROM gateway, or `Sequel::Database`. Missing SQLite busy handlers emit a structured warning (`logger_key` or `$stderr.write`, never `Kernel#warn`) without replacing `db`. `Store.new` validates `table` (`Symbol` or valid `QualifiedIdentifier`, else `ConfigurationError`).
 
 #### Scenario: Qualified table
 - **WHEN** `Store.new(db:, table: Sequel[:tenant_a][:authz_tuples])` is built
@@ -18,7 +18,7 @@ Define mankai-authz-sql: the Sequel store, exact table and collation rules, port
 - **THEN** a structured warning is logged via the container logger (or `$stderr.write` fallback, never `Kernel#warn`) and no connection is replaced
 
 ### Requirement: Table, byte collations, and useful indexes
-The migration SHALL create the exact columns (including `size: 64` for `object_namespace`, `relation`, `subject_namespace`, `subject_relation` and `size: 255` for `object_key`, `subject_key`) and three indexes in design §5.2, including unique key, subject and `(expires_at,id)` indexes. Text SHALL use byte-exact no-padding collations (`ascii`/`ascii_bin` for the 4 ASCII name columns and `utf8mb4` byte-exact no-padding for the 2 key columns on MySQL-family adapters so the 6-column composite index stays under 3,072 bytes) with explicit `ENGINE=InnoDB`; MariaDB is selected by `mariadb?`. `Migration.render` SHALL validate `table` against `/\A[a-z][a-z0-9_]*\z/`, index length `<= 63`, and `migration_dsl` against `%w[ROM::SQL Sequel]` (raising `ConfigurationError` otherwise), and include an editable-migration header comment; `Migration.apply` SHALL build `Sequel.migration` directly in Ruby (never `eval`). Existing MySQL-family tables SHALL prove InnoDB lazily once per `Store` instance (mutex-guarded, using `TABLE_SCHEMA = DATABASE()` for unqualified tables) before tuple access. Locale-dependent or padding collations and nontransactional engines are forbidden.
+The migration SHALL create design §5.2’s columns (`size: 64` names, `size: 255` keys), 3 indexes, byte collations (`mariadb?` selects MariaDB; PG uses `collate: :C`), and `ENGINE=InnoDB`. `Migration.render` validates `table`, index length `<= 63`, and `migration_dsl` (`%w[ROM::SQL Sequel]`, else `ConfigurationError`) with an editable header; `apply` uses pure Ruby (no `eval`). MySQL-family `Store` lazily proves InnoDB once per instance.
 
 #### Scenario: Two tables in one database
 - **WHEN** the default table and a second table are installed in one SQLite database
@@ -30,7 +30,7 @@ The migration SHALL create the exact columns (including `size: 64` for `object_n
 
 #### Scenario: Adapter collation, column sizes, and engine selection
 - **WHEN** the migration is rendered or applied on each adapter
-- **THEN** the four name columns have `size: 64` and the two key columns have `size: 255`; MySQL uses `ascii_bin` + `utf8mb4_0900_bin`, MariaDB selected through `mariadb?` uses `ascii_bin` + `utf8mb4_nopad_bin`, PostgreSQL uses `COLLATE "C"`, SQLite uses `BINARY`, and every MySQL-family table declares `utf8mb4` and `ENGINE=InnoDB`
+- **THEN** the four name columns have `size: 64` (using `"varchar(64) CHARACTER SET ascii"` on MySQL-family) and the two key columns have `size: 255`; MySQL uses `ascii_bin` + `utf8mb4_0900_bin`, MariaDB selected through `mariadb?` uses `ascii_nopad_bin` + `utf8mb4_nopad_bin`, PostgreSQL uses `collate: :C`, SQLite uses `BINARY`, and every MySQL-family table declares `utf8mb4` and `ENGINE=InnoDB`
 
 #### Scenario: Existing nontransactional table is rejected before tuple access
 - **WHEN** a custom MySQL-family table is missing, ambiguous, or uses an engine other than InnoDB
@@ -41,7 +41,7 @@ The migration SHALL create the exact columns (including `size: 64` for `object_n
 - **THEN** `<table>_expires_at` leads with `expires_at` and includes `id` second, matching `ORDER BY expires_at, id`
 
 ### Requirement: Valid UTF-8 and raw-SQL distinction matrix
-Every tuple-row input String SHALL be valid UTF-8; invalid input raises `ArgumentError` before SELECT or mutation, while invalid physical data raises `StorageFormatError` (identifying table and primary `id`, using a targeted error-path `MIN(id)` query on `SELECT DISTINCT`/covering reads, and preserving `cause`). Raw-SQL uniqueness, exact SELECT and ordering examples SHALL cover composed/decomposed, case and trailing-space pairs. Trailing-space fixtures are raw-SQL-only; Store decoding raises `StorageFormatError`. Store-level distinction examples use only valid case/composed pairs. See design §§5.2 and 5.5.
+Input Strings SHALL be valid UTF-8 (`ArgumentError` before SQL); malformed persisted rows raise `StorageFormatError` naming table and primary `id` (via error-path `MIN(id)` on `DISTINCT`/covering reads, preserving `cause`). Raw-SQL tests SHALL cover composed/decomposed, case, and `object_key`/`subject_key` trailing-space pairs. Trailing-space fixtures are raw-SQL-only (Store decoding raises `StorageFormatError`); Store tests use valid pairs. See design §§5.2 and 5.5.
 
 #### Scenario: Composed and decomposed ids
 - **WHEN** raw SQL inserts otherwise identical rows with composed and decomposed forms of the same visible id
@@ -52,7 +52,7 @@ Every tuple-row input String SHALL be valid UTF-8; invalid input raises `Argumen
 - **THEN** both persist and `direct?` for `user:Alice` does not match `user:alice`
 
 #### Scenario: Trailing spaces are raw-SQL-only fixtures
-- **WHEN** raw SQL inserts an id pair differing only by a trailing space
+- **WHEN** raw SQL inserts an `object_key` or `subject_key` pair differing only by a trailing space
 - **THEN** raw uniqueness, exact SELECT and binary ordering keep them distinct without padding, while any Store operation that decodes the malformed row raises `StorageFormatError` rather than returning it
 
 #### Scenario: Invalid UTF-8 input
@@ -60,7 +60,7 @@ Every tuple-row input String SHALL be valid UTF-8; invalid input raises `Argumen
 - **THEN** `ArgumentError` is raised before INSERT or SELECT and no replacement character is stored
 
 ### Requirement: SQL reads implement the portable Store contract
-SQL reads SHALL implement design §§4.4 and 5.4 exactly with zero `Sequel.lit` calls: whole-second floored UTC live predicates; one `SELECT 1 ... LIMIT 1` for direct exact and eligible-wildcard matching; normalized 500-triple chunks with per-chunk distinct, order, and limit then global merge, deduplication, sort, and limit; binary `object_key > after`; numeric `id > cursor ORDER BY id` with `limit+1` (returning an empty `Page` in Ruby when `cursor.to_i >= (1 << 63) - 1`); and one grouped, explicitly ordered stats query with conditional `Sequel.case` live and expired counts coerced with `.to_i`. Empty subjects issue no SELECT.
+SQL reads SHALL implement design §§4.4 and 5.4 with zero `Sequel.lit`: formatted UTC live predicates; one `SELECT 1 ... LIMIT 1` for `direct?`; 500-triple chunks (per-chunk distinct/order/limit then global merge/dedup/sort/limit); binary `object_key > after`; numeric `id > cursor` with `limit+1` (empty `Page` in Ruby when `cursor.to_i >= (1 << 63) - 1`); and one ordered stats query with `.to_i` `Sequel.case` counts. Empty subjects run no SELECT.
 
 #### Scenario: Exact comparison
 - **GIVEN** a tuple for `user:Alice`
@@ -81,10 +81,10 @@ SQL reads SHALL implement design §§4.4 and 5.4 exactly with zero `Sequel.lit` 
 - **THEN** one grouped query returns every group ordered by namespace and relation with each row counted exactly once as an `Integer`
 
 ### Requirement: UTC conversion without global timezone changes
-SQL SHALL bind supplied `now` (floored to whole UTC seconds for all expiry predicates so MySQL/MariaDB `DATETIME(0)` sub-second rounding and SQLite `TEXT` format drift cannot misclassify live vs expired tuples), new `created_at`, and `expires_at` as UTC on every adapter. Timestamp columns are UTC wall-clock fields with whole-second expiry precision; String and Time-like driver values are rebuilt zone-independently with `Time.utc(...)` or equivalent. Never assign `ENV["TZ"]` or Sequel timezone globals. Timezone examples cover both driver types on all adapters in subprocesses or with complete save and restore, asserting unchanged globals. See design §5.3.
+SQL SHALL bind outbound `now`, `created_at`, and `expires_at` as formatted whole-second UTC strings (`strftime("%Y-%m-%d %H:%M:%S")`) per design §5.3, bypassing `Sequel.database_timezone`, `DATETIME(0)` rounding, and SQLite fractional drift. Decode String and Time-like values via `Time.utc(...)`. Never mutate `ENV["TZ"]` or Sequel timezone globals. Tests cover both driver types under `database_timezone = :local` + non-UTC `TZ` and assert unchanged globals.
 
 #### Scenario: Non-UTC process with a Time driver value
-- **GIVEN** `TZ=America/New_York` and unchanged non-UTC Sequel global settings
+- **GIVEN** `TZ=America/New_York` and unchanged non-UTC Sequel global settings (`Sequel.database_timezone = :local`)
 - **WHEN** a tuple expiring at 2027-01-01 12:00:00 UTC is written and its driver returns a Time
 - **THEN** it reads back as exactly that UTC instant, remains live at 11:59:59.900 UTC, expires at 12:00:00 UTC, and every global setting has its original value after the example
 
@@ -150,7 +150,7 @@ Each `delete_all` SHALL open or join a transaction, following design §5.4. Serv
 - **THEN** cleanup reports only its actual deletion and does not replace the row; the later renewal MAY upsert a fresh row with a new insertion position and `created_at`, and that renewed grant survives as a later write without a hidden retry
 
 ### Requirement: Store-owned and joined snapshot isolation
-`snapshot` SHALL follow design §5.4’s adapter matrix: PostgreSQL `REPEATABLE READ`/`SERIALIZABLE`, MySQL-family `REPEATABLE READ` only, and stable SQLite with `PRAGMA read_uncommitted = 0`. Joined snapshots SHALL prove actual current isolation on the same connection using `current_setting`, `INNODB_TRX`, or the pragma. Weak/unknown levels, MySQL `SERIALIZABLE`, missing metadata, metadata access-denied errors (strictly MySQL/MariaDB error codes `1227`, `1142`, `1044`, letting disconnects/timeouts propagate unchanged), or dirty SQLite raise `SnapshotIsolationError` (preserving `cause`) before SELECT. Never switch connections.
+`snapshot` SHALL branch on `db.in_transaction?` first and enforce design §5.4’s matrix: PG `REPEATABLE READ`/`SERIALIZABLE`, MySQL-family `REPEATABLE READ`, SQLite `read_uncommitted = 0`. Joined snapshots prove actual isolation on the same connection (`current_setting`, `INNODB_TRX`, or pragma). Weak/unknown levels, MySQL `SERIALIZABLE`, missing metadata, codes `1227`/`1142`/`1044` (`#error_code`/`#error_number`), or dirty SQLite raise `SnapshotIsolationError` before SELECT.
 
 #### Scenario: READ COMMITTED is rejected before reading
 - **WHEN** `store.snapshot` joins a server app transaction at `READ COMMITTED` and the block attempts `direct?`
@@ -275,7 +275,7 @@ Local SQL specs SHALL run on SQLite; owner/CI runs real server cells for collati
 - **THEN** local output identifies memory and SQLite coverage, while server output identifies each adapter, isolation level, collation, row-lock, MVCC, and EXPLAIN cell without requiring a local database server
 
 ### Requirement: Install command and Hanami::Diagnostics
-Under Hanami's CLI, `mankai-authz-sql` SHALL register `hanami authz install [--table=NAME]`, which writes the migration once into the app and prints the next migration step. `mankai-authz-sql.gemspec` SHALL also declare `spec.metadata["hanami_diagnostics"] = "lib/mankai/authz/sql/hanami_diagnostics.rb"` (Zeitwerk-ignored in `sql.rb`) and ship `Mankai::Authz::SQL::Diagnostics::MissingTables` matching missing `authz_tuples` (or custom table) `Sequel::DatabaseError` failures across SQLite, PostgreSQL, MySQL, and MariaDB with remediation hints (`hanami authz install` and `hanami db migrate`), verified by `spec/unit/mankai/authz/sql/diagnostics_spec.rb`.
+Under Hanami's CLI, `mankai-authz-sql` SHALL register `hanami authz install [--table=NAME]`, writing the migration once and printing the next step. `mankai-authz-sql.gemspec` SHALL set `metadata["hanami_diagnostics"] = "lib/mankai/authz/sql/hanami_diagnostics.rb"` (Zeitwerk-ignored), registering `Diagnostics::MissingTables` (in `diagnostics.rb`) for missing-table errors across all 4 adapters with install/migrate hints, verified in `diagnostics_spec.rb`.
 
 #### Scenario: Install twice
 - **WHEN** `hanami authz install` runs twice

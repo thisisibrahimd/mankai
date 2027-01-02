@@ -111,7 +111,7 @@ Re-entering an active `(object,name)` SHALL return no only for that branch with 
 - **THEN** `view` for alice is denied alone, and separate `check_many` member checks on A and B allow both
 
 ### Requirement: Memoisation is depth-aware and cut-aware
-The evaluator SHALL memoise yes with result metadata and computation depth. Memoise no only if cut-free after subtracting its own pair and `unknown_below` is false; never memoise unknown. Reuse yes or eligible no only at requested depth `<=` computed depth, else recompute subject to the depth guard. Active-path cycle detection precedes memo. Hits do no reads and cost no budget.
+The evaluator SHALL store `(value, depth)` memo entries (`:yes`, or `:no` only when cut-free after subtracting its own pair and `unknown_below` is false; never `:unknown`). Reuse only at `d_req <= d_comp`, returning empty `cut_pairs` and `unknown_below: false` with zero reads/budget; at `d_req > d_comp`, recompute and update `depth` on `:yes`/eligible `:no` without overwriting on `:unknown`. Active-path cycle detection precedes memo.
 
 #### Scenario: Memoised yes is not reused deeper
 - **WHEN** `check_many` first computes a group grant within depth 2 and reaches it one hop deeper next
@@ -148,7 +148,7 @@ After exhaustion, every required read SHALL yield unknown without querying. An i
 - **THEN** alice is denied `view` with `:limit`, never allowed
 
 ### Requirement: Current schema filters stored tuples
-Direct reads SHALL match only the subject forms declared for the relation on the current schema: for an ordinary `Ref` subject, when both exact (`ns`) and wildcard (`ns:*`) are declared, issue one `direct?(o, r, s, now, wildcard: true)` read; when only exact is declared, issue `direct?(o, r, s, now, wildcard: false)`; when only wildcard is declared, issue `direct?(o, r, Ref.wildcard(s.namespace), now, wildcard: false)`; when neither is declared, issue no `direct?` read. Subject-set subjects are queried with `direct?(o, r, s, now, wildcard: false)` only when their `ns#rel` is allowed. `store.subject_sets(o, r, now)` SHALL be skipped when the relation declares no `ns#rel` subject type. Ignore disallowed stored tuples without following or raising. Disallowed rows returned by a broader row read still consume budget, but the evaluator must not issue a read already known to be disallowed.
+Direct and subject-set reads SHALL match only forms declared by the current schema per design §3.3: `direct?` uses `wildcard: true` only when both exact and `ns:*` are allowed for an ordinary `Ref`, `wildcard: false` for exact-only or allowed `SubjectSet`, exact `Ref.wildcard(ns)` for wildcard-only, and skips `direct?` when neither is allowed. Skip `subject_sets` when no `ns#rel` is declared. Discard disallowed returned rows without following/raising while still charging budget.
 
 #### Scenario: Removed wildcard
 - **WHEN** a stored viewer wildcard is no longer declared
@@ -163,7 +163,7 @@ Direct reads SHALL match only the subject forms declared for the relation on the
 - **THEN** it is ignored without raising
 
 ### Requirement: check_many preserves first occurrence and shares state
-`check_many` SHALL deduplicate objects by exact `Ref` equality, keeping first occurrences, and return a `Ref`-keyed Hash in that order. All objects must share one namespace. Nonempty input shares one clock reading, snapshot, memo and budget. Empty input validates subject coercion (including subject namespace existence and that any `SubjectSet` names a declared relation rather than a permission) and permission-name syntax, skips only object-namespace-local permission resolution, and returns `{}` without clock, snapshot or store access.
+`check_many` SHALL require an `Enumerable` `objects:` (`ArgumentError` otherwise), deduplicate by exact `Ref` equality keeping first occurrence, and return a frozen `Ref`-keyed Hash in that order. All objects share one namespace, clock, snapshot, memo and budget. Empty input validates subject coercion (declared namespace and relation-only `SubjectSet`) and permission type/syntax, skips namespace-local lookup, and returns `{}` without clock, snapshot or store access.
 
 #### Scenario: Duplicates preserve first occurrence
 - **WHEN** objects are `[document:2, document:1, document:2]`
@@ -207,7 +207,7 @@ Snapshot and store errors SHALL propagate unchanged. They MUST NOT become unknow
 - **THEN** the same error propagates and no Decision is returned
 
 ### Requirement: Programming errors raise before store access
-Wildcard subjects, unknown subject or object namespaces, unknown permissions and subject sets naming permissions SHALL raise `InvalidRefError`, `UnknownNamespaceError` or `UnknownPermissionError` as applicable before store access. They are not three-valued outcomes.
+`permission:` SHALL accept any declared relation or permission (`schema.definition`). Non-String/Symbol `permission:` or non-Enumerable `objects:` raises `ArgumentError`; wildcard subjects or invalid permission-name syntax/encoding raise `InvalidRefError`; unknown namespaces raise `UnknownNamespaceError`; undeclared names or permission `SubjectSet`s raise `UnknownPermissionError` before store access. None is a three-valued outcome.
 
 #### Scenario: Misspelled permission
 - **WHEN** `check` is called with permission `:edti`

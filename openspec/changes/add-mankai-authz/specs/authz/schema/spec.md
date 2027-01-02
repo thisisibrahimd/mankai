@@ -7,7 +7,7 @@ Define the Ruby schema language, deterministic tuple validation and exact graph 
 ## ADDED Requirements
 
 ### Requirement: Schema definition returns a deeply frozen value
-`Mankai::Authz::Schema.define` SHALL evaluate its block with a builder and return a deeply frozen `Schema` as required by the references delta. It MUST NOT store state on any class. Namespaces without blocks are pure subject namespaces.
+`Mankai::Authz::Schema.define` SHALL evaluate its block with a builder and return a deeply frozen `Schema` as required by the references delta; an empty `Schema.define {}` is valid (`namespaces == []`). It MUST NOT store state on any class. Namespaces without blocks are pure subject namespaces.
 
 #### Scenario: Two schemas in one process
 - **WHEN** two schemas are defined consecutively
@@ -33,7 +33,7 @@ DSL names SHALL be Symbols, converted only with `Symbol#to_s` and stored as Stri
 - **THEN** `SchemaError` names the duplicate declaration
 
 ### Requirement: Relation subject types
-`relation name, subjects: [...]` SHALL accept exactly `"ns"`, `"ns#rel"` and `"ns:*"`, satisfying the references delta's String and UTF-8 rules. They allow plain objects, subject sets through a relation, and wildcard tuples respectively. A wildcard requires its explicit entry. A subject-set entry naming a permission is invalid.
+`relation name, subjects: [...]` SHALL accept unique exact UTF-8 Strings of forms `"ns"`, `"ns#rel"` and `"ns:*"` (duplicate entries raise `SchemaError`), allowing plain objects, subject sets through a relation, and wildcard tuples respectively. A wildcard requires its explicit entry. A subject-set entry naming a permission is invalid.
 
 #### Scenario: Wildcard not declared
 - **WHEN** `document:1#editor@user:*` is validated and `editor` lists only `"user"`
@@ -195,7 +195,7 @@ For each rejected full-graph SCC, select the lexicographically smallest excluded
 
 #### Scenario: Subject set types
 - **WHEN** `subject_set_types` is called on the example schema
-- **THEN** it returns exactly the frozen String `"group#member"`
+- **THEN** it returns the frozen Array `["group#member"]` containing the frozen String `"group#member"`
 
 #### Scenario: Wildcard query is exact
 - **WHEN** a relation declares `"user"` but not `"user:*"`

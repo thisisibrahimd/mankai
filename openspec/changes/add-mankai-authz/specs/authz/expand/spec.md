@@ -7,14 +7,14 @@ Define `expand`: a deeply immutable explanation tree using check's snapshot, sch
 ## ADDED Requirements
 
 ### Requirement: Expand returns a fully typed Tree
-`expand` SHALL return a deeply frozen `Tree` with one clock, snapshot, schema filter, depth limit and budget. Kinds: `:union`, `:intersection`, `:exclusion`, `:relation`, `:from`, `:depth_limit`, `:cycle`. Nodes have `object`, `name`, `subjects`, `children`, `subjects_truncated`, `children_truncated` and `read_truncated`. Operators use the enclosing definition name; relation/from nodes use their relation.
+`expand` SHALL return a deeply frozen `Tree` with one clock, snapshot, schema filter, depth limit and budget, accepting any declared relation or permission. Kinds: `:union`, `:intersection`, `:exclusion`, `:relation`, `:from`, `:depth_limit`, `:cycle`. Fields: non-wildcard `Ref` `object`, String `name`, frozen `Array<Ref>` `subjects`, frozen `Array<Tree>` `children`, and three truncation Booleans. Operators use the enclosing definition name; relation/from nodes use their relation `r`.
 
 #### Scenario: Folder-inherited document
 - **WHEN** `view` is expanded on a document whose parent folder has viewers
 - **THEN** its exclusion base contains a from node with the folder's view subtree
 
 ### Requirement: Cycle and depth placeholders preserve their positions
-Re-entering an active pair SHALL produce a `:cycle` leaf. A target beyond `max_depth`, or a data-backed node whose required read exhausts budget, SHALL produce `:depth_limit`. Placeholders record the target object/name, have empty subjects and children, and all flags false. Depth refusal precedes target cycle detection and reads. Snapshot/database errors propagate rather than returning a partial tree.
+Re-entering an active pair SHALL produce a `:cycle` leaf. A target beyond `max_depth`, or a data-backed node whose required read exhausts budget, SHALL produce `:depth_limit`. Placeholders record the target `object`/`name` (a budget-replaced `:from(r, n)` uses `name: r`), empty subjects/children, and all flags false. Depth refusal precedes target cycle detection and reads. Snapshot/database errors propagate rather than returning a partial tree.
 
 #### Scenario: Cycle in data
 - **WHEN** expansion re-enters an active `(object,name)` pair
