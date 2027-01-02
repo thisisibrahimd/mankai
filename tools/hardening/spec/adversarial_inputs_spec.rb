@@ -314,6 +314,9 @@ RSpec.describe "Layer 1: Adversarial Inputs & Property-Based Fuzzing" do
       end
 
       hostile_option_hashes = [
+        {nil => 1},
+        {"\xC3\x28".dup.force_encoding(Encoding::UTF_8) => 1},
+        {"table".encode(Encoding::UTF_16BE) => 1},
         {table: "sockets; DROP TABLE x"},
         {table: "123bad"},
         {table: "\xC3\x28".dup.force_encoding(Encoding::UTF_8)},

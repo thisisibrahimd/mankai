@@ -124,4 +124,28 @@ RSpec.describe Mankai::Sockets::ProviderSource do
 
     expect(registered).to include(:"mankai.sockets.connect", :"mankai.sockets.broadcast")
   end
+
+  it "picks up notifications registered after prepare and resets channel map when retrying start" do
+    registered = []
+    bus = Object.new
+    bus.define_singleton_method(:register_event) { |id| registered << id }
+    bus.define_singleton_method(:instrument) { |_id, _payload = {}, &block| block&.call }
+
+    app = container do |config|
+      valid_config.call(config)
+      config.allowed_origins = nil
+    end
+    app.register("channels.chat", TestChannel.new)
+    source = app.providers[:sockets].source
+    source.prepare
+    expect(registered).to be_empty
+
+    app.register("notifications", bus)
+    expect { source.start }.to raise_error(Mankai::Sockets::ConfigurationError)
+
+    source.config.allowed_origins = :same_origin
+    source.start
+    expect(registered).to include(:"mankai.sockets.connect", :"mankai.sockets.broadcast")
+    source.stop
+  end
 end

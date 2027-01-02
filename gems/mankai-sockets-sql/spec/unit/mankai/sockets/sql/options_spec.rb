@@ -30,4 +30,19 @@ RSpec.describe Mankai::Sockets::SQL::Options do
       expect { described_class.call(options) }.to raise_error(Mankai::Sockets::ConfigurationError)
     end
   end
+
+  it "raises ConfigurationError on non-Hash inputs, hostile keys, invalid encodings, and non-finite floats" do
+    bad_utf8 = "\xC3\x28".dup.force_encoding(Encoding::UTF_8)
+    utf16 = "sockets_messages".encode(Encoding::UTF_16BE)
+
+    [
+      nil, false, 123,
+      {nil => 1}, {bad_utf8 => 1}, {utf16 => 1},
+      {table: bad_utf8}, {table: utf16},
+      {polling_interval: Float::NAN}, {polling_interval: Float::INFINITY}, {polling_interval: 10**400},
+      {late_commit_window: Float::INFINITY}, {late_commit_window: 10**400}
+    ].each do |bad|
+      expect { described_class.call(bad) }.to raise_error(Mankai::Sockets::ConfigurationError)
+    end
+  end
 end

@@ -306,5 +306,29 @@ RSpec.describe Mankai::Cache::SQL::Store do
     ensure
       plain&.disconnect
     end
+
+    it "normalizes created_at and cleanup cutoffs to UTC across non-UTC timezones" do
+      old_tz = ENV.fetch("TZ", nil)
+      old_db_tz = Sequel.database_timezone
+      old_app_tz = Sequel.application_timezone
+      ENV["TZ"] = "America/New_York"
+      Sequel.database_timezone = nil
+      Sequel.application_timezone = nil
+
+      created = Time.utc(2027, 6, 15, 12, 0, 0)
+      store = described_class.new(db: DB, max_age: 60, expiry: :inline, clock: -> { created })
+      store.write("tz_key", "payload".b, expires_at: nil)
+
+      expect(store.cleanup((created + 30).to_f)).to eq(0)
+      expect(store.cleanup((created + 30).getlocal)).to eq(0)
+      expect(store.cleanup((created + 120).to_f)).to eq(1)
+
+      store.write("tz_local_key", "payload".b, expires_at: nil)
+      expect(store.cleanup((created + 120).getlocal)).to eq(1)
+    ensure
+      old_tz.nil? ? ENV.delete("TZ") : ENV["TZ"] = old_tz
+      Sequel.database_timezone = old_db_tz
+      Sequel.application_timezone = old_app_tz
+    end
   end
 end

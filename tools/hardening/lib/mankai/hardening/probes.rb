@@ -35,7 +35,7 @@ module Mankai
           leaked = open_ios - before
           unless leaked.empty?
             details = leaked.map { |io| "#{io.class}(fileno=#{safe_fileno(io)}, inspect=#{io.inspect})" }
-            leaked.each { |io| io.close unless io.closed? }
+            leaked.each { |io| safely_close_io(io) }
             raise "Leaked #{leaked.size} open IO handle(s):\n#{details.join("\n")}" unless failed
           end
         end
@@ -52,8 +52,8 @@ module Mankai
         verify_trap_outcome!(reader, result, timeout)
       ensure
         Signal.trap("USR1", previous) if previous
-        reader&.close
-        writer&.close
+        safely_close_io(reader)
+        safely_close_io(writer)
       end
 
       # Asserts that `lock` (Mutex or Monitor) is NOT held by the current thread. Call from
@@ -176,6 +176,13 @@ module Mankai
         nil
       end
       private_class_method :safe_fileno
+
+      def self.safely_close_io(io)
+        io.close if io && !io.closed?
+      rescue IOError
+        nil
+      end
+      private_class_method :safely_close_io
     end
   end
 end

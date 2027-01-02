@@ -80,6 +80,7 @@ module Mankai
           end
 
           options = raw.dup
+          validate_keys!(options)
           normalize_float_options!(options)
           options[:table] = validate_table!(options[:table]) if options.key?(:table)
 
@@ -89,6 +90,16 @@ module Mankai
           end
 
           DEFAULTS.merge(result.to_h).freeze
+        end
+
+        # @api private
+        # @since 0.1.1
+        def validate_keys!(options)
+          options.each_key do |key|
+            next if key.is_a?(Symbol) && DEFAULTS.key?(key)
+
+            raise ConfigurationError, "unknown mankai-sockets-sql option: #{key.inspect}"
+          end
         end
 
         # @api private

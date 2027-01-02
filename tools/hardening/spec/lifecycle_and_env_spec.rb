@@ -217,6 +217,8 @@ RSpec.describe "Layer 5: Lazy Boot, Provider Contracts, Post-Fork Safety & Timez
           val = store.read("in_child")
           store.close
           val == "v2".b
+        ensure
+          sandbox.db.disconnect
         end
 
         expect(child_ok).to be(true)
@@ -247,6 +249,8 @@ RSpec.describe "Layer 5: Lazy Boot, Provider Contracts, Post-Fork Safety & Timez
           id2 = backend.publish("chat:fork", '{"msg":"child"}')
           backend.stop
           id2
+        ensure
+          sandbox.db.disconnect
         end
 
         expect(child_id).to be > id1
@@ -268,16 +272,17 @@ RSpec.describe "Layer 5: Lazy Boot, Provider Contracts, Post-Fork Safety & Timez
 
               env = Mankai::Jobs::Envelope.new(
                 id: "job_tz_1", job: "jobs.tz", args: {}, queue: "tz_q", priority: 0,
-                scheduled_at: nil, attempts: 0, enqueued_at: now - 5, concurrency: nil
+                scheduled_at: nil, attempts: 0, enqueued_at: now, concurrency: nil
               )
               store.push_many([env])
 
+              # Advance clock 45s so negative UTC offsets cannot mask timezone skew via clamp(0, nil).
+              now += 45
               queues = store.admin.queues
               tz_q = queues.find { |q| q[:name] == "tz_q" }
               expect(tz_q).not_to be_nil
-              expect(tz_q[:latency]).to be >= 0, "negative latency in TZ=#{tz}, sequel_tz=#{seq_tz.inspect}"
-              expect(tz_q[:latency]).to be < 3600,
-                "skewed latency (#{tz_q[:latency]}s) in TZ=#{tz}, sequel_tz=#{seq_tz.inspect}"
+              expect(tz_q[:latency]).to be_within(1).of(45),
+                "skewed latency (#{tz_q[:latency]}s, expected ~45s) in TZ=#{tz}, sequel_tz=#{seq_tz.inspect}"
             end
           end
         end
@@ -300,13 +305,19 @@ RSpec.describe "Layer 5: Lazy Boot, Provider Contracts, Post-Fork Safety & Timez
 
               store.write("tz_key", "payload".b, expires_at: nil)
 
-              # 30 seconds later (Float epoch): must NOT expire.
+              # 30 seconds later (Float epoch and local Time): must NOT expire.
               expect(store.cleanup((created + 30).to_f)).to eq(0)
+              expect(store.cleanup((created + 30).getlocal)).to eq(0)
               expect(store.read("tz_key")).to eq("payload".b)
 
               # 120 seconds later (Float epoch): MUST expire.
               expect(store.cleanup((created + 120).to_f)).to eq(1)
               expect(store.read("tz_key")).to be_nil
+
+              # 120 seconds later (local Time): MUST expire.
+              store.write("tz_local_key", "payload".b, expires_at: nil)
+              expect(store.cleanup((created + 120).getlocal)).to eq(1)
+              expect(store.read("tz_local_key")).to be_nil
             end
           end
         end

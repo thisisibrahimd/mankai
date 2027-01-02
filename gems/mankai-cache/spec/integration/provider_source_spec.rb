@@ -271,4 +271,19 @@ RSpec.describe Mankai::Cache::ProviderSource do
         .to raise_error(Mankai::Cache::ConfigurationError, /expires_in/)
     end
   end
+
+  it "picks up notifications registered after prepare when start runs" do
+    registered = []
+    bus = Object.new
+    bus.define_singleton_method(:register_event) { |id| registered << id }
+    bus.define_singleton_method(:instrument) { |_id, _payload = {}, &block| block&.call }
+
+    app = container
+    app.prepare(:cache)
+    expect(registered).to be_empty
+
+    app.register("notifications", bus)
+    app.start(:cache)
+    expect(registered).to include(:"mankai.cache.read", :"mankai.cache.write")
+  end
 end

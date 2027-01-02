@@ -104,7 +104,7 @@ a warning to standard error when no logger is registered) when it creates the st
 | `max_size` | `nil` | The approximate maximum number of bytes of keys and values. If `nil`, there's no limit. |
 | `expiry_batch_size` | `100` | The number of entries that each expiry pass examines. A pass runs every `expiry_batch_size / 2` writes. |
 | `expiry` | `:thread` | Where expiry passes run: `:thread` runs them in a background thread, and `:inline` runs them in the writing thread. |
-| `clock` | `-> { Time.now }` | An object whose `call` returns the current `Time`. The store uses it for `created_at` and `max_age`. |
+| `clock` | `-> { Time.now.utc }` | An object whose `call` returns the current `Time`. The store uses it for `created_at` and `max_age`. |
 | `on_error` | Emits `mankai.cache.sql.error` and logs via `logger` | An object whose `call` receives each error that a background expiry pass raises. Falls back to standard error when neither `logger` nor `notifications` is registered. |
 
 When the provider starts, an unknown option raises `ArgumentError`, and an invalid `gateway`,

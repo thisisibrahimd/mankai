@@ -23,7 +23,7 @@ module Mankai
       end
 
       def self.connection_options(url, max_connections: 10)
-        opts = {max_connections: max_connections, pool_timeout: 10}
+        opts = {max_connections: max_connections, pool_timeout: 10, keep_reference: false}
         if url.start_with?("sqlite")
           opts[:after_connect] = ->(conn) { conn.busy_handler_timeout = 5000 }
         end
@@ -71,7 +71,7 @@ module Mankai
       def reset!
         case @schema
         when :jobs
-          Mankai::Jobs::SQL::Tables.new.to_h.each_value { |table| @db[table].delete }
+          Mankai::Jobs::SQL::Tables.new.to_h.values.reverse.each { |table| @db[table].delete }
         when :cache
           @db[Mankai::Cache::SQL::Store::DEFAULT_TABLE].delete
         when :sockets

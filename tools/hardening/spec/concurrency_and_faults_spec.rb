@@ -14,7 +14,6 @@ RSpec.describe "Layers 3 & 4: Concurrency, Lock-Free IO, Trap Safety, Faults, Le
         target = File.join(dir, "app", "sample.rb")
         File.write(target, "v1")
 
-        nil
         app = Class.new do
           attr_accessor :reloader, :should_raise, :reloads
 
@@ -50,7 +49,6 @@ RSpec.describe "Layers 3 & 4: Concurrency, Lock-Free IO, Trap Safety, Faults, Le
     end
 
     it "never holds Sockets::Hub@mutex during backend subscribe/unsubscribe or session delivery" do
-      nil
       backend = Class.new do
         attr_accessor :hub
 
@@ -115,7 +113,7 @@ RSpec.describe "Layers 3 & 4: Concurrency, Lock-Free IO, Trap Safety, Faults, Le
 
           fake_store = Data.define(:db).new(db: fake_db)
           entered << true
-          release.pop
+          release.pop(timeout: 5)
           fake_store
         end
 
@@ -130,13 +128,19 @@ RSpec.describe "Layers 3 & 4: Concurrency, Lock-Free IO, Trap Safety, Faults, Le
         probes.assert_no_leaked_threads do
           t1 = Thread.new { backend.process_store }
           t2 = Thread.new { backend.process_store }
-          2.times { entered.pop }
-          2.times { release << true }
+          begin
+            2.times { expect(entered.pop(timeout: 5)).to be(true) }
+            2.times { release << true }
 
-          s1 = t1.value
-          s2 = t2.value
-          expect(s1).to equal(s2)
-          expect(disconnected.size).to eq(1)
+            s1 = t1.value
+            s2 = t2.value
+            expect(s1).to equal(s2)
+            expect(disconnected.size).to eq(1)
+          ensure
+            2.times { release << true }
+            t1.join(2)
+            t2.join(2)
+          end
         end
       end
     end
@@ -156,35 +160,54 @@ RSpec.describe "Layers 3 & 4: Concurrency, Lock-Free IO, Trap Safety, Faults, Le
         allow(store.instance_variable_get(:@expiry)).to receive(:call) do
           expiry_calls += 1
           in_expiry << true
-          allow_finish.pop
+          allow_finish.pop(timeout: 5)
         end
 
         probes.assert_no_leaked_threads do
           store.write("k1", "v1".b, expires_at: nil)
-          in_expiry.pop
+          expect(in_expiry.pop(timeout: 5)).to be(true)
 
+          closers_entered = Queue.new
           closed_order = Queue.new
           t1 = Thread.new do
+            closers_entered << :t1
             store.close
             closed_order << :t1
           end
           t2 = Thread.new do
+            closers_entered << :t2
             store.close
             closed_order << :t2
           end
 
-          # Both close calls must wait while expiry is still active.
-          expect(closed_order.empty?).to be(true)
-          allow_finish << true
+          begin
+            2.times { expect(closers_entered.pop(timeout: 5)).not_to be_nil }
+            deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2.0
+            until (t1.status == "sleep" && t2.status == "sleep") ||
+                  Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+              Thread.pass
+            end
 
-          t1.join(2)
-          t2.join(2)
-          expect(closed_order.size).to eq(2)
+            # Both close calls must be blocked waiting while expiry is still active.
+            expect(t1.alive?).to be(true)
+            expect(t2.alive?).to be(true)
+            expect(closed_order.empty?).to be(true)
 
-          # Post-close writes must NOT spawn another background expiry thread.
-          store.write("k2", "v2".b, expires_at: nil)
-          store.write("k3", "v3".b, expires_at: nil)
-          expect(expiry_calls).to eq(1)
+            allow_finish << true
+            expect(t1.join(2)).to eq(t1)
+            expect(t2.join(2)).to eq(t2)
+            expect(closed_order.size).to eq(2)
+
+            # Post-close writes must NOT spawn another background expiry thread.
+            store.write("k2", "v2".b, expires_at: nil)
+            store.write("k3", "v3".b, expires_at: nil)
+            expect(expiry_calls).to eq(1)
+          ensure
+            allow_finish << true
+            t1.join(2)
+            t2.join(2)
+            store.close
+          end
         end
       end
     end
@@ -263,7 +286,7 @@ RSpec.describe "Layers 3 & 4: Concurrency, Lock-Free IO, Trap Safety, Faults, Le
 
           # Job raises + on_error raises + on_idle raises -> worker thread must survive and run next job.
           pool.post { raise "job failed" }
-          expect(errors_seen.pop.message).to eq("job failed")
+          expect(errors_seen.pop(timeout: 5).message).to eq("job failed")
 
           # Wait for pool to become idle before posting the next job.
           deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2.0
@@ -271,7 +294,7 @@ RSpec.describe "Layers 3 & 4: Concurrency, Lock-Free IO, Trap Safety, Faults, Le
           expect(pool.available_capacity).to eq(1)
 
           pool.post { done << :survived }
-          expect(done.pop).to eq(:survived)
+          expect(done.pop(timeout: 5)).to eq(:survived)
         ensure
           pool.shutdown
           expect(pool.wait_for_termination(2)).to be(true)
@@ -316,20 +339,22 @@ RSpec.describe "Layers 3 & 4: Concurrency, Lock-Free IO, Trap Safety, Faults, Le
         worker = Thread.new do
           monitor.watch(env, nil) do
             started << true
-            finish.pop
+            finish.pop(timeout: 5)
           end
         end
 
-        started.pop
-        now = 120.0
-        monitor.check
+        begin
+          expect(started.pop(timeout: 5)).to be(true)
+          now = 120.0
+          monitor.check
 
-        expect(reported_errors.size).to eq(1)
-        expect(reported_errors.first.first).to be_a(Mankai::Jobs::JobHungError)
-        expect(hung_envelopes.map(&:id)).to eq(["job_hung_1"])
-
-        finish << true
-        worker.join(2)
+          expect(reported_errors.size).to eq(1)
+          expect(reported_errors.first.first).to be_a(Mankai::Jobs::JobHungError)
+          expect(hung_envelopes.map(&:id)).to eq(["job_hung_1"])
+        ensure
+          finish << true
+          worker.join(2)
+        end
       end
     end
 
@@ -380,27 +405,31 @@ RSpec.describe "Layers 3 & 4: Concurrency, Lock-Free IO, Trap Safety, Faults, Le
           )
 
           delivered = Queue.new
-          listener.start(lambda { |queues|
-            delivered << queues
-            raise "receiver exploded"
-          })
+          begin
+            listener.start(lambda { |queues|
+              delivered << queues
+              raise "receiver exploded"
+            })
 
-          expect(delivered.pop).to eq(["default"])
-          expect(delivered.pop).to eq([])
-          # Listener must survive raising receiver & events and reconnect on attempt 2.
-          expect(attempts.pop).to eq(1)
-          expect(attempts.pop).to eq(2)
+            expect(delivered.pop(timeout: 5)).to eq(["default"])
+            expect(delivered.pop(timeout: 5)).to eq([])
+            # Listener must survive raising receiver & events and reconnect on attempt 2.
+            expect(attempts.pop(timeout: 5)).to eq(1)
+            expect(attempts.pop(timeout: 5)).to eq(2)
 
-          # Stopping while sleeping in listen returns promptly and closes all pipes/threads.
-          started_stop = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          listener.stop
-          elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_stop
-          expect(elapsed).to be < 1.5
-          expect(listener.healthy?).to be(false)
+            # Stopping while sleeping in listen returns promptly and closes all pipes/threads.
+            started_stop = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            listener.stop
+            elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_stop
+            expect(elapsed).to be < 1.5
+            expect(listener.healthy?).to be(false)
 
-          # Late listening/lost callbacks after stop must never flip healthy? back to true.
-          listener.send(:listening)
-          expect(listener.healthy?).to be(false)
+            # Late listening/lost callbacks after stop must never flip healthy? back to true.
+            listener.send(:listening)
+            expect(listener.healthy?).to be(false)
+          ensure
+            listener.stop
+          end
         end
       end
     end
