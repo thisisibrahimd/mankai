@@ -23,5 +23,8 @@ group :development, :test do
 end
 
 group :tools do
+  gem "reek"
   gem "rubocop"
+  gem "rubocop-performance"
+  gem "rubocop-rspec"
 end

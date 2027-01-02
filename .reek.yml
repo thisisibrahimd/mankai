@@ -1,0 +1,31 @@
+# Reek configuration for Mankai.
+#
+# All default Reek smell detectors stay enabled. Pre-existing warnings are
+# tracked in the ratchet baseline at tools/quality/reek_baseline.yml and
+# checked via `make lint/reek` (and `make lint/quality` / `make lint/all`).
+#
+# Run Reek directly on any file or directory:
+#   bundle exec reek gems/mankai-jobs/lib
+#
+# Strict burndown run (ignores the baseline):
+#   QUALITY_STRICT=1 make lint/quality
+
+exclude_paths:
+  - .bundle
+  - .venv
+  - pkg
+  - site
+  - tmp
+  - vendor
+  - examples/demo_app/config/db/migrate
+  - examples/demo_app/spec
+  - gems/mankai-cache/spec
+  - gems/mankai-cache-sql/spec
+  - gems/mankai-id/spec
+  - gems/mankai-jobs/spec
+  - gems/mankai-jobs-sql/spec
+  - gems/mankai-sockets/spec
+  - gems/mankai-sockets-sql/spec
+  - tools/hardening/spec
+  - tools/principles/spec
+  - tools/quality/spec

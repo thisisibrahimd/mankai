@@ -36,6 +36,7 @@ jobs:
           scripts/ci-changes "$BASE" --
           gems examples/demo_app scripts tasks tools
           .rubocop.mankai.yml .rubocop_mankai_todo.yml
+          .rubocop.quality.yml .rubocop_quality_todo.yml .reek.yml
           Makefile Gemfile Gemfile.lock
           .github/workflows/test.yml
           ':(exclude,glob)**/*.md' ':(exclude,glob)**/.changes/**'

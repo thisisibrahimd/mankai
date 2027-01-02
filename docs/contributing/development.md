@@ -99,8 +99,12 @@ The following table lists the lint targets:
 
 | Target | Description |
 |---|---|
-| `make lint/all` | Runs ShellCheck on every script, then RuboCop in each gem and the demo app. |
+| `make lint/all` | Runs ShellCheck, tooling RuboCop, principles checks, quality checks (`rubocop-performance`, `rubocop-rspec`, Reek), and RuboCop in each gem and the demo app. |
 | `make lint/shell` | Runs ShellCheck only, at style level. |
+| `make lint/tools` | Runs Hanakai RuboCop style checks on tooling under `tools/` and `scripts/*.rb`. |
+| `make lint/principles` | Runs deterministic `PRINCIPLES.md` checks (`PRINCIPLES_STRICT=1` for full burndown). |
+| `make lint/quality` | Runs `rubocop-performance`, `rubocop-rspec`, and Reek against ratchet baselines (`QUALITY_STRICT=1` for full burndown). |
+| `make lint/reek` | Runs Reek smell checks against `tools/quality/reek_baseline.yml`. |
 | `make lint/fix` | Applies RuboCop's safe autocorrections in every gem. |
 | `make lint/config` | Downloads Hanakai's shared RuboCop config into each gem's `.rubocop.yml`. |
 
