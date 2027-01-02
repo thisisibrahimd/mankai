@@ -375,19 +375,24 @@ module Mankai
       end
 
       # @api private
-      # @since 0.2.0
+      # @since 0.1.1
       def cleanup_session(close_code)
+        @hub.remove(self)
+      ensure
+        close_session_transport(close_code)
+      end
+
+      # @api private
+      # @since 0.1.1
+      def close_session_transport(close_code)
+        @sessions.remove(self)
+      ensure
         begin
-          @hub.remove(self)
+          @socket.close(close_code) unless @socket.closed?
         ensure
-          begin
-            @sessions.remove(self)
-          ensure
-            @socket.close(close_code) unless @socket.closed?
-          end
+          @instrumenter.instrument(:disconnect, session_id: @id, identity_key: @identity&.key,
+            code: close_code.code)
         end
-        @instrumenter.instrument(:disconnect, session_id: @id, identity_key: @identity&.key,
-          code: close_code.code)
       end
 
       # @api private

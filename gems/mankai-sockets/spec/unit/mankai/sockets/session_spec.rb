@@ -406,5 +406,30 @@ RSpec.describe Mankai::Sockets::Session do
     before_count = instrumenter.events.size
     live.text_received(JSON.generate(type: "unsubscribe", id: "nonexistent"))
     expect(instrumenter.events.size).to eq(before_count)
+
+    # Disappeared channel during explicit unsubscribe frame still instruments :unsubscribe cleanly.
+    live.text_received(JSON.generate(type: "subscribe", id: "s2", channel: "chat", params: {room: 2}))
+    allow(live.instance_variable_get(:@channels)).to receive(:fetch)
+      .with("chat").and_return(Dry::Monads::Failure(:unknown_channel))
+    expect { live.text_received(JSON.generate(type: "unsubscribe", id: "s2")) }.not_to raise_error
+    expect(instrumenter.events.count { |name, _| name == :unsubscribe }).to eq(2)
+  end
+
+  it "still removes session, closes socket, and instruments :disconnect when hub.remove raises" do
+    live = described_class.new(
+      id: "session-hub-boom", socket: socket, mailbox: SocketsSpecHelpers::Fakes::Mailbox.new,
+      request: Rack::Request.new({}), authentication: authentication,
+      channels: SocketsSpecHelpers::Fakes::Channels.new(channel), hub: hub, sessions: sessions,
+      limits: limits, instrumenter: instrumenter, clock: clock
+    )
+
+    live.text_received(JSON.generate(type: "hello"))
+    allow(hub).to receive(:remove).and_raise(RuntimeError, "backend down")
+
+    expect { live.close_requested(Mankai::Sockets::CloseCode::GOING_AWAY) }
+      .to raise_error(RuntimeError, "backend down")
+    expect(sessions.instance_variable_get(:@items)).not_to have_key("session-hub-boom")
+    expect(socket.closed?).to be(true)
+    expect(instrumenter.events.map(&:first)).to include(:disconnect)
   end
 end
