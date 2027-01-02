@@ -45,4 +45,90 @@ RSpec.describe "connections across fork", if: Process.respond_to?(:fork) do
       app_db.disconnect
     end
   end
+
+  it "builds process_store concurrently without holding its lock and disconnects losing pools" do
+    entered = Queue.new
+    release = Queue.new
+    disconnected = Queue.new
+
+    builder = lambda do
+      entered << true
+      release.pop
+      db = Object.new
+      db.define_singleton_method(:disconnect) { disconnected << db.object_id }
+      Struct.new(:db).new(db)
+    end
+
+    backend = Mankai::Jobs::SQL::Backend.new(
+      store: stack.store, process_store_builder: builder,
+      runner: stack.runner, builder: stack.builder, logger: null_logger, clock: clock
+    )
+
+    t1 = Thread.new { backend.process_store }
+    t2 = Thread.new { backend.process_store }
+    2.times { entered.pop }
+    2.times { release << true }
+
+    s1 = t1.value
+    s2 = t2.value
+    expect(s1).to equal(s2)
+    expect(disconnected.pop(timeout: 2)).not_to eq(s1.db.object_id)
+
+    backend.close
+    expect(disconnected.pop(timeout: 2)).to eq(s1.db.object_id)
+  end
+
+  it "rebuilds process_store in a forked child and does not close the parent's pool" do
+    built_pids = []
+    disconnected_pids = []
+    builder = lambda do
+      pid = Process.pid
+      built_pids << pid
+      db = Object.new
+      db.define_singleton_method(:disconnect) { disconnected_pids << pid }
+      Struct.new(:db).new(db)
+    end
+
+    backend = Mankai::Jobs::SQL::Backend.new(
+      store: stack.store, process_store_builder: builder,
+      runner: stack.runner, builder: stack.builder, logger: null_logger, clock: clock
+    )
+    parent_store = backend.process_store
+
+    DB.disconnect
+    reader, writer = IO.pipe
+    rebuild_pid = fork do
+      reader.close
+      child_store = backend.process_store
+      rebuilt = !child_store.equal?(parent_store)
+      parent_untouched = disconnected_pids.empty?
+      backend.close
+      writer.write("#{rebuilt},#{parent_untouched},#{disconnected_pids == [Process.pid]}")
+      writer.close
+      exit!(0)
+    end
+    writer.close
+    rebuild_result = reader.read
+    reader.close
+    Process.wait(rebuild_pid)
+    expect(rebuild_result).to eq("true,true,true")
+
+    DB.disconnect
+    close_reader, close_writer = IO.pipe
+    close_pid = fork do
+      close_reader.close
+      backend.close
+      close_writer.write(disconnected_pids.empty?.to_s)
+      close_writer.close
+      exit!(0)
+    end
+    close_writer.close
+    close_result = close_reader.read
+    close_reader.close
+    Process.wait(close_pid)
+    expect(close_result).to eq("true")
+
+    backend.close
+    expect(disconnected_pids).to eq([Process.pid])
+  end
 end

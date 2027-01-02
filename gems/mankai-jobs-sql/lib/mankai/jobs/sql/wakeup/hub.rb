@@ -14,6 +14,7 @@ module Mankai
           # @since 0.2.0
           def initialize
             @mutex = Mutex.new
+            @pid = Process.pid
             @subscribers = []
           end
 
@@ -31,13 +32,19 @@ module Mankai
           # @api private
           # @since 0.2.0
           def subscribe(subscriber)
-            @mutex.synchronize { @subscribers += [subscriber] }
+            @mutex.synchronize do
+              reset_if_forked
+              @subscribers += [subscriber]
+            end
           end
 
           # @api private
           # @since 0.2.0
           def unsubscribe(subscriber)
-            @mutex.synchronize { @subscribers -= [subscriber] }
+            @mutex.synchronize do
+              reset_if_forked
+              @subscribers -= [subscriber]
+            end
           end
 
           private
@@ -45,7 +52,20 @@ module Mankai
           # @api private
           # @since 0.2.0
           def deliver(queues)
-            @subscribers.each { |subscriber| subscriber.call(queues) }
+            subscribers = @mutex.synchronize do
+              reset_if_forked
+              @subscribers.dup
+            end
+            subscribers.each { |subscriber| subscriber.call(queues) }
+          end
+
+          # @api private
+          # @since 0.3.0
+          def reset_if_forked
+            return if @pid == Process.pid
+
+            @pid = Process.pid
+            @subscribers = []
           end
         end
       end

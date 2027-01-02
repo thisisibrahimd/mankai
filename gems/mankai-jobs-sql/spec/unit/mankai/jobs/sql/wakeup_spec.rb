@@ -239,5 +239,94 @@ RSpec.describe Mankai::Jobs::SQL::Wakeup do
 
       expect(heard.pop(timeout: 0.2)).to be_nil
     end
+
+    it "closes its pause sleeper when the listener thread exits after a delayed connect" do
+      entered = Queue.new
+      release = Queue.new
+      @listener = listener_class.new(
+        connect: lambda {
+          entered << true
+          release.pop
+          nil
+        },
+        process_id: 1, events: recorder, stop_timeout: 0.05
+      ).start(->(_) {})
+      entered.pop
+
+      pause = @listener.instance_variable_get(:@pause)
+      thread = @listener.instance_variable_get(:@thread)
+      @listener.stop
+      expect(@listener.healthy?).to be(false)
+      release << true
+      thread.join(2)
+      @listener = nil
+
+      expect(pause.instance_variable_get(:@reader)).to be_closed
+      expect(pause.instance_variable_get(:@writer)).to be_closed
+    end
+
+    it "keeps reconnecting when wakeup_lost event or receiver raises" do
+      recorded = events
+      broken_events = Object.new
+      broken_events.define_singleton_method(:event) do |name, **|
+        recorded << name
+        raise "event hook failed" if name == :wakeup_lost
+      end
+      broken_receiver = ->(_) { raise "receiver failed" }
+      @listener = listener_class.new(
+        connect: -> { connects << Process.clock_gettime(Process::CLOCK_MONOTONIC) },
+        process_id: 1, events: broken_events, min_backoff: 0.02
+      ).start(broken_receiver)
+
+      connects.pop
+      eventually(timeout: 2) { @listener.healthy? }
+      @listener.drop!
+      connects.pop
+      eventually(timeout: 2) { recorded.include?(:wakeup_restored) }
+
+      expect(recorded).to eq(%i[wakeup_lost wakeup_restored])
+    end
+
+    it "stops promptly during a long reconnect backoff and ignores listening after stop" do
+      @listener = listener_class.new(
+        connect: -> { raise Sequel::DatabaseConnectionError, "refused" },
+        process_id: 1, events: recorder, min_backoff: 30
+      ).start(->(_) {})
+      eventually(timeout: 2) { events.any? }
+
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      @listener.stop
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
+
+      @listener.send(:listening)
+      expect(@listener.healthy?).to be(false)
+      @listener = nil
+    end
+  end
+
+  describe "Hub across fork", if: Process.respond_to?(:fork) do
+    it "drops inherited parent subscribers in a forked child" do
+      hub = described_class::Hub.new
+      parent_called = false
+      hub.subscribe(->(_) { parent_called = true })
+
+      DB.disconnect
+      reader, writer = IO.pipe
+      pid = fork do
+        reader.close
+        child_called = false
+        hub.subscribe(->(_) { child_called = true })
+        hub.send(:deliver, ["default"])
+        writer.write("#{parent_called},#{child_called}")
+        writer.close
+        exit!(0)
+      end
+      writer.close
+      result = reader.read
+      reader.close
+      Process.wait(pid)
+
+      expect(result).to eq("false,true")
+    end
   end
 end

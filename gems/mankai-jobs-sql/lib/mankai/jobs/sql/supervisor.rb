@@ -22,6 +22,13 @@ module Mankai
         # @since 0.1.0
         Spec = Data.define(:kind, :options)
 
+        # Signal codes written to the self-pipe from trap handlers.
+        #
+        # @api private
+        # @since 0.3.0
+        SIGNAL_CODES = {"TERM" => "T", "INT" => "I", "QUIT" => "Q"}.freeze
+        private_constant :SIGNAL_CODES
+
         # @param fork_boot_timeout [Numeric] seconds a forked child has to register itself before
         #   it is killed and replaced (e.g. stuck loading the app)
         # @param databases [Array<Sequel::Database>, nil] every database to disconnect before a
@@ -40,7 +47,8 @@ module Mankai
           @mode = mode
           @shutdown_timeout = shutdown_timeout
           @alive_threshold = alive_threshold
-          @signals = []
+          @signal_reader = nil
+          @signal_writer = nil
           # Held by the timers while they use the database, and around each fork: a connection in
           # use by another thread at fork time leaves the child a copy of its lock, held forever,
           # so closing the inherited connection (as SQLite does after a fork) never returns.
@@ -59,18 +67,38 @@ module Mankai
         # @api private
         # @since 0.1.0
         def run_with_signals
-          previous = %w[TERM INT QUIT].to_h { |signal|
-            [signal, trap(signal) {
-              @signals << signal
-              @sleeper.wake_up
-            }]
-          }
+          previous = {}
+          @signal_reader, @signal_writer = IO.pipe
+          SIGNAL_CODES.each do |signal, code|
+            previous[signal] = trap(signal) { enqueue_signal(code) }
+          end
           run
         ensure
           previous&.each { |signal, handler| trap(signal, handler || "DEFAULT") }
+          close_signal_pipe
         end
 
         private
+
+        # @api private
+        # @since 0.3.0
+        def enqueue_signal(code)
+          @signal_writer&.write_nonblock(code)
+          @sleeper.wake_up
+        rescue IO::WaitWritable, IOError, Errno::EPIPE
+          @sleeper.wake_up
+        end
+
+        # @api private
+        # @since 0.3.0
+        def close_signal_pipe
+          reader = @signal_reader
+          writer = @signal_writer
+          @signal_reader = nil
+          @signal_writer = nil
+          safely_close(reader) if reader
+          safely_close(writer) if writer
+        end
 
         # @api private
         # @since 0.1.0
@@ -129,10 +157,15 @@ module Mankai
         # @api private
         # @since 0.1.0
         def handle_signals
-          while (signal = @signals.shift)
-            @immediate = true if signal == "QUIT"
+          reader = @signal_reader
+          return unless reader && !reader.closed?
+
+          while (chunk = reader.read_nonblock(16, exception: false)).is_a?(String)
+            @immediate = true if chunk.include?("Q")
             stop
           end
+        rescue IOError
+          nil
         end
 
         # @api private

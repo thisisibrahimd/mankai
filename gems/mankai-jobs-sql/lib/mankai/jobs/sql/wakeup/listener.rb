@@ -40,6 +40,9 @@ module Mankai
             @healthy = false
             @lost = false
             @stopping = false
+            @receiver = nil
+            @pause = nil
+            @thread = nil
           end
 
           # @param receiver [#call] called with the queue names of each wake-up ([] means any)
@@ -47,9 +50,21 @@ module Mankai
           # @api private
           # @since 0.2.0
           def start(receiver)
-            @receiver = receiver
-            @pause = Runtime::Sleeper.new
-            @thread = Thread.new { run }
+            @mutex.synchronize do
+              return self if @thread || @stopping
+
+              pause = Runtime::Sleeper.new
+              @receiver = receiver
+              @pause = pause
+              begin
+                @thread = Thread.new { run }
+              rescue StandardError
+                @pause = nil
+                @receiver = nil
+                pause.close
+                raise
+              end
+            end
             self
           end
 
@@ -62,11 +77,14 @@ module Mankai
           # @api private
           # @since 0.2.0
           def stop
-            @mutex.synchronize { @stopping = true }
-            @pause&.wake_up
-            # A thread still connecting is left to notice @stopping when the connect returns; closing
-            # its pause now would make its next sleep raise.
-            @pause&.close if @thread.nil? || @thread.join(@stop_timeout)
+            pause, thread = @mutex.synchronize do
+              @stopping = true
+              @healthy = false
+              [@pause, @thread]
+            end
+            pause&.wake_up
+            thread&.join(@stop_timeout)
+            pause&.close if thread.nil?
           end
 
           private
@@ -79,13 +97,25 @@ module Mankai
             @backoff = @min_backoff
             until stopping?
               begin
-                listen_on(@connect.call)
+                db = @connect.call
+                if stopping?
+                  safely_disconnect(db)
+                  break
+                end
+                listen_on(db)
               rescue StandardError => exception
+                break if stopping?
+
                 lost(exception)
-                @pause.sleep(@backoff)
+                pause_sleeper&.sleep(@backoff)
+                break if stopping?
+
                 @backoff = [@backoff * 2, MAX_BACKOFF].min
               end
             end
+          ensure
+            @mutex.synchronize { @healthy = false }
+            pause_sleeper&.close
           end
 
           # @api private
@@ -93,7 +123,21 @@ module Mankai
           def listen_on(db)
             listen(db, -> { listening })
           ensure
-            db&.disconnect
+            safely_disconnect(db)
+          end
+
+          # @api private
+          # @since 0.3.0
+          def safely_disconnect(db)
+            db.disconnect if db.respond_to?(:disconnect)
+          rescue StandardError
+            nil
+          end
+
+          # @api private
+          # @since 0.3.0
+          def pause_sleeper
+            @mutex.synchronize { @pause }
           end
 
           # Waits for wake-ups on `db` and passes them to #receive until #stopping? is true. Calls
@@ -108,7 +152,8 @@ module Mankai
           # @api private
           # @since 0.2.0
           def receive(queues)
-            @receiver.call(queues)
+            receiver = @mutex.synchronize { @receiver }
+            receiver&.call(queues)
           end
 
           # @api private
@@ -123,13 +168,15 @@ module Mankai
           # @since 0.2.0
           def listening
             was_lost = @mutex.synchronize do
+              return if @stopping
+
               previously_lost = @lost
               @lost = false
               @healthy = true
               previously_lost
             end
             @backoff = @min_backoff
-            event(:wakeup_restored) if was_lost
+            safely { event(:wakeup_restored) } if was_lost
           end
 
           # Reported once per outage, not on every failed reconnect. Losing a working connection
@@ -140,14 +187,24 @@ module Mankai
           # @since 0.2.0
           def lost(error)
             was_healthy, should_report = @mutex.synchronize do
+              return if @stopping
+
               previously_healthy = @healthy
               previously_lost = @lost
               @healthy = false
               @lost = true
               [previously_healthy, !previously_lost]
             end
-            event(:wakeup_lost, error: error.class.name) if should_report
-            receive([]) if was_healthy
+            safely { event(:wakeup_lost, error: error.class.name) } if should_report
+            safely { receive([]) } if was_healthy
+          end
+
+          # @api private
+          # @since 0.3.0
+          def safely
+            yield
+          rescue StandardError
+            nil
           end
 
           # @api private
