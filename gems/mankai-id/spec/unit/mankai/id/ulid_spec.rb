@@ -95,6 +95,101 @@ RSpec.describe Mankai::ID::ULID do
 
       expect(ulid_module.decode(ulid) & ((1 << 80) - 1)).to eq(0x01010101010101010101)
     end
+
+    it "rejects non-Time values for time: with ArgumentError and accepts Time subclasses" do
+      require "date"
+
+      ["2026-01-01", Date.today, 1_700_000_000, 1.5, Float::NAN, false, :now, Object.new, BasicObject.new].each do |bad|
+        expect { ulid_module.generate(time: bad) }
+          .to raise_error(ArgumentError, /time must be a Time/)
+        expect { ulid_module.generate(time: bad, random: Random.new(1)) }
+          .to raise_error(ArgumentError, /time must be a Time/)
+      end
+
+      time_subclass = Class.new(Time)
+      sub = time_subclass.utc(2026, 12, 7, 10, 0, 0)
+      expect(ulid_module.time(ulid_module.generate(time: sub, random: Random.new(1)))).to eq(Time.utc(2026, 12, 7, 10, 0, 0))
+
+      expect { ulid_module.generate(time: Time.at(-1), random: Random.new(1)) }
+        .to raise_error(Mankai::ID::OverflowError)
+      expect { ulid_module.generate(time: Time.at((1 << 48) / 1000.0 + 1), random: Random.new(1)) }
+        .to raise_error(Mankai::ID::OverflowError)
+    end
+
+    it "rejects random: sources without a 1-arg #bytes or #rand with ArgumentError" do
+      kw_only = Class.new { def bytes(size:) = "\x00" * size }.new
+      opt_kw = Class.new { def bytes(size: 10) = "\x00" * size }.new
+      two_req = Class.new { def bytes(first, second, _extra = 1) = "\x00" * (first + second) }.new
+
+      [false, 42, "abc", Object.new, BasicObject.new, kw_only, opt_kw, two_req].each do |bad_random|
+        expect { ulid_module.generate(time: time, random: bad_random) }
+          .to raise_error(ArgumentError, /random must respond to #bytes or #rand/)
+      end
+    end
+
+    it "falls back to #rand when #bytes has an incompatible signature and supports optional args, proxies, and #method attrs" do
+      fallback_source = Class.new do
+        def bytes(size:) = "\x00" * size
+        def rand(_limit) = 42
+      end.new
+      expect(ulid_module.decode(ulid_module.generate(time: time, random: fallback_source)) & ((1 << 80) - 1)).to eq(42)
+
+      opt_arg = Class.new { def bytes(count = 10) = "\x02" * count }.new
+      expect(ulid_module.decode(ulid_module.generate(time: time, random: opt_arg)) & ((1 << 80) - 1))
+        .to eq(0x02020202020202020202)
+
+      proxy = Class.new do
+        def respond_to?(name, include_private = false)
+          name == :bytes || super
+        end
+
+        def method_missing(name, *args) # rubocop:disable Style/MissingRespondToMissing
+          return "\x03" * args.first if name == :bytes
+
+          super
+        end
+      end.new
+      expect(ulid_module.decode(ulid_module.generate(time: time, random: proxy)) & ((1 << 80) - 1))
+        .to eq(0x03030303030303030303)
+
+      with_method_attr = Struct.new(:method) { def bytes(count) = "\x04" * count }.new(:custom)
+      expect(ulid_module.decode(ulid_module.generate(time: time, random: with_method_attr)) & ((1 << 80) - 1))
+        .to eq(0x04040404040404040404)
+
+      require "delegate"
+      delegated = SimpleDelegator.new(Random.new(1))
+      expect(ulid_module.generate(time: time, random: delegated))
+        .to eq(ulid_module.generate(time: time, random: Random.new(1)))
+    end
+
+    it "rejects random#bytes returning non-Strings or the wrong byte count" do
+      ["\x00" * 9, "\x00" * 11, "\xff" * 16, "", nil, 123, ("\u00e9" * 10), BasicObject.new].each do |bad_bytes|
+        source = Struct.new(:value) { def bytes(_n) = value }.new(bad_bytes)
+        expect { ulid_module.generate(time: time, random: source) }
+          .to raise_error(ArgumentError, /10-byte String/)
+      end
+    end
+
+    it "rejects random#rand returning negative, overflowing, or non-Integer values" do
+      [-1, 1 << 80, (1 << 80) + 1, 1.5, Rational(1, 2), Complex(1, 0), Float::NAN, "123", nil, false,
+       BasicObject.new].each do |bad_value|
+        source = Struct.new(:value) { def rand(_limit) = value }.new(bad_value)
+        expect { ulid_module.generate(time: time, random: source) }
+          .to raise_error(ArgumentError, /Integer in 0\.\./)
+      end
+    end
+
+    it "accepts boundary values 0 and 2^80 - 1 from random#rand and random#bytes without corrupting timestamp" do
+      zero_rand = Struct.new(:v) { def rand(_limit) = v }.new(0)
+      max_rand = Struct.new(:v) { def rand(_limit) = v }.new((1 << 80) - 1)
+      max_bytes = Struct.new(:v) { def bytes(_n) = v }.new("\xff".b * 10)
+      expected_time = Time.at(Rational((time.to_r * 1000).floor, 1000)).utc
+
+      [zero_rand, max_rand, max_bytes].each do |source|
+        ulid = ulid_module.generate(time: time, random: source)
+        expect(ulid_module.time(ulid)).to eq(expected_time)
+      end
+    end
   end
 
   describe ".parse" do

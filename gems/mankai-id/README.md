@@ -239,7 +239,7 @@ The gem raises the following errors. All but `ArgumentError` inherit from `Manka
 | `Mankai::ID::ConfigurationError` | `IdType.new` gets an invalid prefix or delimiter, or `Mankai::ID.parse` gets an invalid `delimiter:`. |
 | `Mankai::ID::OverflowError` | The random part overflows within one millisecond during monotonic generation, or `time:` is before 1970 or too late to fit in 48 bits of milliseconds. |
 | `Mankai::ID::InvalidIdError` | `to_bytes` gets an invalid ULID, or `from_bytes` gets anything other than 16 bytes. |
-| `ArgumentError` | `random:` responds to neither `bytes` nor `rand`. |
+| `ArgumentError` | `time:` is not a `Time`, `random:` responds to neither `bytes(n)` nor `rand(limit)`, or `random:` returns wrong-length bytes or an out-of-range value. |
 
 ## Security
 
