@@ -158,6 +158,45 @@ RSpec.describe "edge cases" do
         .and match(/\[mankai-jobs\] error job=jobs\.double .* error=ArgumentError message=zero/)
     end
 
+    it "does not fail an already-succeeded job or mask job errors when the logger raises" do
+      failing_logger = Object.new
+      failing_logger.define_singleton_method(:info) { |*_args, **_kwargs| raise IOError, "disk full" }
+      failing_logger.define_singleton_method(:error) { |*_args, **_kwargs| raise IOError, "disk full" }
+      logging = Mankai::Jobs::Middleware::Logging.new(logger: failing_logger)
+      runner = runner_for({"jobs.double" => job}, middleware: [logging])
+
+      expect(runner.call(envelope("jobs.double", {"n" => 2}))).to have_attributes(status: :succeeded)
+      failed = runner.call(envelope("jobs.double", {"n" => 0}))
+      expect(failed.error.class_name).to eq("ArgumentError")
+    end
+
+    it "skips nil or empty locales on enqueue and perform in Middleware::Locale" do
+      with_locale_calls = []
+      i18n = Class.new do
+        attr_accessor :locale
+
+        def initialize(log)
+          @locale = nil
+          @log = log
+        end
+
+        def with_locale(loc)
+          @log << loc
+          yield
+        end
+      end.new(with_locale_calls)
+
+      middleware = Mankai::Jobs::Middleware::Locale.new(i18n: i18n)
+      env = envelope("jobs.double", {"n" => 2})
+      enqueued = middleware.call(env)
+      expect(enqueued.metadata).not_to have_key("locale")
+
+      empty_env = env.with(metadata: {"locale" => ""})
+      result = middleware.call(empty_env, job) { :ran }
+      expect(result).to eq(:ran)
+      expect(with_locale_calls).to be_empty
+    end
+
     it "publishes perform, retry and fail events" do
       notifications = Dry::Monitor::Notifications.new(:test)
       events = []

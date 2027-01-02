@@ -46,7 +46,7 @@ module Mankai
         return Outcome.discarded(envelope, error) if request.is_a?(Performable::Discard)
 
         rule = matching_rule(job.class.error_rules, exception: exception, failure: failure)
-        return by_settings(job, envelope, error, request) unless rule
+        return by_settings(job, envelope, error, request, exception || error) unless rule
         return Outcome.discarded(envelope, error).with(rule: rule) if rule.kind == :discard
 
         by_rule(job, envelope, error, rule, exception || error)
@@ -78,7 +78,7 @@ module Mankai
 
       # @api private
       # @since 0.1.0
-      def by_settings(job, envelope, error, request)
+      def by_settings(job, envelope, error, request, raw_error)
         settings = job.class.config
         attempt = unmatched_attempts(envelope) + 1
         return Outcome.failed(envelope, error) if attempt >= settings.max_attempts
@@ -87,7 +87,7 @@ module Mankai
           if request.is_a?(Performable::Retry) && request.wait
             request.wait
           else
-            Backoff.delay(settings.backoff, attempt, error: error, jitter: settings.jitter, random: @random)
+            Backoff.delay(settings.backoff, attempt, error: raw_error, jitter: settings.jitter, random: @random)
           end
 
         Outcome.retry(envelope, error, at: @clock.call + wait)

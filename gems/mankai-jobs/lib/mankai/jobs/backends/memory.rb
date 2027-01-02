@@ -97,8 +97,9 @@ module Mankai
             # Jobs enqueued by this job belong to the same drain.
             allowed&.merge(@mutex.synchronize { @jobs.map(&:id) } - before)
           end
-          @mutex.synchronize { @outcomes.concat(results) }
           results
+        ensure
+          @mutex.synchronize { @outcomes.concat(results) }
         end
 
         private
