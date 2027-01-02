@@ -422,6 +422,7 @@ module Mankai
             @clock = clock
             @dynamic = dynamic
             @reload_interval = reload_interval
+            @last_dynamic_tasks = {}
           end
 
           # @api private
@@ -500,14 +501,16 @@ module Mankai
           # @api private
           # @since 0.1.0
           def dynamic_tasks
-            store.recurring_tasks.definitions.each_with_object({}) do |(key, definition), tasks|
+            loaded = store.recurring_tasks.definitions.each_with_object({}) do |(key, definition), tasks|
               tasks[key] = Recurring.build(key => definition).first
             rescue ConfigurationError => exception
               Jobs::Logging.error(logger, "skipping recurring task", task: key, message: exception.message)
             end
+            @last_dynamic_tasks = loaded
+            loaded.dup
           rescue StandardError => exception
             log_error(exception)
-            {}
+            @last_dynamic_tasks.dup
           end
 
           # @api private

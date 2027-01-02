@@ -49,4 +49,157 @@ RSpec.describe Mankai::Jobs::SQL::Supervisor::ForkedChildren do
     [holder, starting].each(&:join)
     expect(children).to have_received(:fork).once
   end
+
+  it "reaps only known child PIDs and removes reaped PIDs from @booting", if: Process.respond_to?(:fork) do
+    processes = double("processes", find: nil)
+    store = double("store", processes: processes)
+    managed = described_class.new(
+      build: ->(*, **) {}, store: store, logger: Logger.new(StringIO.new),
+      on_error: ->(_error) {}, boot_timeout: 5, databases: [database], fork_lock: fork_lock
+    )
+    allow(database).to receive(:disconnect)
+    allow(managed).to receive(:fork).and_return(4242)
+    managed.start(spec, supervisor_id: "s1")
+
+    # Start a real unrelated exited child so waitpid2(-1, WNOHANG) would steal it if used.
+    DB.disconnect
+    done_r, done_w = IO.pipe
+    other_pid = Process.fork do
+      done_r.close
+      done_w.close
+      exit!(0)
+    end
+    done_w.close
+    done_r.read
+    done_r.close
+
+    status = instance_double(Process::Status, inspect: "#<Process::Status: pid 4242 exit 1>")
+    allow(Process).to receive(:waitpid2).and_call_original
+    expect(Process).not_to receive(:waitpid2).with(-1, anything)
+    allow(Process).to receive(:waitpid2).with(4242, Process::WNOHANG).and_return([4242, status])
+
+    exited = managed.send(:reap, "s1", warn: false)
+    expect(exited).to eq([spec])
+    expect(managed).to be_empty
+    expect(managed.instance_variable_get(:@booting)).to be_empty
+
+    # Unrelated child was NOT reaped by ForkedChildren.
+    expected_other_pid = other_pid
+    reaped_pid, other_status = Process.waitpid2(other_pid)
+    other_pid = nil
+    expect(reaped_pid).to eq(expected_other_pid)
+    expect(other_status).to be_success
+  ensure
+    if other_pid
+      begin
+        Process.waitpid(other_pid)
+      rescue Errno::ECHILD
+        nil
+      end
+    end
+  end
+
+  it "purges stale PIDs when Process.waitpid2 raises Errno::ECHILD" do
+    database = double("database")
+    processes = double("processes", find: nil)
+    store = double("store", processes: processes)
+    managed = described_class.new(
+      build: ->(*, **) {}, store: store, logger: Logger.new(StringIO.new),
+      on_error: ->(_error) {}, boot_timeout: 5, databases: [database], fork_lock: fork_lock
+    )
+    allow(database).to receive(:disconnect)
+    allow(managed).to receive(:fork).and_return(4242)
+    managed.start(spec, supervisor_id: "s1")
+
+    allow(Process).to receive(:waitpid2).with(4242, Process::WNOHANG).and_raise(Errno::ECHILD)
+
+    exited = managed.send(:reap, "s1", warn: false)
+    expect(exited).to eq([spec])
+    expect(managed).to be_empty
+    expect(managed.instance_variable_get(:@booting)).to be_empty
+  end
+
+  it "replaces dead children and reports the error when fail_jobs_of hits a transient DB error" do
+    database = double("database")
+    processes = double("processes")
+    allow(processes).to receive(:find).and_raise(Sequel::DatabaseDisconnectError, "db down")
+    store = double("store", processes: processes)
+    errors = []
+    managed = described_class.new(
+      build: ->(*, **) {}, store: store, logger: Logger.new(StringIO.new),
+      on_error: ->(error) { errors << error }, boot_timeout: 5, databases: [database], fork_lock: fork_lock
+    )
+    allow(database).to receive(:disconnect)
+    allow(managed).to receive(:fork).and_return(4242, 4243)
+    managed.start(spec, supervisor_id: "s1")
+
+    status = instance_double(Process::Status, inspect: "#<Process::Status: pid 4242 exit 1>")
+    allow(Process).to receive(:waitpid2).with(4242, Process::WNOHANG).and_return([4242, status])
+
+    managed.replace_dead(supervisor_id: "s1")
+
+    expect(errors).to all(be_a(Sequel::DatabaseDisconnectError))
+    expect(errors.size).to eq(2)
+    expect(managed.instance_variable_get(:@children)).to eq(4243 => spec)
+  end
+
+  it "escalates from SIGQUIT to SIGKILL in #terminate when a child ignores SIGQUIT", if: Process.respond_to?(:fork) do
+    ready_r, ready_w = IO.pipe
+    managed = described_class.new(
+      build: lambda { |*, **|
+        ready_r.close
+        trap("QUIT", "IGNORE")
+        ready_w.write("ready")
+        ready_w.close
+        Queue.new.pop
+      },
+      store: double("store"), logger: Logger.new(StringIO.new),
+      on_error: ->(_error) {}, boot_timeout: 5, databases: [DB],
+      fork_lock: fork_lock, terminate_timeout: 0.1
+    )
+
+    managed.start(spec, supervisor_id: "s1")
+    ready_w.close
+    expect(ready_r.read(5)).to eq("ready")
+    ready_r.close
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    managed.terminate
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    expect(managed).to be_empty
+    expect(managed.instance_variable_get(:@booting)).to be_empty
+    expect(elapsed).to be < 2.0
+  end
+
+  it "resets inherited parent SIGQUIT trap before @build.call so boot-time SIGQUIT exits promptly",
+    if: Process.respond_to?(:fork) do
+    ready_r, ready_w = IO.pipe
+    previous_quit = trap("QUIT") {}
+    managed = described_class.new(
+      build: lambda { |*, **|
+        ready_r.close
+        ready_w.write("booting")
+        ready_w.close
+        Queue.new.pop
+      },
+      store: double("store"), logger: Logger.new(StringIO.new),
+      on_error: ->(_error) {}, boot_timeout: 5, databases: [DB],
+      fork_lock: fork_lock, terminate_timeout: 2.0
+    )
+
+    managed.start(spec, supervisor_id: "s1")
+    ready_w.close
+    expect(ready_r.read(7)).to eq("booting")
+    ready_r.close
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    managed.terminate
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    expect(managed).to be_empty
+    expect(elapsed).to be < 1.0
+  ensure
+    trap("QUIT", previous_quit || "DEFAULT")
+  end
 end

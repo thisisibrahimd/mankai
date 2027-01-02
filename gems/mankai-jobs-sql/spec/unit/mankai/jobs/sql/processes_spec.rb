@@ -127,4 +127,62 @@ RSpec.describe "SQL processes" do
     Process.kill("TERM", pid)
     Process.wait(pid)
   end
+
+  it "keeps supervising after a transient error in replace_dead and tears down children on abnormal exit" do
+    errors = []
+    fake_logger = Object.new
+    fake_logger.define_singleton_method(:info) { |_msg| nil }
+    fake_logger.define_singleton_method(:warn) { |_msg| nil }
+    fake_logger.define_singleton_method(:error) { |msg| errors << msg }
+
+    supervisor = backend(dispatchers: []).supervisor(mode: :async, only: [:worker])
+    supervisor.instance_variable_set(:@logger, fake_logger)
+    children = supervisor.instance_variable_get(:@children)
+    calls = 0
+    allow(children).to receive(:replace_dead).and_wrap_original do |orig, **kwargs|
+      calls += 1
+      raise Sequel::DatabaseDisconnectError, "transient db blip" if calls == 1
+
+      supervisor.stop
+      orig.call(**kwargs)
+    end
+    allow(supervisor.instance_variable_get(:@sleeper)).to receive(:sleep)
+
+    supervisor.run
+    expect(calls).to eq(2)
+    expect(errors.any? { |msg| msg.include?("transient db blip") }).to be(true)
+    expect(children).to be_empty
+
+    # Abnormal exit during startup still tears down already-started children via ensure.
+    aborted = backend(dispatchers: []).supervisor(mode: :async, only: [:worker])
+    aborted_children = aborted.instance_variable_get(:@children)
+    allow(aborted_children).to receive(:start).and_raise(RuntimeError, "boom during start")
+    allow(aborted_children).to receive(:empty?).and_return(false)
+    expect(aborted_children).to receive(:stop)
+    expect { aborted.send(:work) }.to raise_error(RuntimeError, "boom during start")
+
+    failing_stop = backend(dispatchers: []).supervisor(mode: :async, only: [:worker])
+    failing_children = failing_stop.instance_variable_get(:@children)
+    allow(failing_children).to receive(:stop).and_raise(Sequel::DatabaseDisconnectError, "db lost")
+    allow(failing_children).to receive(:empty?).and_return(false)
+    expect(failing_children).to receive(:terminate)
+    expect { failing_stop.send(:terminate_gracefully) }.to raise_error(Sequel::DatabaseDisconnectError, "db lost")
+  end
+
+  it "retains previously loaded dynamic recurring tasks in Scheduler across transient DB errors" do
+    task = Mankai::Jobs::Recurring.build("dyn_echo" => {schedule: "every 10 seconds", job: "jobs.echo", args: {n: 9}}).first
+    stack.store.recurring_tasks.add(task)
+    scheduler = Mankai::Jobs::SQL::Processes::Scheduler.new(
+      store: stack.store, tasks: [], builder: stack.builder,
+      clock: -> { Time.utc(2027, 1, 2, 12, 0, 0) }, dynamic: true, logger: null_logger
+    )
+
+    first_load = scheduler.send(:current_tasks)
+    expect(first_load.keys).to eq(["dyn_echo"])
+
+    allow(stack.store.recurring_tasks).to receive(:definitions)
+      .and_raise(Sequel::DatabaseDisconnectError, "transient outage")
+    retained = scheduler.send(:current_tasks)
+    expect(retained.keys).to eq(["dyn_echo"])
+  end
 end
