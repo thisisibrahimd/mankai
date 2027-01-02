@@ -7,10 +7,10 @@ RUBOCOP_ARGS ?=
 SHELLCHECK_ARGS ?= -S style
 HANAKAI_RUBOCOP_REF ?= main
 
-.PHONY: lint/all lint/fix lint/config lint/shell lint/tools lint/principles
+.PHONY: lint/all lint/fix lint/config lint/shell lint/tools lint/principles lint/quality lint/reek
 
-## Run RuboCop, principles checks, and ShellCheck on every package and script
-lint/all: lint/shell lint/tools lint/principles
+## Run RuboCop, principles, quality, and ShellCheck on every package and script
+lint/all: lint/shell lint/tools lint/principles lint/quality
 	@scripts/lint $(LINT_PACKAGES) -- $(RUBOCOP_ARGS)
 
 ## Run ShellCheck on every shell script
@@ -19,11 +19,19 @@ lint/shell:
 
 ## Run Hanakai RuboCop style checks on repo tooling under tools/ and scripts/*.rb
 lint/tools:
-	@$(BUNDLE) exec rubocop --config gems/mankai-id/.rubocop.yml tools/principles tools/hardening scripts/principles-check.rb $(RUBOCOP_ARGS)
+	@$(BUNDLE) exec rubocop --config gems/mankai-id/.rubocop.yml tools/principles tools/hardening tools/quality scripts/principles-check.rb scripts/reek-check.rb $(RUBOCOP_ARGS)
 
 ## Run deterministic PRINCIPLES.md checks (set PRINCIPLES_STRICT=1 for full burndown)
 lint/principles:
 	@scripts/lint-principles $(RUBOCOP_ARGS)
+
+## Run rubocop-performance, rubocop-rspec, and Reek checks (set QUALITY_STRICT=1 for full burndown)
+lint/quality:
+	@scripts/lint-quality $(RUBOCOP_ARGS)
+
+## Run Reek smell checks against the ratchet baseline (set QUALITY_STRICT=1 for full burndown)
+lint/reek:
+	@$(BUNDLE) exec ruby scripts/reek-check.rb
 
 ## Apply RuboCop's safe autocorrections in every package
 lint/fix:

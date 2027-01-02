@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+#
+# Run deterministic code-quality checks (rubocop-performance, rubocop-rspec,
+# and Reek).
+#
+# Set QUALITY_STRICT=1 to ignore baselines and print every open warning.
+set -uo pipefail
+
+status=0
+
+if [[ "${QUALITY_STRICT:-0}" == "1" ]]; then
+  echo "== quality (rubocop-performance & rubocop-rspec strict)"
+  if ! bundle exec rubocop --config tools/quality/rubocop/rules.yml "$@"; then
+    status=1
+  fi
+
+  echo "== quality (reek strict)"
+  if ! bundle exec ruby scripts/reek-check.rb --strict; then
+    status=1
+  fi
+else
+  echo "== quality (rubocop-performance & rubocop-rspec)"
+  if ! bundle exec rubocop --config .rubocop.quality.yml "$@"; then
+    status=1
+  fi
+
+  echo "== quality (reek)"
+  if ! bundle exec ruby scripts/reek-check.rb; then
+    status=1
+  fi
+fi
+
+exit "${status}"

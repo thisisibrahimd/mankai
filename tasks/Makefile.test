@@ -7,10 +7,10 @@ DATABASE_URL ?=
 DEMO_DATABASE_URL ?= postgres:///demo_app_test
 RSPEC_ARGS ?=
 
-.PHONY: test/all test/id test/jobs test/jobs-sql test/core test/sql test/cache test/cache-sql test/sockets test/sockets-sql test/sql-all test/js test/principles test/hardening test/hardening-sql test/demo test/matrix
+.PHONY: test/all test/id test/jobs test/jobs-sql test/core test/sql test/cache test/cache-sql test/sockets test/sockets-sql test/sql-all test/js test/principles test/hardening test/hardening-sql test/quality test/demo test/matrix
 
 ## Run every gem's specs (SQL on SQLite unless DATABASE_URL is set)
-test/all: test/id test/jobs test/jobs-sql test/cache test/cache-sql test/sockets test/sockets-sql test/js test/principles test/hardening
+test/all: test/id test/jobs test/jobs-sql test/cache test/cache-sql test/sockets test/sockets-sql test/js test/principles test/hardening test/quality
 
 ## Run the mankai-id specs
 test/id:
@@ -64,6 +64,10 @@ test/hardening:
 ## Run the SQL-backed hardening specs against DATABASE_URL (default: SQLite)
 test/hardening-sql:
 	@DATABASE_URL="$(DATABASE_URL)" $(BUNDLE) exec rspec tools/hardening/spec --tag sql $(RSPEC_ARGS)
+
+## Run the quality linter unit specs
+test/quality:
+	@$(BUNDLE) exec rspec tools/quality/spec $(RSPEC_ARGS)
 
 ## Run the demo app's specs (needs PostgreSQL at DEMO_DATABASE_URL)
 test/demo:

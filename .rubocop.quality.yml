@@ -1,0 +1,18 @@
+# Deterministic code-quality checks (rubocop-performance and rubocop-rspec).
+#
+# Normal (baseline-ratcheted) run:
+#   bundle exec rubocop --config .rubocop.quality.yml
+#
+# Strict burndown run (ignores .rubocop_quality_todo.yml):
+#   bundle exec rubocop --config tools/quality/rubocop/rules.yml
+#
+# Never edit any gem's synced .rubocop.yml (those stay verbatim copies of
+# Hanakai's shared style config).
+
+inherit_mode:
+  merge:
+    - Exclude
+
+inherit_from:
+  - tools/quality/rubocop/rules.yml
+  - .rubocop_quality_todo.yml

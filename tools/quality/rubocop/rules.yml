@@ -1,0 +1,36 @@
+# Deterministic code-quality checks using rubocop-performance and rubocop-rspec.
+#
+# Run from the repository root:
+#   bundle exec rubocop --config .rubocop.quality.yml
+#
+# Never edit any gem's synced .rubocop.yml (those stay verbatim copies of
+# Hanakai's shared style config). Pre-existing offenses live in
+# .rubocop_quality_todo.yml and are burned down over time.
+
+plugins:
+  - rubocop-performance
+  - rubocop-rspec
+
+AllCops:
+  TargetRubyVersion: 3.3
+  DisabledByDefault: true
+  DisplayCopNames: true
+  DisplayStyleGuide: true
+  ExtraDetails: false
+  SuggestExtensions: false
+  NewCops: enable
+  Include:
+    - "gems/*/lib/**/*.rb"
+    - "gems/*/spec/**/*.rb"
+    - "examples/demo_app/**/*.rb"
+    - "tools/**/*.rb"
+    - "scripts/*.rb"
+  Exclude:
+    - "**/vendor/**/*"
+    - "**/tmp/**/*"
+
+Performance:
+  Enabled: true
+
+RSpec:
+  Enabled: true
