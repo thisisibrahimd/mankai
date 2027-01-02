@@ -38,7 +38,7 @@ module Mankai
       # @api public
       # @since 0.2.0
       def initialize(seconds = nil, label: "job", clock: MONOTONIC)
-        unless seconds.nil? || (seconds.is_a?(Numeric) && seconds.positive?)
+        unless seconds.nil? || (Backoff.finite_non_negative?(seconds) && seconds.positive?)
           raise ConfigurationError, "#{label} timeout must be a positive number of seconds"
         end
 

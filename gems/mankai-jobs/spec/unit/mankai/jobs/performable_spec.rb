@@ -54,5 +54,16 @@ RSpec.describe Mankai::Jobs::Performable do
       expect([Mankai::Jobs::Job::Discard, Mankai::Jobs::Job::Retry, Mankai::Jobs::Job::Snooze])
         .to eq([described_class::Discard, described_class::Retry, described_class::Snooze])
     end
+
+    it "rejects non-finite, complex, or negative wait and jitter values" do
+      instance = operation.new
+      [Float::NAN, Float::INFINITY, -1, Complex(1, 0), "5"].each do |bad|
+        expect { instance.snooze(bad) }.to raise_error(ArgumentError)
+        expect { instance.retry_later(:busy, wait: bad) }.to raise_error(ArgumentError)
+        expect do
+          Class.new(Mankai::Jobs::Job) { retry_on RuntimeError, jitter: bad }
+        end.to raise_error(ArgumentError)
+      end
+    end
   end
 end

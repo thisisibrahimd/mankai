@@ -158,12 +158,14 @@ module Mankai
       # @api private
       # @since 0.2.0
       def prepare
-        jobs_instrumenter
+        bus = component(config.notifications_key)
+        @jobs_instrumenter = Instrumenter.new(bus) if bus
       end
 
       # @api private
       # @since 0.1.0
       def start
+        reset_memoized_collaborators
         validate_config!
         builder = build_builder
         perform_middleware, enqueue_middleware = build_middleware
@@ -186,10 +188,26 @@ module Mankai
       # @api private
       # @since 0.1.0
       def stop
-        @backend.close if @owns_backend
+        backend = @backend
+        owns = @owns_backend
+        @backend = nil
+        @owns_backend = false
+        backend.close if owns && backend.respond_to?(:close)
       end
 
       private
+
+      # Clears memoized collaborators so retrying #start after a failure or late registration
+      # rebuilds fresh objects from the current container state.
+      #
+      # @api private
+      # @since 0.3.0
+      def reset_memoized_collaborators
+        @jobs_logger = nil
+        @jobs_instrumenter = nil
+        @jobs_serializer = nil
+        @jobs_registry = nil
+      end
 
       # Validates provider settings before registering components or memoizing ivars.
       #
@@ -198,6 +216,9 @@ module Mankai
       def validate_config!
         validate_id_generator!
         validate_jobs_namespace!
+        validate_collections!
+        validate_flags_and_prefix!
+        validate_collaborators!
         Registry::Library.normalize_map!(config.library_jobs)
       end
 
@@ -215,8 +236,9 @@ module Mankai
       # @since 0.3.0
       def validate_jobs_namespace!
         namespace = config.jobs_namespace
-        unless namespace.is_a?(String) && !namespace.empty?
-          raise ConfigurationError, "jobs_namespace must be a non-empty String, got #{namespace.inspect}"
+        unless namespace.is_a?(String) && !namespace.empty? && Registry.valid_key?(namespace)
+          raise ConfigurationError,
+            "jobs_namespace must be a non-empty valid UTF-8 String, got #{namespace.inspect}"
         end
         return unless namespace == "mankai" || namespace.start_with?(Registry::Library::PREFIX)
 
@@ -226,8 +248,77 @@ module Mankai
       end
 
       # @api private
+      # @since 0.3.0
+      def validate_collections!
+        assert_type!(config.backend_options, Hash, :backend_options)
+        assert_type!(config.middleware, Array, :middleware)
+        assert_type!(config.enqueue_middleware, Array, :enqueue_middleware)
+        assert_type!(config.serializers, Array, :serializers)
+      end
+
+      # @api private
+      # @since 0.3.0
+      def assert_type!(value, klass, name)
+        return if value.is_a?(klass)
+
+        raise ConfigurationError, "#{name} must be a #{klass}, got #{value.class}"
+      end
+
+      # @api private
+      # @since 0.3.0
+      def validate_flags_and_prefix!
+        unless [true, false].include?(config.log_jobs)
+          raise ConfigurationError, "log_jobs must be true or false, got #{config.log_jobs.inspect}"
+        end
+        unless [true, false].include?(config.capture_locale)
+          raise ConfigurationError, "capture_locale must be true or false, got #{config.capture_locale.inspect}"
+        end
+
+        prefix = config.queue_prefix
+        return if prefix.nil? || (prefix.is_a?(String) && !prefix.empty? && Registry.valid_key?(prefix))
+
+        raise ConfigurationError, "queue_prefix must be nil or a non-empty valid UTF-8 String, got #{prefix.inspect}"
+      end
+
+      # @api private
+      # @since 0.3.0
+      def validate_collaborators!
+        assert_callable!(config.clock, :clock, allow_nil: false)
+        assert_callable!(config.retry_policy, :retry_policy, allow_nil: true)
+        assert_callable!(config.error_reporter, :error_reporter, allow_nil: true)
+        %i[logger_key notifications_key i18n_key].each do |name|
+          validate_container_key!(config.public_send(name), name)
+        end
+      end
+
+      # @api private
+      # @since 0.3.0
+      def assert_callable!(value, name, allow_nil:)
+        return if (allow_nil && value.nil?) || value.respond_to?(:call)
+
+        expected = allow_nil ? "nil or respond to #call" : "respond to #call"
+        raise ConfigurationError, "#{name} must #{expected}, got #{value.inspect}"
+      end
+
+      # @api private
+      # @since 0.3.0
+      def validate_container_key!(key, name)
+        return if key.nil?
+        if (key.is_a?(String) || key.is_a?(Symbol)) && Registry.valid_key?(key.to_s) && !key.to_s.split(".").empty?
+          return
+        end
+
+        raise ConfigurationError, "#{name} must be nil or a valid container key, got #{key.inspect}"
+      end
+
+      # @api private
       # @since 0.1.0
       def component(key)
+        return nil unless key && (key.is_a?(String) || key.is_a?(Symbol))
+
+        text = key.to_s
+        return nil unless Registry.valid_key?(text) && !text.split(".").empty?
+
         target.key?(key) ? target[key] : nil
       end
 
@@ -275,7 +366,13 @@ module Mankai
         perform = config.middleware.dup
         enqueue = config.enqueue_middleware.dup
         if config.capture_locale
-          locale = Middleware::Locale.new(i18n: target[config.i18n_key])
+          i18n = component(config.i18n_key)
+          unless i18n
+            raise ConfigurationError,
+              "capture_locale requires #{config.i18n_key.inspect} to be registered in the container"
+          end
+
+          locale = Middleware::Locale.new(i18n: i18n)
           perform.unshift(locale)
           enqueue.unshift(locale)
         end
@@ -317,7 +414,11 @@ module Mankai
               "unknown backend #{backend.inspect}; use #{BUILT_IN_BACKENDS.keys.inspect}, a backend object, " \
               "or a factory such as Mankai::Jobs::SQL.backend(...)"
           end
-          return factory.call(**config.backend_options).call(context)
+          begin
+            return factory.call(**config.backend_options).call(context)
+          rescue ArgumentError, TypeError => exception
+            raise ConfigurationError, "invalid backend_options for #{backend.inspect}: #{exception.message}"
+          end
         end
         return backend if backend.respond_to?(:push)
         return backend.call(context) if backend.respond_to?(:call)

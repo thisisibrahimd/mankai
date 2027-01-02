@@ -1,0 +1,3 @@
+kind: Fixed
+body: Harden Enqueuer, EnvelopeBuilder, Performable, Registry, ProviderSource, Recurring, and numeric rule validation against malformed inputs, raising dynamic settings, non-finite numbers, invalid encodings, and unsafe YAML aliases.
+time: 2027-01-02T06:57:00.000000Z
