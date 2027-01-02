@@ -112,4 +112,11 @@ RSpec.describe Mankai::Cache::ProviderSource do
     app.stop(:cache)
     expect(store).to have_received(:close)
   end
+
+  it "raises ConfigurationError on start when expires_in is non-finite, Complex, or non-numeric" do
+    [Float::NAN, Float::INFINITY, -Float::INFINITY, Complex(1, 0), false, "60"].each do |bad|
+      expect { container { |config| config.expires_in = bad }["cache"] }
+        .to raise_error(Mankai::Cache::ConfigurationError, /expires_in/)
+    end
+  end
 end

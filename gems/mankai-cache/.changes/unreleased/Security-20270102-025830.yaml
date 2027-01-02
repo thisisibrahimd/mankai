@@ -1,0 +1,3 @@
+kind: Security
+body: Bounded `Coder#dump` version byte size to `MAX_VERSION_BYTESIZE` (65,535 bytes), raising `Mankai::Cache::SerializationError` instead of silently truncating the 16-bit header length (which enabled `:marshal` cache poisoning and `:json` entry corruption).
+time: 2027-01-02T02:58:30.360732741Z

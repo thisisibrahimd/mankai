@@ -7,18 +7,20 @@ module Mankai
   class Cache
     # Encodes entries into binary strings for stores, and back.
     #
-    # Layout: format (1 byte), flags (1 byte), expiry (8-byte double, 0 for none), version length
-    # (2 bytes), version, then the serialized value, deflated when that makes it smaller.
+    # Layout (format 2): format (1 byte), flags (1 byte; bit 0 = compressed, bit 1 = has expiry),
+    # expiry (8-byte IEEE 754 double, 0.0 when has-expiry is unset), version length (2 bytes, up to
+    # MAX_VERSION_BYTESIZE), version, then the serialized value, deflated when that makes it
+    # smaller.
     #
-    # Data that does not decode (another format, a class that no longer exists, corruption)
-    # loads as nil, which callers treat as a miss.
+    # Data that does not decode (another format, unknown flags, a class that no longer exists,
+    # corruption) loads as nil, which callers treat as a miss.
     #
     # @api public
     # @since 0.1.0
     class Coder
       # @api private
       # @since 0.1.0
-      FORMAT = 1
+      FORMAT = 2
       # @api private
       # @since 0.1.0
       HEADER = "CCGn"
@@ -28,6 +30,17 @@ module Mankai
       # @api private
       # @since 0.1.0
       COMPRESSED = 0b1
+      # @api private
+      # @since 0.2.0
+      HAS_EXPIRY = 0b10
+      # @api private
+      # @since 0.2.0
+      KNOWN_FLAGS = COMPRESSED | HAS_EXPIRY
+      # Maximum encoded byte size for an entry's version (uint16 header field).
+      #
+      # @api public
+      # @since 0.2.0
+      MAX_VERSION_BYTESIZE = 65_535
       # @api private
       # @since 0.1.0
       LOAD_ERRORS = [ArgumentError, TypeError, EncodingError, Zlib::Error, ::JSON::ParserError].freeze
@@ -69,19 +82,18 @@ module Mankai
       end
 
       # @return [String] binary
-      # @raise [SerializationError] when the serializer cannot dump the value
+      # @raise [SerializationError] when the serializer cannot dump the value or the version exceeds
+      #   MAX_VERSION_BYTESIZE bytes
+      # @raise [ArgumentError] when entry.expires_at is neither nil nor a finite real Numeric
       #
       # @api public
       # @since 0.1.0
       def dump(entry)
-        payload = serialize(entry.value)
-        flags = 0
-        if compress && payload.bytesize >= compress_threshold
-          deflated = Zlib::Deflate.deflate(payload)
-          payload, flags = deflated, COMPRESSED if deflated.bytesize < payload.bytesize
-        end
-        version = entry.version.to_s.b
-        [FORMAT, flags, entry.expires_at || 0.0, version.bytesize].pack(HEADER) << version << payload
+        version = encode_version(entry.version)
+        expires_at = encode_expires_at(entry.expires_at)
+        payload, flags = encode_payload(entry.value)
+        flags |= HAS_EXPIRY unless expires_at.nil?
+        [FORMAT, flags, expires_at || 0.0, version.bytesize].pack(HEADER) << version << payload
       end
 
       # @return [Entry, nil] nil when the data does not decode
@@ -90,15 +102,18 @@ module Mankai
       # @since 0.1.0
       def load(data)
         data = data.b
-        format, flags, expires_at, size = data.unpack(HEADER)
-        return unless format == FORMAT && size && data.bytesize >= HEADER_SIZE + size
+        format, flags, raw_expires_at, size = data.unpack(HEADER)
+        return unless valid_header?(format, flags, size, data.bytesize)
+
+        expires_at = decode_expires_at(flags, raw_expires_at)
+        return if expires_at == :invalid
 
         version = data.byteslice(HEADER_SIZE, size).force_encoding(Encoding::UTF_8)
         payload = data.byteslice((HEADER_SIZE + size)..)
         payload = inflate(payload) if flags.anybits?(COMPRESSED)
         Entry.new(
           value: serializer.load(payload),
-          expires_at: expires_at.zero? ? nil : expires_at,
+          expires_at: expires_at,
           version: version.empty? ? nil : version
         )
       rescue *LOAD_ERRORS
@@ -106,6 +121,67 @@ module Mankai
       end
 
       private
+
+      # @api private
+      # @since 0.2.0
+      def encode_version(version)
+        encoded = version.to_s.b
+        if encoded.bytesize > MAX_VERSION_BYTESIZE
+          raise SerializationError,
+            "cache version is #{encoded.bytesize} bytes, exceeding the #{MAX_VERSION_BYTESIZE}-byte limit. " \
+            "Use a shorter version string or hash it with a digest such as SHA-256"
+        end
+
+        encoded
+      end
+
+      # @api private
+      # @since 0.2.0
+      def encode_expires_at(expires_at)
+        return nil if expires_at.nil?
+
+        float = finite_float(expires_at)
+        return float unless float.nil?
+
+        raise ArgumentError, "expires_at must be a finite real Numeric or nil, got #{expires_at.inspect}"
+      end
+
+      # @api private
+      # @since 0.2.0
+      def finite_float(value)
+        return unless value.is_a?(Numeric) && value.real? && value.respond_to?(:to_f)
+
+        float = value.to_f
+        float if float.is_a?(Float) && float.finite?
+      rescue StandardError
+        nil
+      end
+
+      # @api private
+      # @since 0.2.0
+      def encode_payload(value)
+        payload = serialize(value)
+        return [payload, 0] unless compress && payload.bytesize >= compress_threshold
+
+        deflated = Zlib::Deflate.deflate(payload)
+        deflated.bytesize < payload.bytesize ? [deflated, COMPRESSED] : [payload, 0]
+      end
+
+      # @api private
+      # @since 0.2.0
+      def valid_header?(format, flags, size, bytesize)
+        format == FORMAT && size && !flags.anybits?(~KNOWN_FLAGS) && bytesize >= HEADER_SIZE + size
+      end
+
+      # @api private
+      # @since 0.2.0
+      def decode_expires_at(flags, raw_expires_at)
+        if flags.anybits?(HAS_EXPIRY)
+          raw_expires_at.finite? ? raw_expires_at : :invalid
+        else
+          raw_expires_at.zero? ? nil : :invalid
+        end
+      end
 
       # Streams decompression and aborts if the output would exceed max_decompressed_size.
       #

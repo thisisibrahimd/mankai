@@ -61,8 +61,12 @@ RSpec.shared_examples "a mankai-cache store" do |cleanup: true|
     store.write("old", "1", expires_at: now - 1)
     store.write("new", "2", expires_at: now + 60)
     store.write("forever", "3", expires_at: nil)
+    store.write("epoch", "4", expires_at: 0.0)
+    store.write("pre_epoch", "5", expires_at: -100.0)
     store.cleanup(now)
     expect(store.read("old")).to be_nil
+    expect(store.read("epoch")).to be_nil
+    expect(store.read("pre_epoch")).to be_nil
     expect(store.read("new")).to eq("2")
     expect(store.read("forever")).to eq("3")
   end

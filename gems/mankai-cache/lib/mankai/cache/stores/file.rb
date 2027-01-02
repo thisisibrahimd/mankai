@@ -32,6 +32,9 @@ module Mankai
         # @since 0.1.0
         EXPIRY_SIZE = 8
         # @api private
+        # @since 0.2.0
+        NO_EXPIRY = Float::INFINITY
+        # @api private
         # @since 0.1.0
         ENTRY_NAME = /\A\h{64}\z/
         # @api private
@@ -67,9 +70,10 @@ module Mankai
         # @api public
         # @since 0.1.0
         def write(key, data, expires_at:)
+          header_expiry = encode_expiry(expires_at)
           file = entry_path(key)
           FileUtils.mkdir_p(::File.dirname(file))
-          atomic_write(file, [expires_at || 0.0].pack(EXPIRY) + data.b)
+          atomic_write(file, [header_expiry].pack(EXPIRY) + data.b)
           true
         end
 
@@ -174,13 +178,35 @@ module Mankai
         end
 
         # @api private
+        # @since 0.2.0
+        def encode_expiry(expires_at)
+          return NO_EXPIRY if expires_at.nil?
+
+          float = finite_float(expires_at)
+          return float unless float.nil?
+
+          raise ArgumentError, "expires_at must be a finite real Numeric or nil, got #{expires_at.inspect}"
+        end
+
+        # @api private
+        # @since 0.2.0
+        def finite_float(value)
+          return unless value.is_a?(Numeric) && value.real? && value.respond_to?(:to_f)
+
+          float = value.to_f
+          float if float.is_a?(Float) && float.finite?
+        rescue StandardError
+          nil
+        end
+
+        # @api private
         # @since 0.1.0
         def expired?(file, now)
           header = ::File.binread(file, EXPIRY_SIZE)
           return false unless header&.bytesize == EXPIRY_SIZE
 
           expires_at = header.unpack1(EXPIRY)
-          expires_at.positive? && expires_at <= now
+          expires_at.finite? && expires_at <= now
         rescue Errno::ENOENT
           false
         end
