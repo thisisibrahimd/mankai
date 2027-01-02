@@ -20,6 +20,7 @@ module Mankai
       # @api private
       # @since 0.2.0
       MAX_DEPTH = 64
+      private_constant :MAX_DEPTH
 
       module_function
 
@@ -28,7 +29,21 @@ module Mankai
       #
       # @api public
       # @since 0.1.0
-      def expand(key, depth: 0, seen: nil)
+      def expand(key)
+        expand_value(key, depth: 0, seen: nil)
+      end
+
+      # @return [String, nil] the versions of the key's parts that have one, joined with "/"
+      #
+      # @api public
+      # @since 0.1.0
+      def version(key)
+        version_value(key, depth: 0, seen: nil)
+      end
+
+      # @api private
+      # @since 0.2.0
+      def expand_value(key, depth:, seen:)
         raise InvalidKeyError, "cache key exceeds maximum nesting depth (#{MAX_DEPTH})" if depth > MAX_DEPTH
 
         case key
@@ -45,11 +60,9 @@ module Mankai
         end
       end
 
-      # @return [String, nil] the versions of the key's parts that have one, joined with "/"
-      #
-      # @api public
-      # @since 0.1.0
-      def version(key, depth: 0, seen: nil)
+      # @api private
+      # @since 0.2.0
+      def version_value(key, depth:, seen:)
         raise InvalidKeyError, "cache key exceeds maximum nesting depth (#{MAX_DEPTH})" if depth > MAX_DEPTH
 
         case key
@@ -65,7 +78,7 @@ module Mankai
       # @since 0.2.0
       def expand_array(array, depth:, seen:)
         with_seen(array, depth: depth, seen: seen) do |next_seen|
-          array.map { |part| expand(part, depth: depth + 1, seen: next_seen) }.join("/")
+          array.map { |part| expand_value(part, depth: depth + 1, seen: next_seen) }.join("/")
         end
       end
 
@@ -73,8 +86,10 @@ module Mankai
       # @since 0.2.0
       def expand_hash(hash, depth:, seen:)
         with_seen(hash, depth: depth, seen: seen) do |next_seen|
+          next_depth = depth + 1
           hash.map do |name, value|
-            [expand(name, depth: depth + 1, seen: next_seen), expand(value, depth: depth + 1, seen: next_seen)]
+            [expand_value(name, depth: next_depth, seen: next_seen),
+             expand_value(value, depth: next_depth, seen: next_seen)]
           end.sort_by(&:first).map { |name, value| "#{name}=#{value}" }.join("/")
         end
       end
@@ -83,7 +98,7 @@ module Mankai
       # @since 0.2.0
       def version_array(array, depth:, seen:)
         with_seen(array, depth: depth, seen: seen) do |next_seen|
-          join_versions(array.filter_map { |part| version(part, depth: depth + 1, seen: next_seen) })
+          join_versions(array.filter_map { |part| version_value(part, depth: depth + 1, seen: next_seen) })
         end
       end
 
@@ -91,8 +106,11 @@ module Mankai
       # @since 0.2.0
       def version_hash(hash, depth:, seen:)
         with_seen(hash, depth: depth, seen: seen) do |next_seen|
-          versions = hash.sort_by { |name, _| expand(name, depth: depth + 1, seen: next_seen) }.flat_map do |name, val|
-            [version(name, depth: depth + 1, seen: next_seen), version(val, depth: depth + 1, seen: next_seen)]
+          next_depth = depth + 1
+          sorted = hash.sort_by { |name, _| expand_value(name, depth: next_depth, seen: next_seen) }
+          versions = sorted.flat_map do |name, val|
+            [version_value(name, depth: next_depth, seen: next_seen),
+             version_value(val, depth: next_depth, seen: next_seen)]
           end.compact
           join_versions(versions)
         end
@@ -127,9 +145,11 @@ module Mankai
         raise InvalidKeyError, "circular reference in cache key" if seen[collection]
 
         seen[collection] = true
-        yield(seen)
-      ensure
-        seen&.delete(collection)
+        begin
+          yield(seen)
+        ensure
+          seen.delete(collection)
+        end
       end
 
       # @api private

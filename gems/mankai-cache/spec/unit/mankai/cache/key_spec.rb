@@ -45,43 +45,54 @@ RSpec.describe Mankai::Cache::Key do
       expect(described_class.version(["list"])).to be_nil
       expect(described_class.version("a")).to be_nil
     end
+  end
 
-    it "rejects circular references and excessive nesting depth in .expand and .version" do
-      cyclic_array = []
-      cyclic_array << cyclic_array
-      cyclic_hash = {}
-      cyclic_hash[:self] = cyclic_hash
+  it "preserves the single-argument signature when callers pass hash entries as keywords" do
+    expect(described_class.expand(page: 2, locale: "en")).to eq("locale=en/page=2")
+    expect(described_class.version(page: 2)).to be_nil
+  end
 
-      expect { described_class.expand(cyclic_array) }.to raise_error(Mankai::Cache::InvalidKeyError, /circular/)
-      expect { described_class.expand(cyclic_hash) }.to raise_error(Mankai::Cache::InvalidKeyError, /circular/)
-      expect { described_class.version(cyclic_array) }.to raise_error(Mankai::Cache::InvalidKeyError, /circular/)
-      expect { described_class.version(cyclic_hash) }.to raise_error(Mankai::Cache::InvalidKeyError, /circular/)
+  it "rejects circular references and excessive nesting depth while allowing shared DAGs" do
+    cyclic_array = []
+    cyclic_array << cyclic_array
+    cyclic_hash = {}
+    cyclic_hash[:self] = cyclic_hash
+    cyclic_hash_key = {}
+    cyclic_hash_key[cyclic_hash_key] = 1
 
-      deep = "leaf"
-      70.times { deep = [deep] }
-      expect { described_class.expand(deep) }.to raise_error(Mankai::Cache::InvalidKeyError, /depth/)
-      expect { described_class.version(deep) }.to raise_error(Mankai::Cache::InvalidKeyError, /depth/)
+    expect { described_class.expand(cyclic_array) }.to raise_error(Mankai::Cache::InvalidKeyError, /circular/)
+    expect { described_class.expand(cyclic_hash) }.to raise_error(Mankai::Cache::InvalidKeyError, /circular/)
+    expect { described_class.version(cyclic_array) }.to raise_error(Mankai::Cache::InvalidKeyError, /circular/)
+    expect { described_class.version(cyclic_hash) }.to raise_error(Mankai::Cache::InvalidKeyError, /circular/)
+    expect { described_class.version(cyclic_hash_key) }.to raise_error(Mankai::Cache::InvalidKeyError, /circular/)
 
-      shared = ["part"]
-      expect(described_class.expand([shared, shared])).to eq("part/part")
-    end
+    deep = "leaf"
+    70.times { deep = [deep] }
+    expect { described_class.expand(deep) }.to raise_error(Mankai::Cache::InvalidKeyError, /depth/)
+    expect { described_class.version(deep) }.to raise_error(Mankai::Cache::InvalidKeyError, /depth/)
 
-    it "normalizes valid non-UTF-8 strings and rejects invalid encodings or non-ASCII binary keys" do
-      utf16 = "café".encode("UTF-16BE")
-      latin1 = "café".encode("ISO-8859-1")
-      ascii_bin = "plain".b
-      expect(described_class.expand(utf16)).to eq("café")
-      expect(described_class.expand(latin1)).to eq("café")
-      expect(described_class.expand(ascii_bin)).to eq("plain")
+    book = CacheSpecHelpers::Book.new(1, Time.at(100))
+    shared = [book]
+    expect(described_class.expand([shared, shared])).to eq("books/1/books/1")
+    expect(described_class.version([shared, shared])).to eq("100/100")
+  end
 
-      cache = Mankai::Cache.new(namespace: "ns")
-      expect(cache.key_for(utf16)).to eq("ns:café")
+  it "normalizes valid non-UTF-8 strings and namespaces and rejects invalid encodings or non-ASCII binary keys" do
+    utf16 = "café".encode("UTF-16BE")
+    latin1 = "café".encode("ISO-8859-1")
+    ascii_bin = "plain".b
+    expect(described_class.expand(utf16)).to eq("café")
+    expect(described_class.expand(latin1)).to eq("café")
+    expect(described_class.expand(ascii_bin)).to eq("plain")
 
-      bad_utf8 = "\xFF".dup.force_encoding("UTF-8")
-      non_ascii_bin = "\xFF".b
-      expect { described_class.expand(bad_utf8) }.to raise_error(Mankai::Cache::InvalidKeyError)
-      expect { described_class.expand(non_ascii_bin) }.to raise_error(Mankai::Cache::InvalidKeyError)
-      expect { cache.key_for(bad_utf8) }.to raise_error(Mankai::Cache::InvalidKeyError)
-    end
+    cache = Mankai::Cache.new(namespace: "ns".encode("UTF-16BE"))
+    expect(cache.key_for(utf16)).to eq("ns:café")
+
+    bad_utf8 = "\xFF".dup.force_encoding("UTF-8")
+    non_ascii_bin = "\xFF".b
+    expect { described_class.expand(bad_utf8) }.to raise_error(Mankai::Cache::InvalidKeyError)
+    expect { described_class.expand(non_ascii_bin) }.to raise_error(Mankai::Cache::InvalidKeyError)
+    expect { cache.key_for(bad_utf8) }.to raise_error(Mankai::Cache::InvalidKeyError)
+    expect { Mankai::Cache.new(namespace: bad_utf8).key_for("a") }.to raise_error(Mankai::Cache::InvalidKeyError)
   end
 end

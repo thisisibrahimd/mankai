@@ -11,6 +11,7 @@ module Mankai
         # @api private
         # @since 0.2.0
         MAX_DEPTH = 100
+        private_constant :MAX_DEPTH
 
         module_function
 
@@ -63,9 +64,11 @@ module Mankai
           raise SerializationError, "circular reference cannot be serialized as JSON" if seen[collection]
 
           seen[collection] = true
-          yield(seen)
-        ensure
-          seen&.delete(collection)
+          begin
+            yield(seen)
+          ensure
+            seen.delete(collection)
+          end
         end
       end
     end
