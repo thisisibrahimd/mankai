@@ -20,7 +20,10 @@ module Mankai
         # @api public
         # @since 0.1.0
         def self.factory
-          ->(context) { new(runner: context.runner, clock: context.clock, serializer: context.runner&.serializer) }
+          lambda do |context|
+            serializer = context.runner.serializer if context.runner.respond_to?(:serializer)
+            new(runner: context.runner, clock: context.clock, serializer: serializer)
+          end
         end
 
         # @api public

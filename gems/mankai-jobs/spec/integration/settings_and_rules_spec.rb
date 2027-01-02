@@ -179,7 +179,7 @@ RSpec.describe "settings, concurrency rules, backoff and recurring tasks" do
     it "returns cleanly when closed concurrently while sleeping" do
       sleeper = described_class.new
       thread = Thread.new { sleeper.sleep(5) }
-      Thread.pass until thread.status == "sleep"
+      Thread.pass until thread.status == "sleep" || !thread.alive?
       sleeper.close
 
       expect { thread.join(2) }.not_to raise_error
@@ -195,14 +195,16 @@ RSpec.describe "settings, concurrency rules, backoff and recurring tasks" do
         raise "tick boom"
       end
 
-      timer.start
-      first_thread = timer.instance_variable_get(:@thread)
-      timer.start
-      expect(timer.instance_variable_get(:@thread)).to equal(first_thread)
-      expect(ticks.pop(timeout: 2)).to be(true)
-      expect(ticks.pop(timeout: 2)).to be(true)
-
-      timer.stop
+      begin
+        timer.start
+        first_thread = timer.instance_variable_get(:@thread)
+        timer.start
+        expect(timer.instance_variable_get(:@thread)).to equal(first_thread)
+        expect(ticks.pop(timeout: 2)).to be(true)
+        expect(ticks.pop(timeout: 2)).to be(true)
+      ensure
+        timer.stop
+      end
       expect(first_thread).not_to be_alive
 
       stopped_timer = described_class.new(5) {}

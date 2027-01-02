@@ -60,7 +60,10 @@ module Mankai
         # @api private
         # @since 0.1.0
         def drain
-          loop { break if @reader.read_nonblock(512, exception: false).is_a?(Symbol) }
+          loop do
+            chunk = @reader.read_nonblock(512, exception: false)
+            break if chunk.nil? || chunk.is_a?(Symbol)
+          end
         rescue IOError
           nil
         end

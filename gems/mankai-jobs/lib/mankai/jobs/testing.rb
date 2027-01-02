@@ -354,7 +354,8 @@ module Mankai
         # @api private
         # @since 0.1.0
         def criteria_for(job_key, args, queue, priority, at)
-          serializer = jobs_backend.serializer if jobs_backend.respond_to?(:serializer)
+          backend = jobs_backend
+          serializer = backend.serializer if backend.respond_to?(:serializer)
           criteria = Criteria.new(job_key, serializer: serializer)
           criteria.args(args) if args
           criteria.queue(queue) if queue

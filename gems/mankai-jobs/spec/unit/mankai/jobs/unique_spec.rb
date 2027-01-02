@@ -154,5 +154,8 @@ RSpec.describe Mankai::Jobs::Unique::Rule do
 
     matcher = Mankai::Jobs::Testing::HaveEnqueuedJob.new("jobs.tok").with(token: token_class.new("abc"))
     expect(matcher.matches?(backend)).to be(true)
+
+    block_matcher = Mankai::Jobs::Testing::EnqueueJob.new("jobs.tok", -> { backend }).with(token: token_class.new("xyz"))
+    expect(block_matcher.matches?(-> { enqueuer.call("jobs.tok", {token: token_class.new("xyz")}) })).to be(true)
   end
 end

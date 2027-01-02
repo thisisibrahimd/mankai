@@ -142,4 +142,55 @@ RSpec.describe Mankai::Jobs::Reloader do
       expect(reloader.changed?).to be(false)
     end
   end
+
+  it "resets @reloading if Logging.warn or @app.reload raises and serializes concurrent reloads without stale overwrites" do
+    Dir.mktmpdir do |root|
+      FileUtils.mkdir_p(File.join(root, "app"))
+      FileUtils.mkdir_p(File.join(root, "config"))
+      File.write(File.join(root, "app/a.rb"), "1")
+      File.write(File.join(root, "config/app.rb"), "1")
+
+      fail_warn = true
+      flaky_logger = Object.new
+      flaky_logger.define_singleton_method(:warn) { |_msg| raise "logger down" if fail_warn }
+      flaky_logger.define_singleton_method(:info) { |_msg| nil }
+
+      entered = Queue.new
+      release = Queue.new
+      reloads = 0
+      fail_reload = false
+      app = Object.new
+      app.define_singleton_method(:reload) do
+        reloads += 1
+        raise "reload failed" if fail_reload
+
+        entered << reloads
+        release.pop
+      end
+
+      reloader = described_class.new(app: app, root: root, logger: flaky_logger)
+
+      File.write(File.join(root, "app/a.rb"), "2")
+      File.utime(Time.now + 5, Time.now + 5, File.join(root, "app/a.rb"))
+      File.write(File.join(root, "config/app.rb"), "2")
+      File.utime(Time.now + 5, Time.now + 5, File.join(root, "config/app.rb"))
+
+      expect { reloader.call }.to raise_error(RuntimeError, "logger down")
+
+      fail_warn = false
+      fail_reload = true
+      expect { reloader.call }.to raise_error(RuntimeError, "reload failed")
+
+      fail_reload = false
+      t1 = Thread.new { reloader.call }
+      expect(entered.pop(timeout: 2)).to eq(2)
+      t2 = Thread.new { reloader.call }
+      Thread.pass until t2.status == "sleep"
+      release << true
+
+      expect(t1.value).to be(true)
+      expect(t2.value).to be(false)
+      expect(reloads).to eq(2)
+    end
+  end
 end

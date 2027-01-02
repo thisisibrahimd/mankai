@@ -53,6 +53,7 @@ module Mankai
         @mutex = Mutex.new
         @cond = ConditionVariable.new
         @reloading = false
+        @generation = 0
         @restart_files = scan_restart_files
         @watched = scan_watched(@restart_files)
       end
@@ -73,14 +74,18 @@ module Mankai
       # @since 0.1.0
       def call
         loop do
+          generation = @mutex.synchronize { @generation }
           restart = scan_restart_files
           current = scan_watched(restart)
-          status, restart_changed = claim_reload(restart, current)
-          Logging.warn(@logger, "restart required", files: restart_changed.join(",")) if restart_changed
+          status, restart_changed = claim_reload(generation, restart, current)
           next if status == :retry
-          return false if status == :unchanged
 
-          return perform_reload(current)
+          if status == :unchanged
+            Logging.warn(@logger, "restart required", files: restart_changed.join(",")) if restart_changed
+            return false
+          end
+
+          return perform_reload(current, restart_changed)
         end
       end
 
@@ -88,15 +93,19 @@ module Mankai
 
       # @api private
       # @since 0.3.0
-      def claim_reload(restart, current)
+      def claim_reload(generation, restart, current)
         @mutex.synchronize do
           if @reloading
             @cond.wait(@mutex) while @reloading
             return [:retry, nil]
           end
+          return [:retry, nil] if @generation != generation
 
           restart_changed = restart == @restart_files ? nil : diff_paths(@restart_files, restart)
-          @restart_files = restart
+          if restart_changed
+            @restart_files = restart
+            @generation += 1
+          end
           return [:unchanged, restart_changed] if current == @watched
 
           @reloading = true
@@ -106,15 +115,19 @@ module Mankai
 
       # @api private
       # @since 0.3.0
-      def perform_reload(current)
+      def perform_reload(current, restart_changed)
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         reloaded = false
         begin
+          Logging.warn(@logger, "restart required", files: restart_changed.join(",")) if restart_changed
           @app.reload
           reloaded = true
         ensure
           @mutex.synchronize do
-            @watched = current if reloaded
+            if reloaded
+              @watched = current
+              @generation += 1
+            end
             @reloading = false
             @cond.broadcast
           end
