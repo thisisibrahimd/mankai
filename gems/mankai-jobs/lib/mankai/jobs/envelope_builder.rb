@@ -181,7 +181,64 @@ module Mankai
         result = contract.call(serializer.load(args))
         return Failure[:invalid_args, result.errors.to_h] if result.failure?
 
-        Success(serializer.dump(result.to_h))
+        validated = result.to_h
+        raise SerializationError, "contract result must be a Hash, got #{validated.class}" unless validated.is_a?(Hash)
+
+        Success(retain_validated_hash(validated, args, "args"))
+      end
+
+      # Keeps JSON-safe serialized values for keys accepted by the contract, stripping undeclared
+      # keys while retaining the original serialized value when a contract coerces to a Ruby type
+      # (such as Date, Time, DateTime, BigDecimal or Symbol) that the configured serializer cannot
+      # dump. Perform-time contract.call reproduces those coerced Ruby types.
+      #
+      # @api private
+      # @since 0.3.0
+      def retain_validated(validated, original, path)
+        if plain_hash_pair?(validated, original)
+          retain_validated_hash(validated, original, path)
+        elsif matching_array_pair?(validated, original)
+          validated.each_with_index.map { |item, index|
+            retain_validated(item, original[index], "#{path}[#{index}]")
+          }.freeze
+        else
+          dump_or_retain(validated, original, path)
+        end
+      end
+
+      # @api private
+      # @since 0.3.0
+      def plain_hash_pair?(validated, original)
+        validated.is_a?(Hash) && original.is_a?(Hash) && !serializer.tagged_hash?(original)
+      end
+
+      # @api private
+      # @since 0.3.0
+      def matching_array_pair?(validated, original)
+        validated.is_a?(Array) && original.is_a?(Array) && validated.size == original.size
+      end
+
+      # @api private
+      # @since 0.3.0
+      def retain_validated_hash(validated, original, path)
+        validated.each_with_object({}) do |(key, value), result|
+          str_key = serializer.dump_key(key, path)
+          child_path = "#{path}.#{str_key}"
+          result[str_key] =
+            if original.key?(str_key)
+              retain_validated(value, original[str_key], child_path)
+            else
+              serializer.dump_value(value, child_path)
+            end
+        end.freeze
+      end
+
+      # @api private
+      # @since 0.3.0
+      def dump_or_retain(validated, original, path)
+        serializer.dump_value(validated, path)
+      rescue SerializationError
+        original
       end
 
       # @api private

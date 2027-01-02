@@ -139,4 +139,132 @@ RSpec.describe Mankai::Jobs::Enqueuer do
       expect(backend.enqueued).to be_empty
     end
   end
+
+  describe "argument serialization and contract validation hardening" do
+    it "fails with :unserializable_args on cyclic, overly deep, binary, or invalid UTF-8 arguments" do
+      cyclic_array = []
+      cyclic_array << cyclic_array
+      cyclic_hash = {}
+      cyclic_hash["self"] = cyclic_hash
+      too_deep = (Mankai::Jobs::Serializer::MAX_DEPTH + 1).times.reduce(1) { |acc, _| {"a" => acc} }
+      invalid_utf8 = "\xC3\x28".dup.force_encoding(Encoding::UTF_8)
+
+      [
+        {account_id: 1, items: cyclic_array},
+        cyclic_hash,
+        too_deep,
+        {account_id: 1, raw: "hello".b},
+        {account_id: 1, raw: "\xFF".b},
+        {account_id: 1, raw: invalid_utf8},
+        {account_id: 1, raw: "hello".encode(Encoding::UTF_16BE)}
+      ].each do |bad_args|
+        expect(enqueuer.call("jobs.limited", bad_args).failure.first).to eq(:unserializable_args)
+      end
+
+      expect(backend.enqueued).to be_empty
+    end
+
+    it "snapshots mutable caller strings without freezing them" do
+      name = +"Ada"
+      envelope = enqueuer.call("jobs.limited", {account_id: 1, name: name}).value!
+
+      expect(name).not_to be_frozen
+      name << " Lovelace"
+      expect(envelope.args["name"]).to eq("Ada")
+      expect(envelope.args["name"]).to be_frozen
+    end
+
+    it "preserves JSON-safe values for Dry::Schema.JSON coercions while stripping undeclared keys" do
+      stripped_string = Dry::Types["strict.string"].constructor(&:strip)
+      default_role = Dry::Types["strict.string"].default("member")
+
+      coercing_job = Class.new(Mankai::Jobs::Job) do
+        contract do
+          required(:on).filled(:date)
+          required(:at).filled(:time)
+          required(:dt).filled(:date_time)
+          required(:amount).filled(:decimal)
+          required(:kind).filled(:symbol)
+          required(:flag).value(:bool)
+          optional(:note).maybe(:string)
+          required(:name).filled(stripped_string)
+          optional(:role).filled(default_role)
+          required(:meta).hash
+          required(:nested).hash do
+            required(:due).filled(:date)
+            optional(:label).filled(:string)
+          end
+          required(:items).array(:hash) do
+            required(:price).filled(:decimal)
+          end
+        end
+
+        def call(**)
+          Success()
+        end
+      end
+
+      local_registry = Mankai::Jobs::Registry::Map.new("jobs.coercing" => coercing_job.new)
+      local_builder = Mankai::Jobs::EnvelopeBuilder.new(registry: local_registry, clock: clock, id_generator: -> { "id-1" })
+      local_enqueuer = described_class.new(builder: local_builder, backend: backend)
+
+      result = local_enqueuer.call(
+        "jobs.coercing",
+        {
+          on: "2027-01-02",
+          at: "2027-01-02T03:04:05Z",
+          dt: "2027-01-02T03:04:05+02:00",
+          amount: "19.99",
+          kind: "daily",
+          flag: false,
+          note: nil,
+          name: "  Ada  ",
+          meta: {k: "v", count: 2},
+          nested: {due: "2027-02-03", secret: "drop"},
+          items: [{price: "1.50", unused: true}],
+          extra: "drop"
+        }
+      )
+
+      expect(result).to be_success
+      args = result.value!.args
+      expect(JSON.parse(JSON.generate(args))).to eq(args)
+      expect(args).to eq(
+        "on" => "2027-01-02",
+        "at" => "2027-01-02T03:04:05Z",
+        "dt" => "2027-01-02T03:04:05+02:00",
+        "amount" => "19.99",
+        "kind" => "daily",
+        "flag" => false,
+        "note" => nil,
+        "name" => "Ada",
+        "role" => "member",
+        "meta" => {"k" => "v", "count" => 2},
+        "nested" => {"due" => "2027-02-03"},
+        "items" => [{"price" => "1.50"}]
+      )
+      expect(args.key?("flag")).to be(true)
+      expect(args.key?("note")).to be(true)
+    end
+
+    it "fails with :unserializable_args if a schema default introduces an unserializable Ruby object" do
+      date_default = Dry::Types["nominal.date"].default { Date.new(2027, 1, 2) }
+      defaulting_job = Class.new(Mankai::Jobs::Job) do
+        contract do
+          optional(:on).filled(date_default)
+        end
+
+        def call(**)
+          Success()
+        end
+      end
+
+      local_registry = Mankai::Jobs::Registry::Map.new("jobs.defaulting" => defaulting_job.new)
+      local_builder = Mankai::Jobs::EnvelopeBuilder.new(registry: local_registry, clock: clock)
+      local_enqueuer = described_class.new(builder: local_builder, backend: backend)
+
+      expect(local_enqueuer.call("jobs.defaulting", {}).failure.first).to eq(:unserializable_args)
+      expect(backend.enqueued).to be_empty
+    end
+  end
 end

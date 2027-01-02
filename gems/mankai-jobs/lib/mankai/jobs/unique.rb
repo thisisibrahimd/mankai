@@ -69,10 +69,10 @@ module Mankai
         # @api private
         # @since 0.1.0
         def lock_for(request)
-          parts = {"job" => request.job_key, "by" => selection(request.args, request.serialized_args)}
-          parts["queue"] = request.queue if queue
+          parts = {"by" => canonical(selection(request.args, request.serialized_args)), "job" => request.job_key}
           parts["period"] = (request.now.to_r / period).floor if period
-          Lock.new(key: Digest::SHA256.hexdigest(JSON.generate(canonical(parts))), period: period)
+          parts["queue"] = request.queue if queue
+          Lock.new(key: Digest::SHA256.hexdigest(JSON.generate(parts)), period: period)
         end
 
         private
@@ -86,7 +86,7 @@ module Mankai
             raise ConfigurationError, "unique argument #{by.inspect} is missing"
           }
           when Array then by.to_h { |name| [name.to_s, serialized_args[name.to_s]] }
-          else Serializer.default.dump({"value" => by.call(args)})["value"]
+          else Serializer.default.dump_value(by.call(args), "unique.by")
           end
         end
 
@@ -94,11 +94,34 @@ module Mankai
         #
         # @api private
         # @since 0.1.0
-        def canonical(value)
+        def canonical(value, depth: 0, seen: {})
+          if depth > Serializer::MAX_DEPTH
+            raise SerializationError, "unique value exceeds maximum nesting depth of #{Serializer::MAX_DEPTH}"
+          end
+
           case value
-          when Hash then value.keys.sort.to_h { |key| [key, canonical(value[key])] }
-          when Array then value.map { |item| canonical(item) }
-          else value
+          when Hash
+            canonical_container(value, seen) do
+              value.keys.sort.to_h { |key| [key, canonical(value[key], depth: depth + 1, seen: seen)] }
+            end
+          when Array
+            canonical_container(value, seen) { value.map { |item| canonical(item, depth: depth + 1, seen: seen) } }
+          else
+            value
+          end
+        end
+
+        # @api private
+        # @since 0.3.0
+        def canonical_container(value, seen)
+          id = value.object_id
+          raise SerializationError, "unique value contains a circular reference" if seen.key?(id)
+
+          seen[id] = true
+          begin
+            yield
+          ensure
+            seen.delete(id)
           end
         end
       end
