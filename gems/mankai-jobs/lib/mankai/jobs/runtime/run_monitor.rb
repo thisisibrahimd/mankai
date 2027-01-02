@@ -72,12 +72,12 @@ module Mankai
         # @api private
         # @since 0.2.0
         def self.validate!(hung_after:, hung_grace:)
-          unless hung_after.nil? || (hung_after.is_a?(Numeric) && hung_after.positive?)
-            raise ConfigurationError, "hung_after must be a positive number of seconds, or nil"
+          unless hung_after.nil? || (Backoff.finite_non_negative?(hung_after) && hung_after.positive?)
+            raise ConfigurationError, "hung_after must be a finite positive number of seconds, or nil"
           end
-          return if hung_grace.is_a?(Numeric) && hung_grace.positive?
+          return if Backoff.finite_non_negative?(hung_grace) && hung_grace.positive?
 
-          raise ConfigurationError, "hung_grace must be a positive number of seconds"
+          raise ConfigurationError, "hung_grace must be a finite positive number of seconds"
         end
 
         # Runs the block as one watched run on the current thread.

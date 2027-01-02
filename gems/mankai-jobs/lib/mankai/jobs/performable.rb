@@ -174,14 +174,15 @@ module Mankai
         # @api public
         # @since 0.1.0
         def envelope_attributes(job_key, args:, serialized_args:, now:, queue: nil, priority: nil)
-          queue = (queue || resolve_setting(config.queue, args)).to_s
+          raw_queue = queue.nil? ? resolve_setting(config.queue, args, :queue) : queue
+          queue = validate_queue!(raw_queue)
           queue = yield(queue) if block_given?
           request = LockRequest.new(
             job_key: job_key, args: args, serialized_args: serialized_args, queue: queue, now: now
           )
           {
             queue: queue,
-            priority: parse_priority(priority.nil? ? resolve_setting(config.priority, args) : priority),
+            priority: parse_priority(priority.nil? ? resolve_setting(config.priority, args, :priority) : priority),
             concurrency: concurrency_rule&.lock_for(request),
             unique: unique_rule&.lock_for(request),
             preserve_finished: config.preserve_finished
@@ -201,6 +202,9 @@ module Mankai
           unless attempts == :unlimited || (attempts.is_a?(Integer) && attempts.positive?)
             raise ArgumentError,
               "attempts must be a positive Integer or :unlimited"
+          end
+          unless jitter.nil? || Backoff.finite_non_negative?(jitter)
+            raise ArgumentError, "jitter must be a finite non-negative number or nil, got #{jitter.inspect}"
           end
 
           Backoff.validate!(wait)
@@ -292,10 +296,26 @@ module Mankai
         private
 
         # @api private
+        # @since 0.3.0
+        def validate_queue!(value)
+          unless value.is_a?(String) || value.is_a?(Symbol)
+            raise ConfigurationError, "queue must be a String or Symbol, got #{value.inspect}"
+          end
+
+          text = value.to_s
+          unless Registry.valid_key?(text) && !text.strip.empty?
+            raise ConfigurationError,
+              "queue must be a non-empty valid UTF-8 String without NUL bytes, got #{value.inspect}"
+          end
+
+          text
+        end
+
+        # @api private
         # @since 0.2.0
         def parse_priority(value)
-          Integer(value)
-        rescue ArgumentError, TypeError
+          return value if value.is_a?(Integer)
+
           raise ConfigurationError, "priority must be an Integer, got #{value.inspect}"
         end
 
@@ -303,8 +323,14 @@ module Mankai
         #
         # @api private
         # @since 0.1.0
-        def resolve_setting(setting, args)
-          setting.respond_to?(:call) ? setting.call(args) : setting
+        def resolve_setting(setting, args, name = :setting)
+          return setting unless setting.respond_to?(:call)
+
+          setting.call(args)
+        rescue ConfigurationError, SerializationError
+          raise
+        rescue StandardError => exception
+          raise ConfigurationError, "#{name} callable failed (#{exception.class}: #{exception.message})"
         end
 
         # @api private
@@ -347,6 +373,10 @@ module Mankai
       # @api public
       # @since 0.1.0
       def retry_later(reason = nil, wait: nil)
+        unless wait.nil? || Backoff.finite_non_negative?(wait)
+          raise ArgumentError, "retry_later wait must be a finite non-negative number of seconds or nil"
+        end
+
         Failure(Retry.new(reason, wait))
       end
 
@@ -357,7 +387,9 @@ module Mankai
       # @api public
       # @since 0.1.0
       def snooze(wait)
-        raise ArgumentError, "snooze needs a non-negative number of seconds" unless wait.is_a?(Numeric) && wait >= 0
+        unless Backoff.finite_non_negative?(wait)
+          raise ArgumentError, "snooze needs a finite non-negative number of seconds"
+        end
 
         Failure(Snooze.new(wait))
       end

@@ -170,4 +170,76 @@ RSpec.describe Mankai::Jobs::ProviderSource do
       expect(backend).not_to have_enqueued_job("jobs.greet").with(name: "bob")
     end
   end
+
+  it "registers notifications when registered after prepare and supports retrying start" do
+    require "dry/monitor"
+    job = greeter.new
+    app = Class.new(Dry::System::Container) do
+      register "jobs.greet", job
+      register "logger", Logger.new(StringIO.new)
+
+      register_provider(:queue, namespace: true, from: :mankai_jobs, source: :jobs) do
+        configure { |config| config.backend = :memory }
+      end
+    end
+
+    app.prepare(:queue)
+    bus = Dry::Monitor::Notifications.new(:test)
+    app.register("notifications", bus)
+
+    source = app.providers[:queue].source
+    source.config.middleware = "invalid"
+    expect { source.start }.to raise_error(Mankai::Jobs::ConfigurationError, /middleware/)
+
+    source.config.middleware = []
+    app.start(:queue)
+
+    expect { bus.subscribe(:"mankai.jobs.enqueue") { nil } }.not_to raise_error
+    app.stop(:queue)
+    expect { app.stop(:queue) }.not_to raise_error
+  end
+
+  it "validates provider settings and wraps invalid built-in backend_options as ConfigurationError" do
+    bad_configs = [
+      ->(c) { c.backend_options = "bad" },
+      ->(c) { c.middleware = "bad" },
+      ->(c) { c.enqueue_middleware = "bad" },
+      ->(c) { c.serializers = "bad" },
+      ->(c) { c.middleware = [:not_callable] },
+      ->(c) { c.enqueue_middleware = [:not_callable] },
+      ->(c) { c.serializers = [:not_a_serializer] },
+      ->(c) { c.registry = :not_a_registry },
+      ->(c) { c.log_jobs = "yes" },
+      ->(c) { c.capture_locale = "yes" },
+      ->(c) { c.queue_prefix = "" },
+      ->(c) { c.queue_prefix = "   " },
+      ->(c) { c.queue_prefix = "bad\x00prefix" },
+      ->(c) { c.clock = :not_callable },
+      ->(c) { c.retry_policy = :not_callable },
+      ->(c) { c.error_reporter = :not_callable },
+      ->(c) { c.logger_key = "bad\x00key" },
+      ->(c) { c.logger_key = "   " },
+      ->(c) { c.notifications_key = 123 },
+      ->(c) { c.i18n_key = "..." },
+      ->(c) { c.jobs_namespace = "jobs\x00bad" },
+      ->(c) { c.jobs_namespace = "   " },
+      ->(c) { c.capture_locale = true },
+      ->(c) { c.backend = :memory; c.backend_options = {unknown_opt: 1} },
+      ->(c) { c.backend = :async; c.backend_options = {unknown_opt: 1} }
+    ]
+
+    bad_configs.each do |mutate|
+      job = greeter.new
+      app = Class.new(Dry::System::Container) do
+        register "jobs.greet", job
+        register "logger", Logger.new(StringIO.new)
+
+        register_provider(:queue, namespace: true, from: :mankai_jobs, source: :jobs) do
+          configure(&mutate)
+        end
+      end
+
+      expect { app.start(:queue) }.to raise_error(Mankai::Jobs::ConfigurationError)
+    end
+  end
 end

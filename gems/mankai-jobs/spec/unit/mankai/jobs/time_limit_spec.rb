@@ -42,7 +42,13 @@ RSpec.describe Mankai::Jobs::TimeLimit do
   it "rejects a timeout that isn't a positive number" do
     expect { described_class.new("soon", label: "Imports") }
       .to raise_error(Mankai::Jobs::ConfigurationError, "Imports timeout must be a positive number of seconds")
-    expect { described_class.new(0) }.to raise_error(Mankai::Jobs::ConfigurationError)
+    [0, -1, Float::NAN, Float::INFINITY, Complex(1, 0)].each do |bad|
+      expect { described_class.new(bad) }.to raise_error(Mankai::Jobs::ConfigurationError)
+      expect { Mankai::Jobs::Runtime::RunMonitor.validate!(hung_after: bad, hung_grace: 1) }
+        .to raise_error(Mankai::Jobs::ConfigurationError)
+      expect { Mankai::Jobs::Runtime::RunMonitor.validate!(hung_after: 1, hung_grace: bad) }
+        .to raise_error(Mankai::Jobs::ConfigurationError)
+    end
   end
 
   it "is immutable" do

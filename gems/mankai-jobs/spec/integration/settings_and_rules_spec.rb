@@ -23,6 +23,10 @@ RSpec.describe "settings, concurrency rules, backoff and recurring tasks" do
         described_class.from(limit: 1, on_conflict: :wait)
       }.to raise_error(Mankai::Jobs::ConfigurationError, /on_conflict/)
       expect { described_class.from(limit: 1, colour: 1) }.to raise_error(Mankai::Jobs::ConfigurationError, /colour/)
+      [Float::NAN, Float::INFINITY, Complex(1, 0), 0, -1].each do |bad|
+        expect { described_class.from(limit: 1, duration: bad) }.to raise_error(Mankai::Jobs::ConfigurationError)
+        expect { Mankai::Jobs::Unique::Rule.from(period: bad) }.to raise_error(Mankai::Jobs::ConfigurationError)
+      end
     end
 
     it "builds keys from nothing, an argument, or a callable" do
@@ -77,6 +81,24 @@ RSpec.describe "settings, concurrency rules, backoff and recurring tasks" do
       }.to raise_error(Mankai::Jobs::ConfigurationError, /a: schedule "whenever".*\n.*b: .*job/m)
     end
 
+    it "rejects non-Hash definitions and NUL or invalid UTF-8 keys, jobs, queues, and schedules" do
+      invalid_utf8 = "\xC3\x28".dup.force_encoding(Encoding::UTF_8)
+      expect { described_class.build("bad") }.to raise_error(Mankai::Jobs::ConfigurationError)
+      expect { described_class.build("a" => "not-a-hash") }.to raise_error(Mankai::Jobs::ConfigurationError)
+      expect { described_class.build(123 => {job: "jobs.a", schedule: "* * * * *"}) }
+        .to raise_error(Mankai::Jobs::ConfigurationError)
+      expect { described_class.build(invalid_utf8 => {job: "jobs.a", schedule: "* * * * *"}) }
+        .to raise_error(Mankai::Jobs::ConfigurationError)
+      expect { described_class.build("bad\x00key" => {job: "jobs.a", schedule: "* * * * *"}) }
+        .to raise_error(Mankai::Jobs::ConfigurationError)
+      expect { described_class.build("a" => {job: "jobs.a\x00", schedule: "* * * * *"}) }
+        .to raise_error(Mankai::Jobs::ConfigurationError)
+      expect { described_class.build("a" => {job: "jobs.a", queue: "q\x00", schedule: "* * * * *"}) }
+        .to raise_error(Mankai::Jobs::ConfigurationError)
+      expect { described_class.build("a" => {job: "jobs.a", schedule: "* * * * *\x00"}) }
+        .to raise_error(Mankai::Jobs::ConfigurationError)
+    end
+
     it "loads one environment from YAML" do
       Dir.mktmpdir do |dir|
         path = File.join(dir, "recurring.yml")
@@ -85,6 +107,32 @@ RSpec.describe "settings, concurrency rules, backoff and recurring tasks" do
         expect(described_class.load_yaml(path,
           env: :production)).to eq("sweep" => {"job" => "jobs.sweep", "schedule" => "every hour"})
         expect(described_class.load_yaml(path, env: :test)).to eq({})
+      end
+    end
+
+    it "rejects invalid YAML, non-Hash roots or sections, and disables aliases by default" do
+      Dir.mktmpdir do |dir|
+        list_path = File.join(dir, "list.yml")
+        File.write(list_path, "- a\n- b\n")
+        expect { described_class.load_yaml(list_path, env: :production) }
+          .to raise_error(Mankai::Jobs::ConfigurationError, /root/)
+
+        bad_section = File.join(dir, "section.yml")
+        File.write(bad_section, "production: [1, 2]\n")
+        expect { described_class.load_yaml(bad_section, env: :production) }
+          .to raise_error(Mankai::Jobs::ConfigurationError, /section/)
+
+        syntax_path = File.join(dir, "syntax.yml")
+        File.write(syntax_path, "production: [unterminated\n")
+        expect { described_class.load_yaml(syntax_path, env: :production) }
+          .to raise_error(Mankai::Jobs::ConfigurationError, /invalid recurring YAML/)
+
+        alias_path = File.join(dir, "aliases.yml")
+        File.write(alias_path, "defaults: &d\n  job: jobs.a\n  schedule: '* * * * *'\nproduction:\n  a: *d\n")
+        expect { described_class.load_yaml(alias_path, env: :production) }
+          .to raise_error(Mankai::Jobs::ConfigurationError, /invalid recurring YAML/)
+        expect(described_class.load_yaml(alias_path, env: :production, aliases: true))
+          .to eq("a" => {"job" => "jobs.a", "schedule" => "* * * * *"})
       end
     end
   end

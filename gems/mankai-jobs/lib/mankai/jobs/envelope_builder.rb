@@ -74,7 +74,7 @@ module Mankai
       def call(job_key, args = {}, queue: nil, priority: nil, at: nil, wait: nil)
         job_key = qualify(job_key)
         job = registry.fetch(job_key)
-        return Failure[:invalid_options, "pass either at: or wait:, not both"] if at && wait
+        return Failure[:invalid_options, "pass either at: or wait:, not both"] if !at.nil? && !wait.nil?
 
         checked_arguments(job, args).fmap do |dumped|
           envelope_for(job_key, job, dumped, queue: queue, priority: priority, scheduled: [at, wait])
@@ -124,7 +124,7 @@ module Mankai
       # @api private
       # @since 0.1.0
       def qualify(job_key)
-        job_key = job_key.to_s
+        job_key = Registry.normalize_key!(job_key)
         return job_key if job_key.start_with?(Registry::Library::PREFIX)
 
         @key_prefix && !job_key.include?(":") ? "#{@key_prefix}#{job_key}" : job_key
@@ -466,15 +466,25 @@ module Mankai
       # @api private
       # @since 0.1.0
       def scheduled_at(now, at, wait)
-        if at
+        if !at.nil?
           raise ConfigurationError, "at must be a Time, got #{at.class}" unless at.respond_to?(:getutc)
 
           at.getutc
-        elsif wait
-          raise ConfigurationError, "wait must be a Numeric, got #{wait.class}" unless wait.is_a?(Numeric)
-
-          now + wait
+        elsif !wait.nil?
+          apply_wait(now, wait)
         end
+      end
+
+      # @api private
+      # @since 0.3.0
+      def apply_wait(now, wait)
+        unless wait.is_a?(Numeric) && !wait.is_a?(Complex) && wait.respond_to?(:to_f) && wait.to_f.finite?
+          raise ConfigurationError, "wait must be a finite real Numeric, got #{wait.inspect}"
+        end
+
+        now + wait
+      rescue RangeError => exception
+        raise ConfigurationError, "wait #{wait.inspect} is out of range (#{exception.message})"
       end
     end
   end

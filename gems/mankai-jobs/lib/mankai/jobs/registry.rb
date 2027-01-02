@@ -30,13 +30,15 @@ module Mankai
         # @api private
         # @since 0.1.0
         def fetch(key)
-          key = key.to_s
-          unless key.start_with?("#{namespace}.")
+          key = Registry.normalize_key!(key)
+          unless key.start_with?("#{namespace}.") && !key.split(".").empty?
             raise UnknownJobError, "#{key.inspect} is outside the #{namespace.inspect} namespace"
           end
           raise UnknownJobError, "#{key.inspect} is not registered" unless container.key?(key)
 
           Registry.ensure_job!(key, container[key])
+        rescue KeyError => exception
+          raise UnknownJobError, "#{key.inspect} is not registered (#{exception.message})"
         end
 
         # @api private
@@ -71,7 +73,8 @@ module Mankai
         # @api private
         # @since 0.1.0
         def fetch(key)
-          match = KEY.match(key.to_s) or raise UnknownJobError, "#{key.inspect} is not a job key"
+          text = Registry.normalize_key!(key)
+          match = KEY.match(text) or raise UnknownJobError, "#{key.inspect} is not a job key"
           Container.new(slice(match[:slice]), namespace: @namespace).fetch(match[:key])
         end
 
@@ -91,7 +94,12 @@ module Mankai
         def slice(name)
           return @app unless name
 
-          @app.slices[name.to_sym]
+          found = @app.slices[name.to_sym]
+          raise UnknownJobError, "no slice #{name.inspect} for this job" unless found
+
+          found
+        rescue UnknownJobError
+          raise
         rescue StandardError => exception
           raise UnknownJobError, "no slice #{name.inspect} for this job (#{exception.class}: #{exception.message})"
         end
@@ -111,14 +119,17 @@ module Mankai
         # @api private
         # @since 0.1.0
         def fetch(key)
-          job = @jobs.fetch(key.to_s) { raise UnknownJobError, "#{key.to_s.inspect} is not registered" }
-          Registry.ensure_job!(key, job)
+          text = Registry.normalize_key!(key)
+          job = @jobs.fetch(text) { raise UnknownJobError, "#{text.inspect} is not registered" }
+          Registry.ensure_job!(text, job)
         end
 
         # @api private
         # @since 0.1.0
         def key?(key)
-          @jobs.key?(key.to_s)
+          @jobs.key?(Registry.normalize_key!(key))
+        rescue UnknownJobError
+          false
         end
       end
 
@@ -162,22 +173,40 @@ module Mankai
         # @api private
         # @since 0.3.0
         def self.validate_entry!(job_key, container_key)
-          unless job_key.is_a?(String) && !job_key.empty?
-            raise ConfigurationError,
-              "library_jobs keys must be non-empty Strings starting with #{PREFIX.inspect}, got #{job_key.inspect}"
-          end
-          unless job_key.start_with?(PREFIX) && job_key.length > PREFIX.length
-            raise ConfigurationError,
-              "library_jobs key #{job_key.inspect} must start with the reserved #{PREFIX.inspect} prefix " \
-              "followed by a job name"
-          end
-          return if container_key.is_a?(String) && !container_key.empty?
-
-          raise ConfigurationError,
-            "library_jobs value for #{job_key.inspect} must be a non-empty String container key, " \
-            "got #{container_key.inspect}"
+          validate_library_key!(job_key)
+          validate_container_key!(job_key, container_key)
         end
         private_class_method :validate_entry!
+
+        # @api private
+        # @since 0.3.0
+        def self.validate_library_key!(job_key)
+          unless job_key.is_a?(String) && !job_key.empty? && Registry.valid_key?(job_key)
+            raise ConfigurationError,
+              "library_jobs keys must be non-empty valid UTF-8 Strings starting with #{PREFIX.inspect}, " \
+              "got #{job_key.inspect}"
+          end
+          return if job_key.start_with?(PREFIX) && job_key.length > PREFIX.length
+
+          raise ConfigurationError,
+            "library_jobs key #{job_key.inspect} must start with the reserved #{PREFIX.inspect} prefix " \
+            "followed by a job name"
+        end
+        private_class_method :validate_library_key!
+
+        # @api private
+        # @since 0.3.0
+        def self.validate_container_key!(job_key, container_key)
+          if container_key.is_a?(String) && !container_key.empty? && Registry.valid_key?(container_key) &&
+             !container_key.split(".").empty?
+            return
+          end
+
+          raise ConfigurationError,
+            "library_jobs value for #{job_key.inspect} must be a non-empty valid UTF-8 String container key, " \
+            "got #{container_key.inspect}"
+        end
+        private_class_method :validate_container_key!
 
         # @param inner [#fetch, #key?] wrapped app or slice registry
         # @param container [#key?, #[]] primary container (app or slice)
@@ -196,7 +225,7 @@ module Mankai
         # @api private
         # @since 0.3.0
         def fetch(key)
-          key = key.to_s
+          key = Registry.normalize_key!(key)
           return @inner.fetch(key) unless key.start_with?(PREFIX)
 
           container_key = @map.fetch(key) do
@@ -228,7 +257,32 @@ module Mankai
           end
 
           raise UnknownJobError, "#{job_key.inspect} (mapped to #{container_key.inspect}) is not registered"
+        rescue KeyError => exception
+          raise UnknownJobError,
+            "#{job_key.inspect} (mapped to #{container_key.inspect}) is not registered (#{exception.message})"
         end
+      end
+
+      # @api private
+      # @since 0.3.0
+      def self.valid_key?(value)
+        value.is_a?(String) &&
+          value.valid_encoding? &&
+          (value.encoding == Encoding::UTF_8 || value.encoding == Encoding::US_ASCII) &&
+          !value.include?("\x00")
+      end
+
+      # @api private
+      # @since 0.3.0
+      def self.normalize_key!(key)
+        unless key.is_a?(String) || key.is_a?(Symbol)
+          raise UnknownJobError, "job key must be a String or Symbol, got #{key.inspect}"
+        end
+
+        text = key.to_s
+        return text if !text.empty? && valid_key?(text)
+
+        raise UnknownJobError, "job key must be a non-empty valid UTF-8 String without NUL bytes, got #{key.inspect}"
       end
 
       # @api private

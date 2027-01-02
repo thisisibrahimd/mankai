@@ -56,8 +56,8 @@ module Mankai
               "unique :by must be :args, an argument name, a list of names or a callable"
           end
           raise ConfigurationError, "unique :queue must be true or false" unless [true, false].include?(queue)
-          unless period.nil? || (period.is_a?(Numeric) && period.positive?)
-            raise ConfigurationError, "unique :period must be a positive number of seconds"
+          unless period.nil? || (Backoff.finite_non_negative?(period) && period.positive?)
+            raise ConfigurationError, "unique :period must be a finite positive number of seconds"
           end
 
           super
@@ -86,7 +86,15 @@ module Mankai
             raise ConfigurationError, "unique argument #{by.inspect} is missing"
           }
           when Array then by.to_h { |name| [name.to_s, serialized_args[name.to_s]] }
-          else Serializer.default.dump_value(by.call(args), "unique.by")
+          else
+            value = begin
+              by.call(args)
+            rescue ConfigurationError, SerializationError
+              raise
+            rescue StandardError => exception
+              raise ConfigurationError, "unique :by callable failed (#{exception.class}: #{exception.message})"
+            end
+            Serializer.default.dump_value(value, "unique.by")
           end
         end
 

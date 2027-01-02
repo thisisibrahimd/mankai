@@ -72,24 +72,48 @@ module Mankai
       # @api public
       # @since 0.1.0
       def call_many(requests)
+        prepare_batch(requests).bind do |prepared|
+          envelopes = prepared.map(&:last)
+          push { instrumenter.instrument(:enqueue_many, envelopes: envelopes) { backend.push_many(envelopes) } }
+            .fmap do |pushed|
+              prepared.zip(pushed).map do |(job, _), result|
+                result.is_a?(Envelope) ? after_enqueue(job, result) : result
+              end
+            end
+        end
+      end
+
+      private
+
+      # @api private
+      # @since 0.3.0
+      def prepare_batch(requests)
+        unless requests.respond_to?(:each) && !requests.is_a?(Hash) && !requests.is_a?(String)
+          return Failure[:invalid_options,
+            "requests must be an Array of [job_key, args, options], got #{requests.class}"]
+        end
+
         prepared = []
-        requests.each do |job_key, args = {}, options = {}|
-          result = prepare_request(job_key, args, options)
+        requests.each do |entry|
+          result = prepare_entry(entry)
           return result if result.failure?
 
           prepared << result.value!
         end
-
-        envelopes = prepared.map(&:last)
-        push { instrumenter.instrument(:enqueue_many, envelopes: envelopes) { backend.push_many(envelopes) } }
-          .fmap { |pushed|
-          prepared.zip(pushed).map { |(job, _), result|
-            result.is_a?(Envelope) ? after_enqueue(job, result) : result
-          }
-        }
+        Success(prepared)
       end
 
-      private
+      # @api private
+      # @since 0.3.0
+      def prepare_entry(entry)
+        unless entry.is_a?(Array) && entry.length.between?(1, 3)
+          return Failure[:invalid_options,
+            "each request must be an Array of [job_key], [job_key, args], or [job_key, args, options], " \
+            "got #{entry.inspect}"]
+        end
+
+        prepare_request(entry[0], entry.fetch(1, {}), entry.fetch(2, {}))
+      end
 
       # @api private
       # @since 0.3.0
@@ -110,6 +134,8 @@ module Mankai
             end
           end
         end
+      rescue UnknownJobError => exception
+        Failure[:unknown_job, exception.message]
       end
 
       # @api private

@@ -54,9 +54,9 @@ module Mankai
             raise ConfigurationError,
               "concurrency :limit must be a positive Integer"
           end
-          unless duration.is_a?(Numeric) && duration.positive?
+          unless Backoff.finite_non_negative?(duration) && duration.positive?
             raise ConfigurationError,
-              "concurrency :duration must be a positive number of seconds"
+              "concurrency :duration must be a finite positive number of seconds"
           end
           unless ON_CONFLICT.include?(on_conflict)
             raise ConfigurationError,
@@ -83,15 +83,36 @@ module Mankai
             when nil then nil
             when Symbol
               args.fetch(key) { raise ConfigurationError, "concurrency key argument #{key.inspect} is missing" }
-            else key.call(args)
+            else
+              begin
+                key.call(args)
+              rescue ConfigurationError
+                raise
+              rescue StandardError => exception
+                raise ConfigurationError, "concurrency :key callable failed (#{exception.class}: #{exception.message})"
+              end
             end
 
+          suffix_text = validate_suffix!(suffix)
           Lock.new(
-            key: [request.job_key, suffix].compact.join("/"),
+            key: [request.job_key, suffix_text].compact.join("/"),
             limit: limit,
             duration: duration,
             on_conflict: on_conflict
           )
+        end
+
+        private
+
+        # @api private
+        # @since 0.3.0
+        def validate_suffix!(suffix)
+          return nil if suffix.nil?
+
+          text = suffix.to_s
+          return text if Registry.valid_key?(text)
+
+          raise ConfigurationError, "concurrency key must be valid UTF-8 without NUL bytes, got #{suffix.inspect}"
         end
       end
 
