@@ -160,6 +160,7 @@ module Mankai
         # @since 0.1.0
         def terminate_gracefully
           @children.stop(supervisor_id: id, timeout: @shutdown_timeout + 2)
+        ensure
           terminate_immediately unless @children.empty?
         end
 

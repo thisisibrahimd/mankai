@@ -154,10 +154,14 @@ module Mankai
           # @api private
           # @since 0.3.0
           def reap_blocking
-            @children.each_key do |pid|
-              ::Process.waitpid(pid)
-            rescue Errno::ECHILD
-              nil
+            @children.keys.each do |pid|
+              begin
+                ::Process.waitpid(pid)
+              rescue Errno::ECHILD
+                nil
+              end
+              @children.delete(pid)
+              @booting.delete(pid)
             end
           end
 
@@ -180,6 +184,8 @@ module Mankai
               end
             rescue Errno::ESRCH
               @booting.delete(pid)
+            rescue StandardError => exception
+              @on_error.call(exception)
             end
           end
 
@@ -231,6 +237,8 @@ module Mankai
             @store.processes.remove_exited(
               row[:id], ProcessExitError.new("process #{pid} exited unexpectedly: #{status.inspect}")
             )
+          rescue StandardError => exception
+            @on_error.call(exception)
           end
 
           # @api private

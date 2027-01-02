@@ -160,6 +160,13 @@ RSpec.describe "SQL processes" do
     allow(aborted_children).to receive(:empty?).and_return(false)
     expect(aborted_children).to receive(:stop)
     expect { aborted.send(:work) }.to raise_error(RuntimeError, "boom during start")
+
+    failing_stop = backend(dispatchers: []).supervisor(mode: :async, only: [:worker])
+    failing_children = failing_stop.instance_variable_get(:@children)
+    allow(failing_children).to receive(:stop).and_raise(Sequel::DatabaseDisconnectError, "db lost")
+    allow(failing_children).to receive(:empty?).and_return(false)
+    expect(failing_children).to receive(:terminate)
+    expect { failing_stop.send(:terminate_gracefully) }.to raise_error(Sequel::DatabaseDisconnectError, "db lost")
   end
 
   it "retains previously loaded dynamic recurring tasks in Scheduler across transient DB errors" do
