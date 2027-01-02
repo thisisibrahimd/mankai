@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 RSpec.describe Mankai::Jobs::Runner do
+  subject(:runner) { described_class.new(registry: registry, retry_policy: retry_policy) }
+
   let(:clock) { FakeClock.new }
   let(:calls) { [] }
 
@@ -29,8 +31,6 @@ RSpec.describe Mankai::Jobs::Runner do
 
   let(:registry) { Mankai::Jobs::Registry::Map.new("jobs.test" => job_class.new) }
   let(:retry_policy) { Mankai::Jobs::RetryPolicy.new(clock: clock) }
-
-  subject(:runner) { described_class.new(registry: registry, retry_policy: retry_policy) }
 
   def envelope(mode, attempts: 0, job: "jobs.test")
     Mankai::Jobs::Envelope.new(

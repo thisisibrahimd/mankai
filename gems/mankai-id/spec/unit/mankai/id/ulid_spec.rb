@@ -37,7 +37,7 @@ RSpec.describe Mankai::ID::ULID do
 
       generated = []
       lock = Mutex.new
-      threads = 4.times.map do
+      threads = Array.new(4) do
         Thread.new do
           250.times do
             lock.synchronize { generated << ulid_module.generate }
@@ -89,10 +89,11 @@ RSpec.describe Mankai::ID::ULID do
     end
 
     it "takes its random bits from SecureRandom when no source is given" do
-      expect(SecureRandom).to receive(:bytes).with(10).and_return("\x01" * 10)
+      allow(SecureRandom).to receive(:bytes).with(10).and_return("\x01" * 10)
 
       ulid = ulid_module.generate
 
+      expect(SecureRandom).to have_received(:bytes).with(10)
       expect(ulid_module.decode(ulid) & ((1 << 80) - 1)).to eq(0x01010101010101010101)
     end
 
@@ -334,9 +335,10 @@ RSpec.describe Mankai::ID::ULID do
 
     it "checks bytesize before downcasing oversized strings" do
       oversized = "A" * 100_000
-      expect(oversized).not_to receive(:downcase)
+      allow(oversized).to receive(:downcase)
 
       expect(ulid_module.normalize(oversized).failure).to eq(:invalid_length)
+      expect(oversized).not_to have_received(:downcase)
     end
 
     it "returns a frozen UTF-8 copy for US-ASCII and pure-ASCII binary uppercase inputs" do

@@ -2,18 +2,11 @@
 
 RSpec.describe Mankai::Cache::ViewHelpers do
   # The view library marks strings safe with String#html_safe; this stands in for it.
-  safe_html = Class.new(String) do
-    def html_safe = self
-    def html_safe? = true
-  end
-
-  before(:all) do
-    @defined_html_safe = !String.method_defined?(:html_safe)
-    String.define_method(:html_safe) { safe_html.new(self) } if @defined_html_safe
-  end
-
-  after(:all) do
-    String.remove_method(:html_safe) if @defined_html_safe
+  let(:safe_html) do
+    Class.new(String) do
+      def html_safe = self
+      def html_safe? = true
+    end
   end
 
   let(:cache) { Mankai::Cache.new }
@@ -29,6 +22,15 @@ RSpec.describe Mankai::Cache::ViewHelpers do
         @_context = context
       end
     end
+  end
+
+  around do |example|
+    defined_html_safe = !String.method_defined?(:html_safe)
+    safe_class = safe_html
+    String.define_method(:html_safe) { safe_class.new(self) } if defined_html_safe
+    example.run
+  ensure
+    String.remove_method(:html_safe) if defined_html_safe
   end
 
   it "caches the block's output under views/, marked safe" do

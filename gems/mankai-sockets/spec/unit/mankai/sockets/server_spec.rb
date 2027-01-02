@@ -47,16 +47,16 @@ RSpec.describe Mankai::Sockets::Server do
   end
   let(:instrumenter) { SocketsSpecHelpers::Fakes::Instrumenter.new }
   let(:clock) { SocketsSpecHelpers::FakeClock.new }
-  before do
-    allow(Mankai::Sockets::SessionFactory).to receive(:new).and_return(double(call: nil))
-    allow(Mankai::Sockets::Transport::Reactor).to receive(:new).and_return(double(stop: nil))
-  end
-
   let(:limits) do
     Mankai::Sockets::Limits.new(
       max_frame_size: 1, max_payload_size: 1, max_subscriptions: 1, max_buffered_bytes: 1,
       max_connections_per_identity: 1, hello_timeout: 1, heartbeat_interval: 1
     )
+  end
+
+  before do
+    allow(Mankai::Sockets::SessionFactory).to receive(:new).and_return(double(call: nil))
+    allow(Mankai::Sockets::Transport::Reactor).to receive(:new).and_return(double(stop: nil))
   end
 
   it "starts nothing before the first adopt" do
@@ -142,10 +142,12 @@ RSpec.describe Mankai::Sockets::Server do
 
   it "does not spawn executor or reactor when backend.start fails" do
     allow(backend).to receive(:start).and_raise(RuntimeError, "backend down")
-    expect(Mankai::Sockets::Executor).not_to receive(:new)
-    expect(Mankai::Sockets::Transport::Reactor).not_to receive(:new)
+    allow(Mankai::Sockets::Executor).to receive(:new)
+    allow(Mankai::Sockets::Transport::Reactor).to receive(:new)
 
     expect { server.adopt(Object.new, {}) }.to raise_error(RuntimeError, "backend down")
+    expect(Mankai::Sockets::Executor).not_to have_received(:new)
+    expect(Mankai::Sockets::Transport::Reactor).not_to have_received(:new)
     expect(server.running?).to be(false)
   end
 

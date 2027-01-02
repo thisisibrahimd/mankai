@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "monitor"
+
 module Mankai
   module Hardening
     # Deterministic runtime probes for thread leaks, IO/FD leaks, trap-context safety,
@@ -61,12 +63,10 @@ module Mankai
       # never held across external I/O or user callbacks.
       def self.assert_unlocked(lock, label: "lock")
         held =
-          if lock.respond_to?(:owned?)
-            lock.owned?
-          elsif lock.respond_to?(:mon_owned?)
-            lock.mon_owned?
-          else
-            raise ArgumentError, "Unsupported lock type: #{lock.class}"
+          case lock
+          when Mutex then lock.owned?
+          when Monitor then lock.mon_owned?
+          else raise ArgumentError, "Unsupported lock type: #{lock.class}"
           end
 
         raise "#{label} must NOT be held across IO/callback boundary" if held
@@ -97,14 +97,16 @@ module Mankai
       private_class_method :wait_for_exiting_threads
 
       def self.raise_leaked_threads!(leaked)
-        details = leaked.map { |t| "#{t.inspect} (#{t.status}): #{t.backtrace&.first(3)&.join(" <- ")}" }
+        details = leaked.map do |thread|
+          "#{thread.inspect} (#{thread.status}): #{thread.backtrace&.first(3)&.join(" <- ")}"
+        end
         raise "Leaked #{leaked.size} live thread(s):\n#{details.join("\n")}"
       end
       private_class_method :raise_leaked_threads!
 
-      def self.install_usr1_trap(writer, result, &block)
+      def self.install_usr1_trap(writer, result)
         Signal.trap("USR1") do
-          block.call
+          yield
           writer.write_nonblock("ok")
         rescue Exception => exception # rubocop:disable Lint/RescueException
           result[:error] = exception
@@ -152,7 +154,7 @@ module Mankai
       private_class_method :restore_sequel_timezones
 
       def self.restore_env_tz(old_tz)
-        old_tz.nil? ? ENV.delete("TZ") : ENV["TZ"] = old_tz
+        old_tz ? ENV["TZ"] = old_tz : ENV.delete("TZ")
       end
       private_class_method :restore_env_tz
 

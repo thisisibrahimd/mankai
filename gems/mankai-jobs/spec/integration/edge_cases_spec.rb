@@ -153,7 +153,7 @@ RSpec.describe "edge cases" do
       runner.call(envelope("jobs.double", {"n" => 2}))
       runner.call(envelope("jobs.double", {"n" => 0}))
 
-      expect(io.string).to match(/\[mankai-jobs\] start job=jobs\.double id=id queue=default attempt=1/)
+      expect(io.string).to include("[mankai-jobs] start job=jobs.double id=id queue=default attempt=1")
         .and match(/\[mankai-jobs\] done job=jobs\.double id=id queue=default attempt=1 duration_ms=\d+/)
         .and match(/\[mankai-jobs\] error job=jobs\.double .* error=ArgumentError message=zero/)
     end

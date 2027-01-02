@@ -260,13 +260,14 @@ RSpec.describe "Layer 5: Lazy Boot, Provider Contracts, Post-Fork Safety & Timez
 
   describe "Timezone & Sequel.default_timezone matrix", :sql do
     let(:zones) { %w[America/New_York Asia/Tokyo UTC] }
+    let(:sequel_timezones) { [nil, :utc] }
 
     it "keeps Jobs::SQL::Store timestamps UTC and queue latencies non-negative across TZ and Sequel timezone configs" do
       Mankai::Hardening::SQLSandbox.with_database(schema: :jobs, tag: "jobs_tz") do |sandbox|
         zones.each do |tz|
-          [nil, :utc].each do |seq_tz|
+          sequel_timezones.each do |seq_tz|
             probes.with_timezone(tz, database_timezone: seq_tz, application_timezone: seq_tz) do
-              sandbox.reset!
+              sandbox.reset
               now = Time.utc(2027, 6, 15, 14, 30, 0)
               store = Mankai::Jobs::SQL::Store.new(db: sandbox.db, clock: -> { now })
 
@@ -292,9 +293,9 @@ RSpec.describe "Layer 5: Lazy Boot, Provider Contracts, Post-Fork Safety & Timez
     it "expires Cache::SQL::Store entries accurately with Float epoch and Time across TZ and Sequel configs" do
       Mankai::Hardening::SQLSandbox.with_database(schema: :cache, tag: "cache_tz") do |sandbox|
         zones.each do |tz|
-          [nil, :utc].each do |seq_tz|
+          sequel_timezones.each do |seq_tz|
             probes.with_timezone(tz, database_timezone: seq_tz, application_timezone: seq_tz) do
-              sandbox.reset!
+              sandbox.reset
               created = Time.utc(2027, 6, 15, 12, 0, 0)
               store = Mankai::Cache::SQL::Store.new(
                 db: sandbox.db,

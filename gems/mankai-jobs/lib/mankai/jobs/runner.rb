@@ -22,6 +22,10 @@ module Mankai
       # @since 0.1.0
       NEVER = -> { false }
 
+      # @api private
+      # @since 0.1.0
+      KEYWORD_PARAM_TYPES = %i[key keyreq].freeze
+
       # Envelope metadata key counting snoozes.
       #
       # @api private
@@ -94,7 +98,7 @@ module Mankai
         method = job.method(:call)
         while method
           params = method.parameters
-          return true if params.any? { |type, name| %i[key keyreq].include?(type) && name == keyword }
+          return true if params.any? { |type, name| KEYWORD_PARAM_TYPES.include?(type) && name == keyword }
           break unless params.any? { |type, _| type == :keyrest }
 
           method = method.super_method

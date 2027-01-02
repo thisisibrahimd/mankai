@@ -69,7 +69,7 @@ RSpec.describe Mankai::Jobs::SQL::Store do
       it "refuses with in_transaction: :raise" do
         stack = build_stack({"jobs.echo" => echo_job.new}, in_transaction: :raise)
         DB.transaction do
-          expect(stack.enqueuer.call("jobs.echo", {n: 1}).failure.last.message).to match(/open transaction/)
+          expect(stack.enqueuer.call("jobs.echo", {n: 1}).failure.last.message).to include("open transaction")
         end
       end
     end

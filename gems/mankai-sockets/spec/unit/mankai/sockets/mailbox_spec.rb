@@ -18,7 +18,7 @@ RSpec.describe Mankai::Sockets::Mailbox do
     mailbox = described_class.new(executor: executor)
     queue = Queue.new
     5.times { |i| mailbox.post { queue << i } }
-    expect(5.times.map { queue.pop }).to eq([0, 1, 2, 3, 4])
+    expect(Array.new(5) { queue.pop }).to eq([0, 1, 2, 3, 4])
   end
 
   it "starts a new drain after a command posted from inside a drain" do
@@ -28,7 +28,7 @@ RSpec.describe Mankai::Sockets::Mailbox do
       queue << :first
       mailbox.post { queue << :second }
     end
-    expect(2.times.map { queue.pop }).to eq(%i[first second])
+    expect(Array.new(2) { queue.pop }).to eq(%i[first second])
   end
 
   it "continues draining queued and future tasks after a task raises" do
@@ -128,7 +128,7 @@ RSpec.describe Mankai::Sockets::Mailbox do
 
     release << true
     expect(events.pop(timeout: 2)).to eq(:resumed)
-    expect(3.times.map { done.pop(timeout: 2) }).to eq(%i[first second third])
+    expect(Array.new(3) { done.pop(timeout: 2) }).to eq(%i[first second third])
     expect(mailbox).not_to be_paused
     expect(mailbox.queued_bytes).to eq(0)
   end
@@ -168,7 +168,7 @@ RSpec.describe Mankai::Sockets::Mailbox do
     mailbox.post(bytes: 1) { done << :third }
     release << true
 
-    expect(3.times.map { done.pop(timeout: 2) }).to eq(%i[first second third])
+    expect(Array.new(3) { done.pop(timeout: 2) }).to eq(%i[first second third])
     expect(errors.map(&:message)).to eq(["low water boom"])
   ensure
     safe_executor&.shutdown(1)
@@ -190,6 +190,6 @@ RSpec.describe Mankai::Sockets::Mailbox do
 
     expect { mailbox.post { done << :first } }.to raise_error("executor full")
     mailbox.post { done << :second }
-    expect(2.times.map { done.pop(timeout: 2) }).to eq(%i[first second])
+    expect(Array.new(2) { done.pop(timeout: 2) }).to eq(%i[first second])
   end
 end

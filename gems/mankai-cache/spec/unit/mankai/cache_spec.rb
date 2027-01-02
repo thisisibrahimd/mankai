@@ -314,14 +314,15 @@ RSpec.describe Mankai::Cache do
     end
 
     it "does not recompute key_for for hits in read_multi" do
-      cache.write_multi({"a" => 1, "b" => 2})
+      target = described_class.new(store: store, clock: clock)
+      target.write_multi({"a" => 1, "b" => 2})
       calls = 0
-      allow(cache).to receive(:key_for).and_wrap_original do |original, key|
+      allow(target).to receive(:key_for).and_wrap_original do |original, key|
         calls += 1
         original.call(key)
       end
 
-      expect(cache.read_multi("a", "b")).to eq("a" => 1, "b" => 2)
+      expect(target.read_multi("a", "b")).to eq("a" => 1, "b" => 2)
       expect(calls).to eq(2)
     end
 

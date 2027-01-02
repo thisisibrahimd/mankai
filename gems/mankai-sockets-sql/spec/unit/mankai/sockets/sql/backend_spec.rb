@@ -120,8 +120,6 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
   describe "transactions that commit out of id order" do
     # SQLite serializes writers, so a transaction holding a lower id blocks the other publish
     # until it commits, and rows always commit in id order there.
-    before { skip "SQLite commits in id order" if DB.database_type == :sqlite }
-
     subject(:backend) do
       described_class.new(
         db: DB, table: table, clock: clock, instrumenter: instrumenter,
@@ -129,6 +127,8 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
         quiet_db: DB
       )
     end
+
+    before { skip "SQLite commits in id order" if DB.database_type == :sqlite }
 
     let(:other_db) { Sequel.connect(DATABASE_URL, **CONNECTION_OPTIONS) }
     let(:publisher) do
@@ -184,7 +184,7 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
       -> { commit << true and thread.join }
     end
 
-    context "within late_commit_window" do
+    context "when within late_commit_window" do
       let(:window) { 5 }
 
       it "delivers both messages once, in commit order" do
@@ -192,7 +192,7 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
       end
     end
 
-    context "after late_commit_window" do
+    context "when after late_commit_window" do
       let(:window) { 0.2 }
 
       it "doesn't deliver the late message" do

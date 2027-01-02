@@ -42,6 +42,7 @@ RSpec.describe Mankai::Jobs::Steps do
 
   describe "end-to-end resume on Failure, snooze, retry_later, and discard" do
     let(:clock) { FakeClock.new }
+
     def build_queue(job_class)
       registry = Mankai::Jobs::Registry::Map.new({"work" => job_class.new})
       runner = Mankai::Jobs::Runner.new(

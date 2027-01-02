@@ -216,9 +216,10 @@ RSpec.describe "SQL backend features" do
         builder: nil, runner: nil, clock: clock, logger: null_logger
       )
 
-      expect(Mankai::Jobs::SQL::Factory).not_to receive(:quiet_copy)
+      allow(Mankai::Jobs::SQL::Factory).to receive(:quiet_copy)
       backend = Mankai::Jobs::SQL::Factory.call(context, gateway: app_db)
       backend.close
+      expect(Mankai::Jobs::SQL::Factory).not_to have_received(:quiet_copy)
     ensure
       app_db&.disconnect
     end

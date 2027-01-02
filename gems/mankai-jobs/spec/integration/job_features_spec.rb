@@ -253,11 +253,13 @@ RSpec.describe "job features" do
       log = self.log
       Class.new(Mankai::Jobs::Job) do
         before { |envelope| log << [:before, envelope.args["n"]] }
+
         before :guard
         around { |_envelope, run|
           log << :around_in
           run.call.tap { log << :around_out }
         }
+
         around :timed
         after { |_envelope, result| log << [:after, result] }
 
@@ -549,7 +551,7 @@ RSpec.describe "job features" do
       writer = stack({"jobs.x" => job}, serializers: [Mankai::Jobs::Serializers::Symbol])
       envelope = writer.enqueuer.call("jobs.x", {kind: :daily}).value!
 
-      expect(stack({"jobs.x" => job}).runner.call(envelope).error.message).to match(/no serializer "symbol"/)
+      expect(stack({"jobs.x" => job}).runner.call(envelope).error.message).to include('no serializer "symbol"')
     end
 
     it "fails with SerializationError when a stored tagged payload is malformed at perform time" do
@@ -870,7 +872,7 @@ RSpec.describe "job features" do
       expect(host.failures).to be_empty
 
       host.assert_enqueued_job("jobs.y")
-      expect(host.failures.first).to match(/Expected jobs\.y to be enqueued/)
+      expect(host.failures.first).to include("Expected jobs.y to be enqueued")
     end
   end
 

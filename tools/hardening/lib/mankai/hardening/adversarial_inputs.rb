@@ -119,7 +119,7 @@ module Mankai
 
       def self.deep_nested_hash(depth = 70)
         value = "leaf"
-        depth.times { |i| value = {"k#{i}" => value} }
+        depth.times { |index| value = {"k#{index}" => value} }
         value
       end
 

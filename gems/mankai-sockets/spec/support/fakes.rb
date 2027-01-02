@@ -41,16 +41,16 @@ module SocketsSpecHelpers
     # @api private
     # @since 0.1.0
     class Mailbox
-      def post(bytes: 0, &block)
+      def post(bytes: 0)
         _ = bytes
-        block.call
+        yield
         true
       end
 
-      def post_bounded(bytes:, max_bytes:, &block)
+      def post_bounded(bytes:, max_bytes:)
         return false if bytes > max_bytes
 
-        block.call
+        yield
         true
       end
 

@@ -139,10 +139,13 @@ RSpec.describe "Mankai::Jobs::SQL timezone consistency" do
     end
   end
 
+  db_timezones = [nil, :local, :utc].freeze
+  app_timezones = [nil, :utc, :local].freeze
+
   %w[America/New_York Asia/Tokyo].each do |tz|
-    [nil, :local, :utc].each do |db_tz|
-      [nil, :utc, :local].each do |app_tz|
-        context "under TZ=#{tz} with db.timezone=#{db_tz.inspect} and application_timezone=#{app_tz.inspect}" do
+    db_timezones.each do |db_tz|
+      app_timezones.each do |app_tz|
+        context "with TZ=#{tz}, db.timezone=#{db_tz.inspect}, and application_timezone=#{app_tz.inspect}" do
           it "keeps scheduled dispatch, sub-second timing, pruning, unique release, latency, and admin accurate" do
             with_tz(tz, database_timezone: nil, application_timezone: app_tz) do
               with_temp_sqlite(timezone: db_tz) do |db|

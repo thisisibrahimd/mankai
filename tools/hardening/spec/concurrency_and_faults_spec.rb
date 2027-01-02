@@ -218,7 +218,7 @@ RSpec.describe "Layers 3 & 4: Concurrency, Lock-Free IO, Trap Safety, Faults, Le
       probes.assert_no_leaked_ios do
         sleeper = Mankai::Jobs::Runtime::Sleeper.new
         begin
-          probes.assert_trap_safe { sleeper.wake_up }
+          expect { probes.assert_trap_safe { sleeper.wake_up } }.not_to raise_error
         ensure
           sleeper.close
         end

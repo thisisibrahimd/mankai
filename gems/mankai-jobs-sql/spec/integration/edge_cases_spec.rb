@@ -332,6 +332,7 @@ RSpec.describe "SQL backend edge cases" do
       eventually { stack.store.admin.counts.values_at(:finished, :failed) == [5, 5] }
       supervisor.stop
       thread.join(10)
+      expect(stack.store.admin.counts.values_at(:finished, :failed)).to eq([5, 5])
     end
 
     it "sleeps the polling interval with free threads, and long when every thread is busy" do

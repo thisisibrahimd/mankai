@@ -159,7 +159,7 @@ RSpec.describe Mankai::Jobs::ProviderSource do
   end
 
   describe Mankai::Jobs::Testing do
-    include Mankai::Jobs::Testing
+    include described_class
 
     it "matches enqueued jobs" do
       container.start(:queue)

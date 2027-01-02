@@ -14,6 +14,7 @@ RSpec.describe "forked process lifecycle", if: Process.respond_to?(:fork) do
   end
 
   let(:stack) { build_stack({"jobs.work" => job_class.new}, clock: -> { Time.now.utc }) }
+  let(:tracked_pids) { [] }
 
   def start_supervisor(shutdown_timeout: 1)
     backend = Mankai::Jobs::SQL::Backend.new(
@@ -24,19 +25,22 @@ RSpec.describe "forked process lifecycle", if: Process.respond_to?(:fork) do
       )
     )
     DB.disconnect # never share connections across fork
-    @pid = fork do
+    pid = fork do
       backend.run(mode: :fork)
       exit!(0)
     end
+    tracked_pids << pid
     eventually { count(:processes) == 3 }
-    @pid
+    pid
   end
 
   after do
-    Process.kill("KILL", @pid) if @pid && alive?(@pid)
-    Process.wait(@pid) if @pid
-  rescue Errno::ECHILD
-    nil
+    tracked_pids.each do |pid|
+      Process.kill("KILL", pid) if alive?(pid)
+      Process.wait(pid)
+    rescue Errno::ECHILD
+      nil
+    end
   end
 
   def alive?(pid)
@@ -62,16 +66,16 @@ RSpec.describe "forked process lifecycle", if: Process.respond_to?(:fork) do
   end
 
   def wait_for_exit(pid, timeout: 15)
-    eventually(timeout: timeout) { Process.wait(pid, Process::WNOHANG) }.tap { @pid = nil }
+    eventually(timeout: timeout) { Process.wait(pid, Process::WNOHANG) }.tap { tracked_pids.delete(pid) }
   end
 
   it "finishes in-flight jobs on TERM, then deregisters everything" do
-    start_supervisor(shutdown_timeout: 5)
+    pid = start_supervisor(shutdown_timeout: 5)
     job = enqueue("pause", pause: 1)
     wait_until_running(job)
 
-    Process.kill("TERM", @pid)
-    wait_for_exit(@pid)
+    Process.kill("TERM", pid)
+    wait_for_exit(pid)
 
     expect(status_of(job)).to eq(:finished)
     expect(count(:processes)).to eq(0)
@@ -79,26 +83,26 @@ RSpec.describe "forked process lifecycle", if: Process.respond_to?(:fork) do
   end
 
   it "treats INT like TERM and survives repeated signals" do
-    start_supervisor(shutdown_timeout: 5)
+    pid = start_supervisor(shutdown_timeout: 5)
     job = enqueue("pause", pause: 1)
     wait_until_running(job)
 
-    3.times { Process.kill("INT", @pid) }
-    Process.kill("TERM", @pid)
-    wait_for_exit(@pid)
+    3.times { Process.kill("INT", pid) }
+    Process.kill("TERM", pid)
+    wait_for_exit(pid)
 
     expect(status_of(job)).to eq(:finished)
     expect(count(:processes)).to eq(0)
   end
 
   it "puts jobs that outlive the shutdown timeout back in ready" do
-    start_supervisor(shutdown_timeout: 1)
+    pid = start_supervisor(shutdown_timeout: 1)
     quick = enqueue("quick")
     stuck = enqueue("stuck", pause: 30)
     wait_until_running(stuck)
 
-    Process.kill("TERM", @pid)
-    wait_for_exit(@pid)
+    Process.kill("TERM", pid)
+    wait_for_exit(pid)
 
     expect(status_of(quick)).to eq(:finished)
     expect(status_of(stuck)).to eq(:ready)
@@ -106,25 +110,25 @@ RSpec.describe "forked process lifecycle", if: Process.respond_to?(:fork) do
   end
 
   it "puts in-flight jobs back in ready on QUIT" do
-    start_supervisor
+    pid = start_supervisor
     stuck = enqueue("stuck", pause: 30)
     wait_until_running(stuck)
 
-    Process.kill("QUIT", @pid)
-    wait_for_exit(@pid, timeout: 5)
+    Process.kill("QUIT", pid)
+    wait_for_exit(pid, timeout: 5)
 
     expect(status_of(stuck)).to eq(:ready)
     expect(count(:processes)).to eq(0)
   end
 
   it "lets children finish and exit when the supervisor is killed" do
-    start_supervisor
+    pid = start_supervisor
     job = enqueue("pause", pause: 1)
     wait_until_running(job)
     children = DB[tables[:processes]].exclude(kind: "supervisor").select_map(:pid)
 
-    Process.kill("KILL", @pid)
-    wait_for_exit(@pid)
+    Process.kill("KILL", pid)
+    wait_for_exit(pid)
 
     eventually(timeout: 15) { children.none? { alive?(_1) } }
     expect(status_of(job)).to eq(:finished)

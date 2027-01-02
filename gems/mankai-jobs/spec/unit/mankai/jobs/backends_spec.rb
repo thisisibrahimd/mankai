@@ -3,7 +3,7 @@
 require "tmpdir"
 require "mankai/jobs/testing/backend_examples"
 
-RSpec.describe "built-in backends" do
+RSpec.describe Mankai::Jobs::Backends do
   let(:clock) { FakeClock.new }
   let(:performed) { [] }
 

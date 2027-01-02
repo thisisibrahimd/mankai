@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 RSpec.describe Mankai::Sockets::SQL::Trimmer do
-  subject(:trimmer) do
+  let(:trimmer) do
     described_class.new(
       db: DB, table: table, retention: 60, batch_size: 2, clock: clock,
       instrumenter: Mankai::Sockets::Instrumenter::NULL, mode: mode

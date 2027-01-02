@@ -344,7 +344,7 @@ RSpec.describe "SQL job controls: unique, snooze, output, preserve, retention, t
 
       it "starts no retention timer when nothing would be deleted" do
         stack = build_stack(jobs)
-        expect(stack.store.admin).not_to receive(:apply_retention)
+        allow(stack.store.admin).to receive(:apply_retention)
         dispatcher = Mankai::Jobs::SQL::Processes::Dispatcher.new(
           store: stack.store, logger: null_logger, polling_interval: 0.05,
           retention: normalize("*" => {}, "audit" => nil), retention_interval: 0.01
@@ -353,6 +353,7 @@ RSpec.describe "SQL job controls: unique, snooze, output, preserve, retention, t
         sleep 0.1
         dispatcher.stop
         thread.join(5)
+        expect(stack.store.admin).not_to have_received(:apply_retention)
       end
     end
 
@@ -478,7 +479,7 @@ RSpec.describe "SQL job controls: unique, snooze, output, preserve, retention, t
       DB[:jobs_spec_widgets].delete
     end
 
-    after(:all) { DB.drop_table?(:jobs_spec_widgets) }
+    after { DB.drop_table?(:jobs_spec_widgets) }
 
     let(:widget_job) do
       job do

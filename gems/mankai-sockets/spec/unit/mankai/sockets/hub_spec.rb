@@ -100,11 +100,12 @@ RSpec.describe Mankai::Sockets::Hub do
     observed_hub.start
     listener = backend.subscriptions.last[1]
 
-    expect(observed_hub).not_to receive(:warn)
+    allow(observed_hub).to receive(:warn)
     listener.call(Mankai::Sockets::Broadcast.new(
       stream: described_class::CONTROL_STREAM, id: 1, payload: "{not-json"
     ))
 
+    expect(observed_hub).not_to have_received(:warn)
     expect(warnings.length).to eq(1)
     expect(warnings.first.first).to include("invalid control message")
     expect(instrumenter.events.map(&:first)).to include(:error)

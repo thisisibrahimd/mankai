@@ -3,7 +3,7 @@
 RSpec.describe DemoApp::Operations::RecordGreetings do
   subject(:operation) { described_class.new(greeting_repo: greeting_repo) }
 
-  let(:greeting_repo) { double("greeting_repo") }
+  let(:greeting_repo) { instance_double(DemoApp::Repos::GreetingRepo) }
 
   it "records each greeting and returns Success with the count" do
     created = []
