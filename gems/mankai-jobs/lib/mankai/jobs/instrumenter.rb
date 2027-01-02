@@ -68,14 +68,31 @@ module Mankai
         return (block ? yield(payload) : nil) unless notifications
 
         register(event)
+        return notifications.instrument(event_id(event), payload) unless block
+
+        block_error = nil
         begin
-          notifications.instrument(event_id(event), payload, &block)
-        rescue Exception => exception # rubocop:disable Lint/RescueException
-          # dry-monitor skips the event when the block raises; publish it with the error instead.
-          notifications.instrument(event_id(event), payload.merge(exception: exception)) if block
+          notifications.instrument(event_id(event), payload) do |event_payload|
+            block.arity.zero? ? yield : yield(event_payload)
+          rescue Exception => exception # rubocop:disable Lint/RescueException
+            block_error = exception
+            raise
+          end
+        rescue Exception # rubocop:disable Lint/RescueException
+          publish_error(event, payload, block_error) if block_error
           raise
         end
       end
+
+      # @api private
+      # @since 0.3.0
+      def publish_error(event, payload, exception)
+        # dry-monitor skips the event when the block raises; publish it with the error instead.
+        notifications.instrument(event_id(event), payload.merge(exception: exception))
+      rescue StandardError
+        nil
+      end
+      private :publish_error
 
       # @api private
       # @since 0.1.0

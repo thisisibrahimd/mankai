@@ -58,43 +58,40 @@ module Mankai
         def initialize(logger:, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
           @logger = logger
           @clock = clock
-          @structured = logger.method(:info).parameters.any? { |type, _| type == :keyrest }
-          @tagged = logger.respond_to?(:tagged)
         end
 
         # @api public
         # @since 0.1.0
         def call(envelope, _job)
-          tagged do
-            started = @clock.call
-            details = {job: envelope.job, id: envelope.id, queue: envelope.queue, attempt: envelope.attempts + 1}
-            log(:info, "start", details)
+          details = {job: envelope.job, id: envelope.id, queue: envelope.queue, attempt: envelope.attempts + 1}
+          started = @clock.call
+          safe_log(:info, "start", details)
+          begin
             result = yield
-            log(:info, "done", details.merge(duration_ms: ((@clock.call - started) * 1000).round))
-            result
           rescue StandardError => exception
-            log(:error, "error", details.merge(error: exception.class.name, message: exception.message))
+            safe_log(:error, "error", details.merge(error: exception.class.name, message: exception.message))
             raise
           end
+          safe_log(:info, "done", done_details(details, started))
+          result
         end
 
         private
 
         # @api private
-        # @since 0.1.0
-        def tagged(&)
-          @tagged ? @logger.tagged("mankai-jobs", &) : yield
+        # @since 0.3.0
+        def done_details(details, started)
+          details.merge(duration_ms: ((@clock.call - started) * 1000).round)
+        rescue StandardError
+          details
         end
 
         # @api private
-        # @since 0.1.0
-        def log(level, message, details)
-          if @structured
-            @logger.public_send(level, message, **details)
-          else
-            prefix = @tagged ? "" : "[mankai-jobs] "
-            @logger.public_send(level, "#{prefix}#{message} #{details.map { |k, v| "#{k}=#{v}" }.join(" ")}")
-          end
+        # @since 0.3.0
+        def safe_log(level, message, details)
+          Jobs::Logging.emit(@logger, level, message, details)
+        rescue StandardError
+          nil
         end
       end
 
@@ -123,7 +120,10 @@ module Mankai
         def call(envelope, job = nil, &block)
           return around(envelope, &block) if block
 
-          envelope.with(metadata: envelope.metadata.merge(KEY => @i18n.locale.to_s))
+          locale = @i18n.locale.to_s
+          return envelope if locale.empty?
+
+          envelope.with(metadata: envelope.metadata.merge(KEY => locale))
         end
 
         private
@@ -133,8 +133,8 @@ module Mankai
         # @api private
         # @since 0.1.0
         def around(envelope, &)
-          locale = envelope.metadata[KEY]
-          locale ? @i18n.with_locale(locale.to_sym, &) : yield
+          locale = envelope.metadata[KEY].to_s
+          locale.empty? ? yield : @i18n.with_locale(locale.to_sym, &)
         end
       end
     end

@@ -114,5 +114,127 @@ RSpec.describe Mankai::Jobs::Runner do
     it "fails a lost run of an unknown job" do
       expect(runner.recover(envelope("ok", job: "jobs.gone"), lost)).to be_failed
     end
+
+    it "falls back to failed instead of escaping when retry policy or backoff raises during recover" do
+      job_class.config.backoff = ->(_attempt) { Float::INFINITY }
+      expect(runner.recover(envelope("ok"), lost)).to have_attributes(status: :failed)
+    end
+  end
+
+  describe ".accepts?" do
+    it "does not walk super_method when a subclass overrides #call without ** or ..." do
+      parent = Class.new(Mankai::Jobs::Job) do
+        def call(mode:, envelope: nil)
+          [mode, envelope]
+        end
+      end
+      child = Class.new(parent) do
+        def call(mode:)
+          mode
+        end
+      end
+      forwarding = Class.new(parent) do
+        def call(mode:, **)
+          super
+        end
+      end
+      forward_all = Class.new(parent) do
+        def call(...)
+          super
+        end
+      end
+
+      expect(described_class.accepts?(parent.new, :envelope)).to be(true)
+      expect(described_class.accepts?(child.new, :envelope)).to be(false)
+      expect(described_class.accepts?(forwarding.new, :envelope)).to be(true)
+      expect(described_class.accepts?(forward_all.new, :envelope)).to be(true)
+
+      child_runner = described_class.new(registry: Mankai::Jobs::Registry::Map.new("jobs.child" => child.new))
+      outcome = child_runner.call(envelope("ok", job: "jobs.child"))
+      expect(outcome).to have_attributes(status: :succeeded, value: "ok")
+    end
+  end
+
+  it "passes Runner's clock to the default RetryPolicy" do
+    runner_with_clock = described_class.new(registry: registry, clock: clock)
+    outcome = runner_with_clock.call(envelope("fail"))
+
+    expect(outcome).to have_attributes(status: :retry, retry_at: clock.now + 10)
+  end
+
+  it "passes the raised exception to two-argument config.backoff callables" do
+    seen = []
+    job_class.config.backoff = lambda do |attempt, error|
+      seen << [attempt, error]
+      5
+    end
+
+    outcome = runner.call(envelope("raise"))
+    expect(outcome).to have_attributes(status: :retry, retry_at: clock.now + 5)
+    expect(seen.first.first).to eq(1)
+    expect(seen.first.last).to be_a(ArgumentError)
+  end
+
+  it "caps exponential and polynomial backoffs at high attempt counts without overflow" do
+    expect(Mankai::Jobs::Backoff.delay(:exponential, 1024, jitter: 0.15)).to be_finite
+    expect(Mankai::Jobs::Backoff.delay(:polynomial, 10_000, jitter: 0.15)).to be_finite
+    expect(Mankai::Jobs::Backoff.delay(:exponential, 1024, jitter: 0)).to eq(Mankai::Jobs::Backoff::MAX_DELAY)
+    expect(Mankai::Jobs::Backoff.delay(:polynomial, 10_000, jitter: 0)).to eq(Mankai::Jobs::Backoff::MAX_DELAY)
+
+    job_class.config.max_attempts = 2000
+    job_class.config.backoff = :exponential
+    job_class.config.jitter = 0.15
+    outcome = runner.call(envelope("raise", attempts: 1024))
+    expect(outcome).to be_retry
+    expect(outcome.retry_at).to be_a(Time)
+  end
+
+  it "rejects invalid backoff values in Backoff and falls back to failed inside Runner#call" do
+    [Float::INFINITY, Float::NAN, -1, Complex(1, 0), ->(_) { Float::NAN }, ->(_) { -5 }].each do |bad|
+      expect { Mankai::Jobs::Backoff.delay(bad, 1) }.to raise_error(Mankai::Jobs::ConfigurationError)
+    end
+
+    job_class.config.backoff = ->(_attempt) { raise "broken backoff" }
+    outcome = runner.call(envelope("raise"))
+    expect(outcome).to be_failed
+    expect(outcome.error.class_name).to eq("ArgumentError")
+
+    job_class.retry_on StandardError, attempts: 5, wait: 1
+    failure_outcome = runner.call(envelope("fail"))
+    expect(failure_outcome).to be_failed
+    expect(failure_outcome.error.message).to eq(":nope")
+  end
+
+  it "treats perform-time SerializationError as a final failure without retrying" do
+    bad_serializer = Object.new
+    bad_serializer.define_singleton_method(:load) { |_args| raise Mankai::Jobs::SerializationError, "corrupt args" }
+    runner_with_bad_serializer = described_class.new(
+      registry: registry, retry_policy: retry_policy, serializer: bad_serializer
+    )
+
+    outcome = runner_with_bad_serializer.call(envelope("ok"))
+    expect(outcome).to be_failed
+    expect(outcome.error.class_name).to eq("Mankai::Jobs::SerializationError")
+  end
+
+  it "rescues raising outcome subscribers so Runner#call still runs reporter and after_discard" do
+    notifications = Dry::Monitor::Notifications.new(:test)
+    instrumenter = Mankai::Jobs::Instrumenter.new(notifications)
+    notifications.subscribe(instrumenter.event_id(:fail)) { raise "subscriber exploded" }
+
+    reported = []
+    discarded = []
+    job_class.after_discard { |_envelope, error| discarded << error }
+    observed_runner = described_class.new(
+      registry: registry,
+      retry_policy: retry_policy,
+      instrumenter: instrumenter,
+      error_reporter: ->(error, **_ctx) { reported << error }
+    )
+
+    outcome = observed_runner.call(envelope("raise", attempts: 2))
+    expect(outcome).to be_failed
+    expect(reported.size).to eq(1)
+    expect(discarded.size).to eq(1)
   end
 end

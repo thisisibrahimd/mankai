@@ -38,11 +38,11 @@ module Mankai
       # @api public
       # @since 0.1.0
       def initialize(
-        registry:, retry_policy: RetryPolicy.new, middleware: Middleware::Chain.new, serializer: Serializer.default,
+        registry:, retry_policy: nil, middleware: Middleware::Chain.new, serializer: Serializer.default,
         instrumenter: Instrumenter::NULL, error_reporter: nil, logger: nil, clock: -> { Time.now.utc }
       )
         @registry = registry
-        @retry_policy = retry_policy
+        @retry_policy = retry_policy || RetryPolicy.new(clock: clock)
         @middleware = middleware.is_a?(Middleware::Chain) ? middleware : Middleware::Chain.new(middleware)
         @serializer = serializer
         @instrumenter = instrumenter
@@ -93,7 +93,9 @@ module Mankai
       def self.accepts?(job, keyword)
         method = job.method(:call)
         while method
-          return true if method.parameters.any? { |type, name| %i[key keyreq].include?(type) && name == keyword }
+          params = method.parameters
+          return true if params.any? { |type, name| %i[key keyreq].include?(type) && name == keyword }
+          break unless params.any? { |type, _| type == :keyrest }
 
           method = method.super_method
         end

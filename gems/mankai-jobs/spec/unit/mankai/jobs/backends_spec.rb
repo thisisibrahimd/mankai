@@ -55,6 +55,23 @@ RSpec.describe "built-in backends" do
       copy.clear
       expect(backend.outcomes.size).to eq(1)
     end
+
+    it "records already-completed outcomes when a subsequent job raises an unhandled error" do
+      calls = 0
+      flaky_runner = Object.new
+      flaky_runner.define_singleton_method(:call) do |envelope|
+        calls += 1
+        raise SignalException, "TERM" if calls == 2
+
+        Mankai::Jobs::Outcome.succeeded(envelope, :ok)
+      end
+      memory = described_class.new(runner: flaky_runner, clock: clock)
+      memory.push(builder.call("jobs.count", {n: 2}).value!)
+      memory.push(builder.call("jobs.count", {n: 4}).value!)
+
+      expect { memory.drain }.to raise_error(SignalException)
+      expect(memory.outcomes.size).to eq(1)
+    end
   end
 
   describe Mankai::Jobs::Backends::Inline do

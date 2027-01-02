@@ -64,8 +64,9 @@ module Mankai
         # @since 0.1.0
         def attempt
           prepare || run
-        rescue UnknownJobError, ConfigurationError => exception
-          # Nothing to retry: the code for this job is gone, was never allowed, or is set up wrong.
+        rescue UnknownJobError, ConfigurationError, SerializationError => exception
+          # Nothing to retry: the code for this job is gone, was never allowed, is set up wrong,
+          # or its stored arguments cannot be loaded.
           final_failure(exception)
         rescue Exception => exception # rubocop:disable Lint/RescueException
           # Anything else a job raises is the job's failure, including SystemStackError, ScriptErrors
@@ -229,10 +230,7 @@ module Mankai
           value = result.is_a?(Dry::Monads::Result::Success) ? result.value! : result
           @runner.serializer.dump_value(value, "output")
         rescue SerializationError => exception
-          Logging.warn(
-            logger, "not recording output",
-            job: envelope.job, id: envelope.id, message: exception.message
-          )
+          log_warn("not recording output", job: envelope.job, id: envelope.id, message: exception.message)
           nil
         end
 
@@ -245,6 +243,13 @@ module Mankai
           request = failure if failure.is_a?(Performable::Discard) || failure.is_a?(Performable::Retry)
           @runner.retry_policy.call(job: job, envelope: envelope, error: error, request: request,
             exception: exception, failure: failure)
+        rescue StandardError => policy_error
+          log_error(
+            "retry policy failed",
+            job: envelope.job, id: envelope.id, error: policy_error.class.name, message: policy_error.message
+          )
+          fallback_error = error || (exception ? ErrorInfo.from_exception(exception) : ErrorInfo.from_failure(failure))
+          Outcome.failed(envelope, fallback_error)
         end
 
         # "Not yet" rather than "failed": run again later without using up an attempt.
@@ -276,12 +281,23 @@ module Mankai
         def finish(outcome)
           return if outcome.succeeded?
 
-          @runner.instrumenter.instrument(event_for(outcome), envelope: envelope, outcome: outcome)
+          publish_outcome(outcome)
           return if outcome.snoozed?
 
           error = @raw_error || outcome.error
           report(error, outcome) if outcome.failed? || outcome.rule&.report
           after_discard(error) if outcome.final_failure?
+        end
+
+        # @api private
+        # @since 0.3.0
+        def publish_outcome(outcome)
+          @runner.instrumenter.instrument(event_for(outcome), envelope: envelope, outcome: outcome)
+        rescue StandardError => exception
+          log_error(
+            "instrumentation failed",
+            job: envelope.job, id: envelope.id, error: exception.class.name, message: exception.message
+          )
         end
 
         # @api private
@@ -303,7 +319,7 @@ module Mankai
           reporter.call(error, job: envelope.job, id: envelope.id, attempts: envelope.attempts + 1,
             status: outcome.status)
         rescue StandardError => exception
-          Logging.error(logger, "error reporter failed", error: exception.class.name, message: exception.message)
+          log_error("error reporter failed", error: exception.class.name, message: exception.message)
         end
 
         # @api private
@@ -315,12 +331,28 @@ module Mankai
           job.class.callbacks(:after_discard).each do |callback|
             callback.call(job, envelope, error)
           rescue StandardError => exception
-            Logging.error(
-              logger, "after_discard failed",
+            log_error(
+              "after_discard failed",
               job: envelope.job, id: envelope.id, error: exception.class.name, message: exception.message
             )
             report(exception, Outcome.failed(envelope, ErrorInfo.from_exception(exception)))
           end
+        end
+
+        # @api private
+        # @since 0.3.0
+        def log_error(message, **details)
+          Logging.error(logger, message, **details)
+        rescue StandardError
+          nil
+        end
+
+        # @api private
+        # @since 0.3.0
+        def log_warn(message, **details)
+          Logging.warn(logger, message, **details)
+        rescue StandardError
+          nil
         end
 
         # @api private
