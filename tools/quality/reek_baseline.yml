@@ -992,8 +992,6 @@
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#schedule_new_activity:LongParameterList:has 6 parameters": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#select_winning_future:UncommunicativeVariableName:has the variable name 'f'": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#select_winning_future:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
-"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#serialize_search_attribute_upsert!:FeatureEnvy:refers to 'entry' more than self (maybe move it to another class?)": 1
-"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#serialize_search_attribute_upsert!:FeatureEnvy:refers to 'res' more than self (maybe move it to another class?)": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#settle_work_before_timeout:FeatureEnvy:refers to 'work_future' more than self (maybe move it to another class?)": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#shielded:FeatureEnvy:refers to 'task' more than self (maybe move it to another class?)": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#signal_preceded_timer_outcome?:DuplicateMethodCall:calls 'timer_outcome.seq' 3 times": 1
@@ -1123,7 +1121,7 @@
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'wake_next_recorded_event!'": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'wake_next_update!'": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'wake_satisfied_waiters!'": 1
-"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:RepeatedConditional:tests '@call_guard' at least 4 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:RepeatedConditional:tests '@call_guard' at least 5 times": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:RepeatedConditional:tests '@current_task' at least 3 times": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:RepeatedConditional:tests '@read_only' at least 4 times": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:RepeatedConditional:tests 'block' at least 3 times": 1
@@ -1137,7 +1135,7 @@
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:RepeatedConditional:tests 'work_future.done?' at least 3 times": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:TooManyConstants:has 7 constants": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:TooManyInstanceVariables:has at least 46 instance variables": 1
-"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:TooManyMethods:has at least 168 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:TooManyMethods:has at least 169 methods": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/dispatcher.rb:Mankai::Workflows::Engine::Dispatcher#enqueue_activity_task:FeatureEnvy:refers to 'options' more than self (maybe move it to another class?)": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/dispatcher.rb:Mankai::Workflows::Engine::Dispatcher#enqueue_activity_task:LongParameterList:has 8 parameters": 1
 "gems/mankai-workflows/lib/mankai/workflows/engine/dispatcher.rb:Mankai::Workflows::Engine::Dispatcher#enqueue_timer:BooleanParameter:has boolean parameter 'execution_timeout'": 1

@@ -830,5 +830,25 @@ RSpec.describe "Phase 2 workflow review regressions" do
       env.start("wf", id: "r1-m5").value!
       expect(env.history("r1-m5").value!).to be_replayable_by(wf, search_attributes: decls)
     end
+
+    it "upserts :time search attributes (Time and ISO8601 String) cleanly under CallGuard" do
+      wf = Class.new(Mankai::Workflows::Workflow) do
+        def run
+          upsert_search_attributes("due_at" => Time.utc(2026, 9, 1, 8, 30, 0))
+          upsert_search_attributes("due_at" => "2026-09-02T09:15:00Z")
+          info.search_attributes["due_at"].iso8601
+        end
+      end
+
+      decls = {"due_at" => :time}
+      env = Mankai::Workflows::Testing::Environment.new(
+        workflows: {"wf" => wf}, search_attributes: decls, guard_calls: true
+      )
+      env.start("wf", id: "r3-time-sa").value!
+      desc = env.describe("r3-time-sa").value!
+      expect(desc.status).to eq("completed")
+      expect(desc.result).to eq("2026-09-02T09:15:00Z")
+      expect(env.history("r3-time-sa").value!).to be_replayable_by(wf, guard_calls: true, search_attributes: decls)
+    end
   end
 end

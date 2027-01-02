@@ -2136,14 +2136,22 @@ module Mankai
         # @api private
         # @since 0.1.0
         def apply_search_attributes_locally(event_attrs)
-          event_attrs.each do |name, entry|
-            val = SearchAttributes.deserialize_from_event(entry["type"], entry["value"])
-            if val.nil?
-              @live_search_attributes.delete(name)
-            else
-              @live_search_attributes[name] = val
+          without_call_guard do
+            event_attrs.each do |name, entry|
+              val = SearchAttributes.deserialize_from_event(entry["type"], entry["value"])
+              if val.nil?
+                @live_search_attributes.delete(name)
+              else
+                @live_search_attributes[name] = val
+              end
             end
           end
+        end
+
+        # @api private
+        # @since 0.1.0
+        def without_call_guard(&block)
+          @call_guard ? @call_guard.pause(&block) : yield
         end
 
         # @api private
@@ -2495,7 +2503,7 @@ module Mankai
         # @api private
         # @since 0.1.0
         def serialize_search_attribute_upsert!(attrs)
-          res = SearchAttributes.normalize_attributes(attrs, @search_declarations)
+          res = without_call_guard { SearchAttributes.normalize_attributes(attrs, @search_declarations) }
           if res.failure?
             code, detail = res.failure
             problem_type = code == :undeclared ? "configuration" : "validation"
