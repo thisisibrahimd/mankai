@@ -1,0 +1,3 @@
+kind: Fixed
+body: Fix Wakeup::Listener shutdown/FD cleanup and error isolation, Wakeup::Hub post-fork reset, Backend#process_store lock-free build and PID ownership, Processes::Base trap-safe stop pipe cleanup, and Supervisor self-pipe signal delivery.
+time: 2027-01-02T06:55:00.000000Z

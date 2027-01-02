@@ -35,7 +35,9 @@ module Mankai
                        recurring: [], clock: -> { Time.now.utc }, options: Options.call({}), wakeup: Wakeup::NONE)
           @store = store
           @wakeup = wakeup
+          @injected_process_store = process_store
           @process_store = process_store || (store unless process_store_builder)
+          @process_store_pid = @process_store ? Process.pid : nil
           @process_store_builder = process_store_builder
           @process_store_mutex = Mutex.new
           @runner = runner
@@ -49,9 +51,14 @@ module Mankai
         # @api private
         # @since 0.1.0
         def process_store
-          @process_store_mutex.synchronize do
-            @process_store ||= @process_store_builder ? @process_store_builder.call : @store
-          end
+          return @injected_process_store if @injected_process_store
+
+          pid = Process.pid
+          existing = @process_store_mutex.synchronize { @process_store if @process_store_pid == pid }
+          return existing if existing
+          return @store unless @process_store_builder
+
+          claim_process_store(@process_store_builder.call, pid)
         end
 
         # The Sequel::Database on which transactional jobs commit: the app's gateway database,
@@ -244,7 +251,12 @@ module Mankai
         # @api public
         # @since 0.1.0
         def close
-          built = @process_store_mutex.synchronize { @process_store }
+          built = @process_store_mutex.synchronize do
+            owned = @process_store if @process_store_pid == Process.pid
+            @process_store = nil
+            @process_store_pid = nil
+            owned
+          end
           # The app's connection belongs to its db provider; only a pool of our own is ours to close.
           built.db.disconnect if built && !built.db.equal?(store.db)
         end
@@ -294,6 +306,22 @@ module Mankai
             # Transactional jobs finish on the app's own connection, which their writes use.
             transaction_store: store
           )
+        end
+
+        # @api private
+        # @since 0.3.0
+        def claim_process_store(built, pid)
+          winner, loser = @process_store_mutex.synchronize do
+            if @process_store && @process_store_pid == pid
+              [@process_store, built]
+            else
+              @process_store = built
+              @process_store_pid = pid
+              [built, nil]
+            end
+          end
+          loser.db.disconnect if loser && !loser.db.equal?(store.db)
+          winner
         end
       end
     end

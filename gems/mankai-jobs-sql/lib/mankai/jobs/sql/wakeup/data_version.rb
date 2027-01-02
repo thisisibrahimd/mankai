@@ -62,7 +62,9 @@ module Mankai
                 version = data_version(db)
                 ready.call
                 until stopping?
-                  @pause.sleep(@interval)
+                  pause_sleeper&.sleep(@interval)
+                  break if stopping?
+
                   latest = data_version(db)
                   receive([]) unless latest == version
                   version = latest

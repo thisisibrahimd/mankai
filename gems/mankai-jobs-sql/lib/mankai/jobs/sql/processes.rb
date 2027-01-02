@@ -35,6 +35,8 @@ module Mankai
             @supervisor_id = supervisor_id
             @name = "#{kind}-#{SecureRandom.hex(6)}"
             @sleeper = Runtime::Sleeper.new
+            @stop_reader, @stop_writer = IO.pipe
+            @stop_mutex = Mutex.new
             @stopped = false
           end
 
@@ -53,19 +55,21 @@ module Mankai
             shutdown
           end
 
-          # Safe to call from a trap handler.
+          # Safe to call from a trap handler or another thread.
           #
           # @api private
           # @since 0.1.0
           def stop
-            @stopped = true
+            @stop_writer.write_nonblock(".")
+            @sleeper.wake_up
+          rescue IO::WaitWritable, IOError, Errno::EPIPE
             @sleeper.wake_up
           end
 
           # @api private
           # @since 0.1.0
           def stopped?
-            @stopped || supervisor_gone?
+            stopped_flag? || supervisor_gone?
           end
 
           # Called in a forked child: stop when the parent supervisor is gone (e.g. killed), so
@@ -90,6 +94,47 @@ module Mankai
           end
 
           private
+
+          # @api private
+          # @since 0.3.0
+          def stopped_flag?
+            @stop_mutex.synchronize do
+              return true if @stopped
+
+              drain_stop_pipe
+              @stopped
+            end
+          end
+
+          # @api private
+          # @since 0.3.0
+          def drain_stop_pipe
+            return if @stop_reader.closed?
+
+            @stopped = true if @stop_reader.read_nonblock(16, exception: false).is_a?(String)
+          rescue IOError
+            nil
+          end
+
+          # @api private
+          # @since 0.3.0
+          def close_pipes
+            reader, writer = @stop_mutex.synchronize do
+              drain_stop_pipe
+              [@stop_reader, @stop_writer]
+            end
+            safely_close(reader)
+            safely_close(writer)
+            safely_close(@sleeper)
+          end
+
+          # @api private
+          # @since 0.3.0
+          def safely_close(io)
+            io.close unless io.respond_to?(:closed?) && io.closed?
+          rescue IOError
+            nil
+          end
 
           # Wraps the database work of this process's timer threads. A supervisor that forks
           # overrides it, so it never forks while a timer is using a connection.
@@ -133,6 +178,8 @@ module Mankai
             Jobs::Logging.info(logger, "process stopped", process: name)
           rescue StandardError => exception
             log_error(exception)
+          ensure
+            close_pipes
           end
 
           # Hook errors are logged, never raised: a broken hook must not stop job processing.

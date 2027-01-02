@@ -185,4 +185,40 @@ RSpec.describe "SQL processes" do
     retained = scheduler.send(:current_tasks)
     expect(retained.keys).to eq(["dyn_echo"])
   end
+
+  it "stops safely via self-pipe from trap context and closes its pipes on shutdown" do
+    worker = Mankai::Jobs::SQL::Processes::Worker.new(
+      store: stack.store, logger: null_logger, queues: ["*"], threads: 1,
+      polling_interval: 5, runner: stack.runner
+    )
+    previous = trap("USR1") { worker.stop }
+    begin
+      worker.send(:boot)
+      expect(worker.stopped?).to be(false)
+      Process.kill("USR1", Process.pid)
+      eventually(timeout: 2) { worker.stopped? }
+    ensure
+      trap("USR1", previous || "DEFAULT")
+      worker.send(:shutdown)
+    end
+
+    expect(worker.instance_variable_get(:@stop_reader)).to be_closed
+    expect(worker.instance_variable_get(:@stop_writer)).to be_closed
+    sleeper = worker.instance_variable_get(:@sleeper)
+    expect(sleeper.instance_variable_get(:@reader)).to be_closed
+    expect(sleeper.instance_variable_get(:@writer)).to be_closed
+  end
+
+  it "handles QUIT via Supervisor self-pipe and closes the signal pipe on exit" do
+    supervisor = backend(dispatchers: []).supervisor(mode: :async, only: [:worker])
+    thread = Thread.new { supervisor.run_with_signals }
+
+    eventually(timeout: 5) { supervisor.instance_variable_get(:@signal_writer) }
+    supervisor.send(:enqueue_signal, "Q")
+    thread.join(10)
+
+    expect(supervisor.instance_variable_get(:@immediate)).to be(true)
+    expect(supervisor.instance_variable_get(:@signal_reader)).to be_nil
+    expect(supervisor.instance_variable_get(:@signal_writer)).to be_nil
+  end
 end
