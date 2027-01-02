@@ -120,11 +120,87 @@ RSpec.describe Mankai::ID::ULID do
     it "rejects a ULID that overflows 128 bits" do
       expect(ulid_module.parse("z#{valid[1..]}").failure).to eq(:overflow)
     end
+
+    it "rejects crafted 52-byte and 26-byte UTF-16BE and other non-ASCII-compatible encodings" do
+      crafted_52b = ("\u3131" * 26).encode("UTF-16BE")
+      crafted_26b = ("\u3131" * 13).encode("UTF-16BE")
+
+      [
+        crafted_52b,
+        crafted_26b,
+        valid.encode("UTF-16BE"),
+        ("0" * 26).encode("UTF-16BE"),
+        valid.encode("UTF-16LE"),
+        valid.encode("UTF-32BE"),
+        valid.encode("ISO-2022-JP")
+      ].each do |input|
+        expect(ulid_module.parse(input).failure).to eq(:invalid_character)
+      end
+    end
+
+    it "rejects invalid UTF-8 and invalid US-ASCII byte sequences without raising" do
+      [
+        ("\xff" * 26).dup.force_encoding("UTF-8"),
+        "#{valid[0, 25]}\xff".dup.force_encoding("UTF-8"),
+        "\xff".dup.force_encoding("UTF-8"),
+        "\xff".dup.force_encoding("US-ASCII"),
+        "#{valid[0, 25]}\xff".dup.force_encoding("US-ASCII")
+      ].each do |input|
+        expect(ulid_module.parse(input).failure).to eq(:invalid_character)
+      end
+    end
+
+    it "rejects non-ASCII binary, ISO-8859-1, and multi-byte UTF-8 inputs" do
+      [
+        "\xff".b,
+        ("\xff" * 26).b,
+        "#{valid[0, 25]}\xff".b,
+        "\xc9".dup.force_encoding("ISO-8859-1"),
+        ("\xc9" * 26).dup.force_encoding("ISO-8859-1"),
+        "\u00C9" * 13,
+        "#{"0" * 24}\u00C9"
+      ].each do |input|
+        expect(ulid_module.parse(input).failure).to eq(:invalid_character)
+      end
+
+      expect(ulid_module.parse("\u00e9" * 26).failure).to eq(:invalid_length)
+    end
+
+    it "rejects oversized strings and non-String inputs" do
+      expect(ulid_module.parse("0" * 100_000).failure).to eq(:invalid_length)
+      expect(ulid_module.parse(nil).failure).to eq(:invalid_character)
+      expect(ulid_module.parse(123).failure).to eq(:invalid_character)
+    end
+
+    it "returns a frozen UTF-8 copy isolated from caller mutation" do
+      mutable = valid.dup
+      result = ulid_module.parse(mutable)
+
+      expect(result).to be_success
+      expect(result.value!).to eq(valid)
+      expect(result.value!).to be_frozen
+      expect(result.value!.encoding).to eq(Encoding::UTF_8)
+      expect(mutable).not_to be_frozen
+
+      mutable[0] = "7"
+      expect(result.value!).to eq(valid)
+
+      [valid.encode("US-ASCII"), valid.b, valid.encode("ISO-8859-1")].each do |input|
+        parsed = ulid_module.parse(input).value!
+        expect(parsed).to eq(valid)
+        expect(parsed).to be_frozen
+        expect(parsed.encoding).to eq(Encoding::UTF_8)
+      end
+    end
   end
 
   describe ".normalize" do
     it "converts an uppercase ULID to lowercase" do
-      expect(ulid_module.normalize(valid.upcase).value!).to eq(valid)
+      result = ulid_module.normalize(valid.upcase)
+
+      expect(result.value!).to eq(valid)
+      expect(result.value!).to be_frozen
+      expect(result.value!.encoding).to eq(Encoding::UTF_8)
     end
 
     it "never normalizes implicitly while parsing" do
@@ -133,12 +209,99 @@ RSpec.describe Mankai::ID::ULID do
 
     it "returns the parsing failure for invalid input" do
       expect(ulid_module.normalize("not-a-ulid").failure).to eq(:invalid_length)
+      expect(ulid_module.normalize(nil).failure).to eq(:invalid_character)
+      expect(ulid_module.normalize(123).failure).to eq(:invalid_character)
+    end
+
+    it "rejects UTF-16, UTF-32, dummy encodings, invalid UTF-8, and non-ASCII binary or ISO-8859-1" do
+      [
+        ("\u3131" * 26).encode("UTF-16BE"),
+        ("\u3131" * 13).encode("UTF-16BE"),
+        valid.upcase.encode("UTF-16BE"),
+        valid.upcase.encode("UTF-16LE"),
+        valid.upcase.encode("UTF-32BE"),
+        valid.upcase.encode("ISO-2022-JP"),
+        ("\xff" * 26).dup.force_encoding("UTF-8"),
+        "#{valid[0, 25].upcase}\xff".dup.force_encoding("UTF-8"),
+        "\xff".dup.force_encoding("UTF-8"),
+        ("\xff" * 26).b,
+        "#{valid[0, 25].upcase}\xff".b,
+        ("\xc9" * 26).dup.force_encoding("ISO-8859-1")
+      ].each do |input|
+        expect(ulid_module.normalize(input).failure).to eq(:invalid_character)
+      end
+    end
+
+    it "rejects Unicode case-folding attacks such as Kelvin sign" do
+      expect(ulid_module.normalize("0#{"\u212A" * 25}").failure).to eq(:invalid_length)
+      expect(ulid_module.normalize("#{"0" * 23}\u212A").failure).to eq(:invalid_character)
+    end
+
+    it "checks bytesize before downcasing oversized strings" do
+      oversized = "A" * 100_000
+      expect(oversized).not_to receive(:downcase)
+
+      expect(ulid_module.normalize(oversized).failure).to eq(:invalid_length)
+    end
+
+    it "returns a frozen UTF-8 copy for US-ASCII and pure-ASCII binary uppercase inputs" do
+      [valid.upcase.encode("US-ASCII"), valid.upcase.b].each do |input|
+        normalized = ulid_module.normalize(input).value!
+        expect(normalized).to eq(valid)
+        expect(normalized).to be_frozen
+        expect(normalized.encoding).to eq(Encoding::UTF_8)
+      end
+    end
+
+    it "rejects Crockford ambiguous characters I, L, O, and U" do
+      %w[I L O U i l o u].each do |char|
+        expect(ulid_module.normalize("#{valid[0, 25]}#{char}").failure).to eq(:invalid_character)
+      end
     end
   end
 
   describe ".time" do
     it "returns nil for an invalid ULID" do
       expect(ulid_module.time("nope")).to be_nil
+    end
+
+    it "returns nil without raising for non-UTF-8-compatible, invalid UTF-8, binary, and oversized inputs" do
+      [
+        ("\u3131" * 26).encode("UTF-16BE"),
+        ("\u3131" * 13).encode("UTF-16BE"),
+        valid.encode("UTF-16BE"),
+        valid.encode("UTF-16LE"),
+        valid.encode("UTF-32BE"),
+        valid.encode("ISO-2022-JP"),
+        ("\xff" * 26).dup.force_encoding("UTF-8"),
+        "#{valid[0, 25]}\xff".dup.force_encoding("UTF-8"),
+        "#{valid[0, 25]}\xff".b,
+        "0" * 100_000
+      ].each do |input|
+        expect(ulid_module.time(input)).to be_nil
+      end
+    end
+
+    it "reads the creation time from valid US-ASCII and pure-ASCII binary inputs" do
+      expected = ulid_module.time(valid)
+
+      expect(ulid_module.time(valid.encode("US-ASCII"))).to eq(expected)
+      expect(ulid_module.time(valid.b)).to eq(expected)
+    end
+
+    it "decodes the frozen parsed copy instead of re-reading a mutable input" do
+      mutating = Class.new(String) do
+        def each_byte(&block)
+          @calls = (@calls || 0) + 1
+          return super if @calls == 1
+
+          replace("!" * 26)
+          super
+        end
+      end
+
+      expect(ulid_module.time(mutating.new(valid))).to eq(ulid_module.time(valid))
+      expect(ulid_module.to_bytes(mutating.new(valid))).to eq(ulid_module.to_bytes(valid))
     end
   end
 
@@ -160,6 +323,37 @@ RSpec.describe Mankai::ID::ULID do
     it "raises for an invalid ULID or the wrong number of bytes" do
       expect { ulid_module.to_bytes("nope") }.to raise_error(Mankai::ID::InvalidIdError)
       expect { ulid_module.from_bytes("short") }.to raise_error(Mankai::ID::InvalidIdError)
+    end
+
+    it "raises InvalidIdError in to_bytes for UTF-16BE, invalid UTF-8, binary, and oversized inputs" do
+      [
+        ("\u3131" * 26).encode("UTF-16BE"),
+        ("\u3131" * 13).encode("UTF-16BE"),
+        valid.encode("UTF-16BE"),
+        valid.encode("UTF-16LE"),
+        valid.encode("UTF-32BE"),
+        valid.encode("ISO-2022-JP"),
+        ("\xff" * 26).dup.force_encoding("UTF-8"),
+        "#{valid[0, 25]}\xff".dup.force_encoding("UTF-8"),
+        "#{valid[0, 25]}\xff".b,
+        "0" * 100_000
+      ].each do |input|
+        expect { ulid_module.to_bytes(input) }.to raise_error(Mankai::ID::InvalidIdError)
+      end
+    end
+
+    it "accepts arbitrary 16-byte binary in from_bytes and rejects 16-char UTF-16BE and non-Strings" do
+      ["\xff".b * 16, "\x00\xff".b * 8].each do |raw|
+        ulid = ulid_module.from_bytes(raw)
+        expect(ulid).to be_frozen
+        expect(ulid.encoding).to eq(Encoding::UTF_8)
+        expect(ulid.bytesize).to eq(26)
+      end
+
+      expect { ulid_module.from_bytes(("a" * 16).encode("UTF-16BE")) }
+        .to raise_error(Mankai::ID::InvalidIdError)
+      expect { ulid_module.from_bytes(nil) }.to raise_error(Mankai::ID::InvalidIdError)
+      expect { ulid_module.from_bytes(123) }.to raise_error(Mankai::ID::InvalidIdError)
     end
   end
 end

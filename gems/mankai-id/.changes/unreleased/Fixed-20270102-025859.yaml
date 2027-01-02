@@ -1,0 +1,3 @@
+kind: Fixed
+body: Reject non-UTF-8-compatible and invalidly encoded strings in ULID, ID, and IdType parsers and validators, return frozen UTF-8 copies, and check bytesize before downcasing in ULID.normalize.
+time: 2027-01-02T02:58:59.042040094Z

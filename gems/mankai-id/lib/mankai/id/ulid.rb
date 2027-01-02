@@ -111,16 +111,16 @@ module Mankai
         # @api public
         # @since 0.1.0
         def parse(str)
-          return Failure(:invalid_character) unless str.is_a?(String)
-          return Failure(:invalid_length) unless str.length == LENGTH
-          return Failure(:not_lowercase) unless str == str.downcase
+          failure = check_ulid_string(str)
+          return failure if failure
+          return Failure(:not_lowercase) if str.match?(/[A-Z]/)
 
           str.each_byte do |byte|
             return Failure(:invalid_character) if DECODING[byte].nil?
           end
           return Failure(:overflow) if DECODING[str.getbyte(0)] > 7
 
-          Success(str.dup.freeze)
+          Success(ID.utf8_copy(str))
         end
 
         # Converts an uppercase or mixed-case ULID to the lowercase canonical form.
@@ -131,9 +131,10 @@ module Mankai
         # @api public
         # @since 0.1.0
         def normalize(str)
-          return Failure(:invalid_character) unless str.is_a?(String)
+          failure = check_ulid_string(str)
+          return failure if failure
 
-          parse(str.downcase)
+          parse(str.downcase(:ascii))
         end
 
         # Reads a ULID's creation time.
@@ -145,9 +146,10 @@ module Mankai
         # @api public
         # @since 0.1.0
         def time(str)
-          return nil unless parse(str).success?
+          result = parse(str)
+          return nil unless result.success?
 
-          milliseconds = decode(str) >> RANDOM_BITS
+          milliseconds = decode(result.value!) >> RANDOM_BITS
           Time.at(Rational(milliseconds, 1000)).utc
         end
 
@@ -160,11 +162,12 @@ module Mankai
         # @api public
         # @since 0.1.0
         def to_bytes(str)
-          unless parse(str).success?
+          result = parse(str)
+          unless result.success?
             raise InvalidIdError, "cannot convert #{str.inspect} to bytes: it is not a valid lowercase ULID"
           end
 
-          value = decode(str)
+          value = decode(result.value!)
           [(value >> 64), (value & ((1 << 64) - 1))].pack("Q>Q>")
         end
 
@@ -219,6 +222,16 @@ module Mankai
         end
 
         private
+
+        # @api private
+        # @since 0.1.0
+        def check_ulid_string(str)
+          return Failure(:invalid_character) unless str.is_a?(String) && ID.utf8_compatible?(str)
+          return Failure(:invalid_length) unless str.bytesize == LENGTH
+          return Failure(:invalid_character) unless str.ascii_only?
+
+          nil
+        end
 
         # @api private
         # @since 0.1.0
