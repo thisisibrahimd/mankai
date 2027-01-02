@@ -10,17 +10,19 @@ module Mankai
       # default-serializer checks. Enforces PRINCIPLES.md #8, #12, #13, #14,
       # #15, #16, and #17.
       class DocsAndRepoChecks
-        CORE_PLUGGABLE_GEMS = %w[mankai-cache mankai-jobs mankai-sockets].freeze
+        CORE_PLUGGABLE_GEMS = %w[mankai-cache mankai-jobs mankai-sockets mankai-workflows].freeze
         RUBOCOP_PACKAGES = %w[
           gems/mankai-id gems/mankai-jobs gems/mankai-jobs-sql gems/mankai-cache
-          gems/mankai-cache-sql gems/mankai-sockets gems/mankai-sockets-sql examples/demo_app
+          gems/mankai-cache-sql gems/mankai-sockets gems/mankai-sockets-sql
+          gems/mankai-workflows gems/mankai-workflows-sql examples/demo_app
         ].freeze
 
         EVENT_FILES = {
           "mankai-cache" => ["lib/mankai/cache/instrumenter.rb", "mankai.cache"],
           "mankai-jobs" => ["lib/mankai/jobs/instrumenter.rb", "mankai.jobs"],
           "mankai-jobs-sql" => ["lib/mankai/jobs/sql/database.rb", "mankai.jobs.sql"],
-          "mankai-sockets" => ["lib/mankai/sockets/instrumenter.rb", "mankai.sockets"]
+          "mankai-sockets" => ["lib/mankai/sockets/instrumenter.rb", "mankai.sockets"],
+          "mankai-workflows" => ["lib/mankai/workflows/instrumenter.rb", "mankai.workflows"]
         }.freeze
 
         def initialize(root)

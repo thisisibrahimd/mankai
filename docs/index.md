@@ -28,6 +28,7 @@ order. You don't need experience with Rails or Active Job.
     - [Run your first background job](get-started/tutorials/first-job.md)
     - [Cache your first view fragment](get-started/tutorials/first-cache.md)
     - [Add your first WebSocket channel](get-started/tutorials/first-websocket.md)
+    - [Run your first workflow](get-started/tutorials/first-workflow.md)
 
 After a tutorial, read the [guides](guides/index.md) for the feature you use. Before you ship, read
 [Deploy to production](guides/production/deploy.md). To look up a setting, result, event, or
@@ -40,7 +41,7 @@ The site has five sections. Each one answers a different kind of question:
 
 | Section | What it contains | Read it when you want to |
 |---|---|---|
-| [Get started](get-started/installation.md) | Installation and three tutorials | Get one feature working, step by step |
+| [Get started](get-started/installation.md) | Installation and four tutorials | Get one feature working, step by step |
 | [Guides](guides/index.md) | Task-focused how-to pages for each feature, plus deploying and troubleshooting | Complete a specific task in a real app |
 | [Reference](reference/jobs/index.md) | One page per gem, plus [Compatibility](reference/compatibility.md) | Look up an exact setting, result, event, or command |
 | [Explanation](explanation/concepts.md) | Core concepts, how each feature works, and the [design principles](explanation/principles.md) | Understand how and why Mankai works the way it does |
@@ -48,13 +49,14 @@ The site has five sections. Each one answers a different kind of question:
 
 ## Gems
 
-Each feature comes as a pair of gems. The *core gem* (`mankai-jobs`, `mankai-cache`, or
-`mankai-sockets`) provides the feature's API, its Hanami provider, and lightweight backends that
-keep data in memory or in files. The *SQL gem* (the core gem's name plus `-sql`) adds a backend or
-store that keeps data in your app's database, so several processes and servers can share it.
-mankai-id stands alone: it generates and parses ids, and has no Hanami dependency.
+Each feature comes as a pair of gems. The *core gem* (`mankai-jobs`, `mankai-cache`,
+`mankai-sockets`, or `mankai-workflows`) provides the feature's API, its Hanami provider, and
+lightweight backends that keep data in memory or in files. The *SQL gem* (the core gem's name plus
+`-sql`) adds a backend or store that keeps data in your app's database, so several processes and
+servers can share it. `mankai-id` stands alone: it generates and parses ids, and has no Hanami
+dependency.
 
-The following table lists the seven gems:
+The following table lists the nine gems:
 
 | Gem | What it does |
 |---|---|
@@ -65,9 +67,11 @@ The following table lists the seven gems:
 | [`mankai-cache-sql`](reference/cache-sql/index.md) | Stores cache entries in your database, so every process and server shares them. |
 | [`mankai-sockets`](reference/sockets/index.md) | Pushes messages from the server to the browser over WebSocket connections. |
 | [`mankai-sockets-sql`](reference/sockets-sql/index.md) | Carries broadcasts between processes through your database. |
+| [`mankai-workflows`](reference/workflows/index.md) | Runs durable, event-sourced workflows with activities, timers, signals, and queries on top of `mankai-jobs`. |
+| [`mankai-workflows-sql`](reference/workflows-sql/index.md) | Stores workflow runs, event histories, activities, and timers in your SQL database. |
 
 The [demo app](https://github.com/thisisibrahimd/mankai/tree/main/examples/demo_app) is a Hanami 3
-app that uses jobs, the cache, and WebSockets together.
+app that uses jobs, the cache, WebSockets, and workflows together.
 
 ## Choose only the features you need
 
@@ -76,6 +80,7 @@ Each feature is independent, so install only the pairs of gems you need:
 - To move slow work out of a request, use jobs.
 - To reuse an expensive result, use the cache.
 - To push a message from the server to the browser, use WebSockets.
+- To coordinate long-running multi-step flows with durable timers and signals, use workflows (requires jobs).
 
 Start with the core gem. Add the SQL gem when the feature's data must survive a restart or be shared
 between processes.

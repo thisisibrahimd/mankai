@@ -7,10 +7,10 @@ DATABASE_URL ?=
 DEMO_DATABASE_URL ?= postgres:///demo_app_test
 RSPEC_ARGS ?=
 
-.PHONY: test/all test/id test/jobs test/jobs-sql test/core test/sql test/cache test/cache-sql test/sockets test/sockets-sql test/sql-all test/js test/principles test/hardening test/hardening-sql test/quality test/demo test/matrix
+.PHONY: test/all test/id test/jobs test/jobs-sql test/core test/sql test/cache test/cache-sql test/sockets test/sockets-sql test/workflows test/workflows-sql test/sql-all test/js test/principles test/hardening test/hardening-sql test/quality test/demo test/matrix
 
 ## Run every gem's specs (SQL on SQLite unless DATABASE_URL is set)
-test/all: test/id test/jobs test/jobs-sql test/cache test/cache-sql test/sockets test/sockets-sql test/js test/principles test/hardening test/quality
+test/all: test/id test/jobs test/jobs-sql test/cache test/cache-sql test/sockets test/sockets-sql test/workflows test/workflows-sql test/js test/principles test/hardening test/quality
 
 ## Run the mankai-id specs
 test/id:
@@ -40,8 +40,16 @@ test/sockets:
 test/sockets-sql:
 	@cd gems/mankai-sockets-sql && DATABASE_URL="$(DATABASE_URL)" $(BUNDLE) exec rspec $(RSPEC_ARGS)
 
-## Run all three SQL gems' specs and SQL hardening specs against DATABASE_URL
-test/sql-all: test/jobs-sql test/cache-sql test/sockets-sql test/hardening-sql
+## Run the mankai-workflows specs
+test/workflows:
+	@cd gems/mankai-workflows && $(BUNDLE) exec rspec $(RSPEC_ARGS)
+
+## Run the mankai-workflows-sql specs against DATABASE_URL (default: SQLite)
+test/workflows-sql:
+	@cd gems/mankai-workflows-sql && DATABASE_URL="$(DATABASE_URL)" $(BUNDLE) exec rspec $(RSPEC_ARGS)
+
+## Run all four SQL gems' specs and SQL hardening specs against DATABASE_URL
+test/sql-all: test/jobs-sql test/cache-sql test/sockets-sql test/workflows-sql test/hardening-sql
 
 ## Alias of test/jobs
 test/core: test/jobs

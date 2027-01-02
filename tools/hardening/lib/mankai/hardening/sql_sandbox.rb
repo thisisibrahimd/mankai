@@ -76,6 +76,8 @@ module Mankai
           @db[Mankai::Cache::SQL::Store::DEFAULT_TABLE].delete
         when :sockets
           @db[Mankai::Sockets::SQL::Backend::DEFAULT_TABLE].delete
+        when :workflows
+          Mankai::Workflows::SQL::Tables.new.to_h.values.reverse_each { |table| @db[table].delete }
         end
       end
 
@@ -95,21 +97,20 @@ module Mankai
 
       def apply_schema
         case @schema
-        when :jobs
-          require "mankai/jobs/sql"
-          @db.drop_table?(*Mankai::Jobs::SQL::Tables.new.to_h.values.reverse)
-          Mankai::Jobs::SQL::Migration.apply(@db)
-        when :cache
-          require "mankai/cache/sql"
-          @db.drop_table?(Mankai::Cache::SQL::Store::DEFAULT_TABLE)
-          Mankai::Cache::SQL::Migration.apply(@db)
-        when :sockets
-          require "mankai/sockets/sql"
-          @db.drop_table?(Mankai::Sockets::SQL::Backend::DEFAULT_TABLE)
-          Mankai::Sockets::SQL::Migration.apply(@db)
+        when :jobs then apply_named_schema("mankai/jobs/sql") { [Mankai::Jobs::SQL::Migration, Mankai::Jobs::SQL::Tables.new.to_h.values.reverse] }
+        when :cache then apply_named_schema("mankai/cache/sql") { [Mankai::Cache::SQL::Migration, [Mankai::Cache::SQL::Store::DEFAULT_TABLE]] }
+        when :sockets then apply_named_schema("mankai/sockets/sql") { [Mankai::Sockets::SQL::Migration, [Mankai::Sockets::SQL::Backend::DEFAULT_TABLE]] }
+        when :workflows then apply_named_schema("mankai/workflows/sql") { [Mankai::Workflows::SQL::Migration, Mankai::Workflows::SQL::Tables.new.to_h.values.reverse] }
         else
           raise ArgumentError, "Unknown hardening SQL schema: #{@schema.inspect}"
         end
+      end
+
+      def apply_named_schema(feature)
+        require feature
+        migration_class, tables = yield
+        @db.drop_table?(*tables)
+        migration_class.apply(@db)
       end
     end
   end

@@ -652,3 +652,505 @@
 "gems/mankai-sockets/lib/mankai/sockets/transport/socket.rb:Mankai::Sockets::Transport::Socket:RepeatedConditional:tests '@closed' at least 3 times": 1
 "gems/mankai-sockets/lib/mankai/sockets/transport/socket.rb:Mankai::Sockets::Transport::Socket:TooManyInstanceVariables:has at least 15 instance variables": 1
 "gems/mankai-sockets/lib/mankai/sockets/transport/socket.rb:Mankai::Sockets::Transport::Socket:TooManyMethods:has at least 27 methods": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql.rb:Mankai::Workflows:IrresponsibleModule:has no descriptive comment": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/diagnostics.rb:Mankai::Workflows::SQL::Diagnostics::MissingTables#applies?:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/diagnostics.rb:Mankai::Workflows::SQL::Diagnostics::MissingTables#table:FeatureEnvy:refers to 'error' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/diagnostics.rb:Mankai::Workflows::SQL::Diagnostics::MissingTables#table:FeatureEnvy:refers to 'messages' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/diagnostics.rb:Mankai::Workflows::SQL::Diagnostics::MissingTables#table:NestedIterators:contains iterators nested 2 deep": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/hanami_diagnostics.rb:Mankai::Workflows::SQL:IrresponsibleModule:has no descriptive comment": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/migration.rb:Mankai::Workflows::SQL::Migration#create_activities_table:TooManyStatements:has approx 17 statements": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/migration.rb:Mankai::Workflows::SQL::Migration#create_runs_table:TooManyStatements:has approx 22 statements": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/migration.rb:Mankai::Workflows::SQL::Migration#render:UncommunicativeVariableName:has the variable name 't'": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/migration.rb:Mankai::Workflows::SQL::Migration#upgrade_mysql_timestamps:NestedIterators:contains iterators nested 2 deep": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/migration.rb:Mankai::Workflows::SQL::Migration:DataClump:takes parameters ['db', 'tables'] to 6 methods": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#activity_identity_attrs:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#build_history_event:FeatureEnvy:refers to 'row' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#build_run_description:FeatureEnvy:refers to 'row' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#build_run_update_attrs:FeatureEnvy:refers to 'attrs' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#build_run_update_attrs:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#build_run_update_attrs:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#coerce_utc:ControlParameter:is controlled by argument 'unconfigured'": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#coerce_utc:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#create_activity:LongParameterList:has 7 parameters": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#create_run:LongParameterList:has 9 parameters": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#decode_frozen_json:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#fail_activity_attempt:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#fail_activity_attempt:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#find_timer:FeatureEnvy:refers to 'row' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#from_db_time:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#insert_events_rows:FeatureEnvy:refers to 'evt' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#list_runs:FeatureEnvy:refers to 'ds' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#normalize_event:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#parse_unconfigured_timestamp:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#persist_new_run:LongParameterList:has 7 parameters": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#reschedule_activity_attempt:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#reschedule_activity_attempt:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#to_utc:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#to_utc:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#to_utc:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#transaction:BooleanParameter:has boolean parameter 'retriable'": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#transaction:ControlParameter:is controlled by argument 'retriable'": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#transaction_options_for:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#unconfigured_timezone?:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#unconfigured_timezone?:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store#update_run:LongParameterList:has 7 parameters": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store:DataClump:takes parameters ['attempt', 'run_id', 'seq'] to 4 methods": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store:DataClump:takes parameters ['closed_at', 'run_id'] to 4 methods": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store:DataClump:takes parameters ['closed_at', 'status'] to 3 methods": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store:DataClump:takes parameters ['queue', 'run_id'] to 3 methods": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store:DataClump:takes parameters ['run_id', 'seq'] to 10 methods": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store:DataClump:takes parameters ['run_id', 'started_at'] to 3 methods": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store:DataClump:takes parameters ['run_id', 'workflow_id'] to 4 methods": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store:RepeatedConditional:tests 'row' at least 5 times": 1
+"gems/mankai-workflows-sql/lib/mankai/workflows/sql/store.rb:Mankai::Workflows::SQL::Store:TooManyMethods:has at least 52 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/cli.rb:Mankai::Workflows::CLI#self.parse_json_object!:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/cli.rb:Mankai::Workflows::CLI::Export#call:DuplicateMethodCall:calls 'desc.value!' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/cli.rb:Mankai::Workflows::CLI::Export#call:FeatureEnvy:refers to 'desc' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/cli.rb:Mankai::Workflows::CLI::History#call:FeatureEnvy:refers to 'evt' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/cli.rb:Mankai::Workflows::CLI::List#call:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/cli.rb:Mankai::Workflows::CLI::Output#output:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/cli.rb:Mankai::Workflows::CLI::Output#resolve_client:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/cli.rb:Mankai::Workflows::CLI::Retry#call:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/cli.rb:Mankai::Workflows::CLI::Show#format_run:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/client.rb:Mankai::Workflows::Client#build_handle:FeatureEnvy:refers to 'run' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/client.rb:Mankai::Workflows::Client#signal_with_start:LongParameterList:has 7 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/client.rb:Mankai::Workflows::Client#start:LongParameterList:has 8 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#accepts_time_limit?:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#active_attempt?:ControlParameter:is controlled by argument 'attempt'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#active_attempt?:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#active_attempt?:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#activity_payload:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#commit_activity_return_unlocked:FeatureEnvy:refers to 'outcome' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#commit_problem_failure:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#earliest_deadline:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#earliest_deadline:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#elapsed_ms:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#enqueue_retry_jobs:FeatureEnvy:refers to 'record' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#enqueue_retry_jobs:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#enqueue_task_for_run:FeatureEnvy:refers to 'open_run' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#execute:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#execute_non_transactional:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#execute_transactional:DuplicateMethodCall:calls 'raise Store::Rollback' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#execute_transactional:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#execute_transactional:TooManyStatements:has approx 17 statements": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#handle_timeout:DuplicateMethodCall:calls 'record.attempt' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#handle_timeout:FeatureEnvy:refers to 'record' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#initialize:LongParameterList:has 7 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#invoke_activity:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#load_activity_input:FeatureEnvy:refers to 'record' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#maybe_schedule_exception_retry:FeatureEnvy:refers to 'record' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#maybe_schedule_exception_retry:LongParameterList:has 7 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#record_activity_failure_event:LongParameterList:has 7 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#record_terminal_failure:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#reschedule_next_watchdog:FeatureEnvy:refers to 'record' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#resolve_effective_time_limit:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#resolve_effective_time_limit:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#resolve_effective_time_limit:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#run_resolved_activity:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#running_open_attempt?:FeatureEnvy:refers to 'record' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#schedule_retry:LongParameterList:has 7 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#schedule_start_to_close_watchdog:FeatureEnvy:refers to 'record' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#schedule_to_close_exceeded?:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#schedule_to_close_exceeded?:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#schedule_to_start_exceeded?:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#schedule_to_start_exceeded?:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#start_to_close_exceeded?:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#start_to_close_exceeded?:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#symbolize_keys:UncommunicativeVariableName:has the variable name 'k'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#symbolize_keys:UncommunicativeVariableName:has the variable name 'v'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner#symbolize_keys:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['activity', 'input', 'record', 'started_mono', 'time_limit', 'workflow_id'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['activity', 'input', 'time_limit'] to 4 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['activity', 'time_limit'] to 5 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['event_name', 'record', 'started_mono'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['input', 'record', 'started_mono', 'workflow_id'] to 4 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['input', 'record', 'timeouts', 'workflow_id'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['input', 'record', 'workflow_id'] to 7 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['input', 'time_limit', 'workflow_id'] to 4 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['input', 'time_limit'] to 5 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['input', 'workflow_id'] to 8 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['now', 'record', 'timeouts', 'workflow_id'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['now', 'record', 'timeouts'] to 6 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['now', 'record'] to 7 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['open_run', 'record', 'started_mono'] to 5 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['open_run', 'record'] to 6 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['problem', 'record', 'workflow_id'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['problem', 'record'] to 4 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['record', 'started_mono', 'workflow_id'] to 6 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['record', 'started_mono'] to 11 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['record', 'timeouts', 'workflow_id'] to 5 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['record', 'timeouts'] to 9 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:DataClump:takes parameters ['record', 'workflow_id'] to 14 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:TooManyInstanceVariables:has at least 7 instance variables": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/activity_runner.rb:Mankai::Workflows::Engine::ActivityRunner:TooManyMethods:has at least 37 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/call_guard.rb:Mankai::Workflows::Engine::CallGuard#allowlisted_path?:FeatureEnvy:refers to 'path' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/call_guard.rb:Mankai::Workflows::Engine::CallGuard#call_site:FeatureEnvy:refers to 'tp' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/call_guard.rb:Mankai::Workflows::Engine::CallGuard#resolve_call_name:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#assert_event_type!:ControlParameter:is controlled by argument 'expected_type'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#assert_event_type!:FeatureEnvy:refers to 'event' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#assert_event_type!:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#build_signal_from_consumed:DuplicateMethodCall:calls 'consumed_event.data' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#build_signal_from_consumed:FeatureEnvy:refers to 'consumed_event' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#cancel_requested?:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#consume_signal_event:DuplicateMethodCall:calls 'sig_evt.data' 5 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#consume_signal_event:FeatureEnvy:refers to 'sig_evt' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#decode_activity_outcome:DuplicateMethodCall:calls 'outcome.data' 4 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#default_activity_queue:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#fail_workflow:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#find_unconsumed_signal:FeatureEnvy:refers to 'evt' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#handle_unexpected_wait_event:FeatureEnvy:refers to 'event' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#index_event:FeatureEnvy:refers to 'event' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#index_history:ControlParameter:is controlled by argument 'fallback_time'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#initialize:BooleanParameter:has boolean parameter 'read_only'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#initialize:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#normalize_signal_names!:FeatureEnvy:refers to 'name' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#replay_activity:DuplicateMethodCall:calls 'event.seq' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#resolve_activity_queue:ControlParameter:is controlled by argument 'queue'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#resolve_activity_queue:FeatureEnvy:refers to 'value' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#resolve_retry_policy:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#resolve_timeouts:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#schedule_new_activity:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#uuid:FeatureEnvy:refers to 'bytes' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#uuid:FeatureEnvy:refers to 'hex' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#validate_activity_schema!:FeatureEnvy:refers to 'result' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#validate_duration!:FeatureEnvy:refers to 'value' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#validate_json!:FeatureEnvy:refers to 'result' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context#wait_for_any:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:DataClump:takes parameters ['event', 'signal_names'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:DataClump:takes parameters ['input', 'key'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:InstanceVariableAssumption:assumes too much for instance variable '@activity_outcomes'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:InstanceVariableAssumption:assumes too much for instance variable '@cancel_event'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:InstanceVariableAssumption:assumes too much for instance variable '@command_events'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:InstanceVariableAssumption:assumes too much for instance variable '@current_time'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:InstanceVariableAssumption:assumes too much for instance variable '@signals'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:InstanceVariableAssumption:assumes too much for instance variable '@signals_by_seq'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:InstanceVariableAssumption:assumes too much for instance variable '@timer_outcomes'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:InstanceVariableAssumption:assumes too much for instance variable '@waiting'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'advance_command_cursor!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'assert_event_type!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'assert_replay_complete!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'current!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'deliver_cancel_if_requested!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'normalize_signal_names!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'pause_for_read_only!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'resolve_activity_for_call!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'validate_activity_schema!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'validate_duration!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'validate_json!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:MissingSafeMethod:has missing safe method 'wait_yield!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:RepeatedConditional:tests '!shielded? && cancel_requested?' at least 4 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:RepeatedConditional:tests '@read_only' at least 6 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:RepeatedConditional:tests 'event' at least 4 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:RepeatedConditional:tests 'original' at least 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:RepeatedConditional:tests 'result.failure?' at least 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:TooManyInstanceVariables:has at least 21 instance variables": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/context.rb:Mankai::Workflows::Engine::Context:TooManyMethods:has at least 56 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/dispatcher.rb:Mankai::Workflows::Engine::Dispatcher#enqueue_activity_task:FeatureEnvy:refers to 'options' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/dispatcher.rb:Mankai::Workflows::Engine::Dispatcher#enqueue_activity_task:LongParameterList:has 8 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/dispatcher.rb:Mankai::Workflows::Engine::Dispatcher#enqueue_timer:BooleanParameter:has boolean parameter 'execution_timeout'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/dispatcher.rb:Mankai::Workflows::Engine::Dispatcher#enqueue_workflow_task:ControlParameter:is controlled by argument 'queue'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/dispatcher.rb:Mankai::Workflows::Engine::Dispatcher#enqueue_workflow_task:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/dispatcher.rb:Mankai::Workflows::Engine::Dispatcher:DataClump:takes parameters ['at', 'run_id', 'seq', 'workflow_id'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/dispatcher.rb:Mankai::Workflows::Engine::Dispatcher:DataClump:takes parameters ['at', 'run_id', 'workflow_id'] to 4 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/dispatcher.rb:Mankai::Workflows::Engine::Dispatcher:MissingSafeMethod:has missing safe method 'enqueue!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/events.rb:Mankai::Workflows::Engine::Events:TooManyConstants:has 18 constants": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#append_activity_scheduled_event:FeatureEnvy:refers to 'command' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#apply_cancel_activity:DuplicateMethodCall:calls 'open_run.run_id' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#apply_cancel_timer:FeatureEnvy:refers to 'command' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#apply_schedule_activity:DuplicateMethodCall:calls 'event.seq' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#apply_schedule_activity:FeatureEnvy:refers to 'command' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#apply_schedule_timer:DuplicateMethodCall:calls 'command.fire_at' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#apply_schedule_timer:DuplicateMethodCall:calls 'open_run.run_id' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#apply_schedule_timer:FeatureEnvy:refers to 'command' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#apply_schedule_timer:FeatureEnvy:refers to 'open_run' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#apply_terminal_command:DuplicateMethodCall:calls 'open_run.run_id' 6 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#apply_terminal_command:DuplicateMethodCall:calls 'schedule_close_notifications(previous: open_run, updated: updated)' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#cancel:NestedIterators:contains iterators nested 2 deep": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#cancel:TooManyStatements:has approx 14 statements": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#close_payload:FeatureEnvy:refers to 'run' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#collect_scheduled_activity_seqs:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#compute_deadline:FeatureEnvy:refers to 'timeout' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#compute_deadline:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#create_and_enqueue_run:BooleanParameter:has boolean parameter 'enqueue_initial_task'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#create_and_enqueue_run:ControlParameter:is controlled by argument 'queue'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#create_and_enqueue_run:LongParameterList:has 9 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#create_and_enqueue_run:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#create_and_enqueue_run:TooManyStatements:has approx 13 statements": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#enqueue_task_for_run:FeatureEnvy:refers to 'open_run' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#execute_activity_attempt:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#fire_durable_timer:DuplicateMethodCall:calls 'open_run.run_id' 4 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#fire_timer:BooleanParameter:has boolean parameter 'execution_timeout'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#fire_timer:ControlParameter:is controlled by argument 'execution_timeout'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#fire_timer:ControlParameter:is controlled by argument 'run_id'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#initialize:BooleanParameter:has boolean parameter 'guard_calls'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#initialize:LongParameterList:has 13 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#maybe_schedule_history_large_warning:DuplicateMethodCall:calls 'run.run_id' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#process_workflow_task:DuplicateMethodCall:calls 'outcome.commands' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#resolve_list_cursor:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#resolve_workflow_id:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#run_payload:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#run_workflow_task:ControlParameter:is controlled by argument 'run_id'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#run_workflow_task:NestedIterators:contains iterators nested 2 deep": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#schedule_close_notifications:DuplicateMethodCall:calls 'updated.status' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#schedule_initial_activity_watchdog:FeatureEnvy:refers to 'record' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#schedule_new_run_jobs:ControlParameter:is controlled by argument 'enqueue_initial_task'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#signal_with_start:LongParameterList:has 7 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#start:LongParameterList:has 7 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#terminal?:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor#validate_list_limit!:FeatureEnvy:refers to 'limit' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:DataClump:takes parameters ['command', 'now', 'open_run'] to 7 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:DataClump:takes parameters ['command', 'open_run'] to 8 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:DataClump:takes parameters ['execution_timeout', 'input', 'queue', 'type', 'workflow_id'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:DataClump:takes parameters ['execution_timeout', 'workflow_id'] to 4 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:DataClump:takes parameters ['input', 'type', 'workflow_id'] to 4 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:DataClump:takes parameters ['input', 'workflow_id'] to 6 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:DataClump:takes parameters ['now', 'open_run'] to 15 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:DataClump:takes parameters ['run_id', 'seq', 'workflow_id'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:DataClump:takes parameters ['run_id', 'seq'] to 4 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:DataClump:takes parameters ['run_id', 'workflow_id'] to 5 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:MissingSafeMethod:has missing safe method 'validate_list_limit!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:RepeatedConditional:tests 'deadline' at least 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:RepeatedConditional:tests 'open_run' at least 4 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:RepeatedConditional:tests 'wf_id_result.failure?' at least 9 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:RepeatedConditional:tests 'workflow_result.failure?' at least 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:TooManyInstanceVariables:has at least 15 instance variables": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/executor.rb:Mankai::Workflows::Engine::Executor:TooManyMethods:has at least 56 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/fiber_scheduler.rb:Mankai::Workflows::Engine::FiberScheduler#wait_until_deadline:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#call:BooleanParameter:has boolean parameter 'read_only'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#call:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#call:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#execute_workflow_body:ControlParameter:is controlled by argument 'read_only'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#initialize:BooleanParameter:has boolean parameter 'guard_calls'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#invoke_query_handler:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#invoke_run:FeatureEnvy:refers to 'instance' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#query:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#record_completion:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#record_workflow_exception:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#run_in_fiber:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#symbolize_top_level_keys:UncommunicativeVariableName:has the variable name 'k'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#symbolize_top_level_keys:UncommunicativeVariableName:has the variable name 'v'": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#symbolize_top_level_keys:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer#with_fiber_scheduler:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer:DataClump:takes parameters ['context', 'input', 'instance', 'read_only'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/engine/replayer.rb:Mankai::Workflows::Engine::Replayer:DataClump:takes parameters ['input', 'instance'] to 4 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/errors.rb:Mankai::Workflows::ActivityFailedError#initialize:ControlParameter:is controlled by argument 'message'": 1
+"gems/mankai-workflows/lib/mankai/workflows/history_event.rb:Mankai::Workflows::HistoryEvent#initialize:ControlParameter:is controlled by argument 'data'": 1
+"gems/mankai-workflows/lib/mankai/workflows/history_event.rb:Mankai::Workflows::HistoryEvent#normalize_time:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/history_event.rb:Mankai::Workflows::HistoryEvent#normalize_time:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/history_event.rb:Mankai::Workflows::HistoryEvent#parse_time:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/ids.rb:Mankai::Workflows::IDs#deterministic_ulid:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/ids.rb:Mankai::Workflows::IDs#generate_run_id:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/ids.rb:Mankai::Workflows::IDs#monotonic_prefixed_id:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/ids.rb:Mankai::Workflows::IDs#utf8_compatible?:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/ids.rb:Mankai::Workflows::IDs#validate_run_id:DuplicateMethodCall:calls 'Failure(:invalid_run_id)' 4 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/ids.rb:Mankai::Workflows::IDs#validate_workflow_id:DuplicateMethodCall:calls 'Failure(:invalid_workflow_id)' 4 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/ids.rb:Mankai::Workflows::IDs:DataClump:takes parameters ['random', 'time'] to 4 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/ids.rb:Mankai::Workflows::IDs:TooManyInstanceVariables:has at least 8 instance variables": 1
+"gems/mankai-workflows/lib/mankai/workflows/instrumenter.rb:Mankai::Workflows::Instrumenter#publish:ControlParameter:is controlled by argument 'payload'": 1
+"gems/mankai-workflows/lib/mankai/workflows/instrumenter.rb:Mankai::Workflows::Instrumenter:RepeatedConditional:tests '@notifications' at least 4 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/jobs/activity_task.rb:Mankai::Workflows::Jobs::ActivityTask#call:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/jobs/cleanup.rb:Mankai::Workflows::Jobs::Cleanup#call:ControlParameter:is controlled by argument 'batch_size'": 1
+"gems/mankai-workflows/lib/mankai/workflows/jobs/timer_fired.rb:Mankai::Workflows::Jobs::TimerFired#call:BooleanParameter:has boolean parameter 'execution_timeout'": 1
+"gems/mankai-workflows/lib/mankai/workflows/logging.rb:Mankai::Workflows::Logging#format_plain:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/logging.rb:Mankai::Workflows::Logging#structured?:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/logging.rb:Mankai::Workflows::Logging#with_tag:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/logging.rb:Mankai::Workflows::Logging:DataClump:takes parameters ['details', 'logger', 'message'] to 5 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/problem.rb:Mankai::Workflows::Problem#freeze_optional_string:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/problem.rb:Mankai::Workflows::Problem#freeze_optional_string:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/problem.rb:Mankai::Workflows::Problem#from_exception:ControlParameter:is controlled by argument 'title'": 1
+"gems/mankai-workflows/lib/mankai/workflows/problem.rb:Mankai::Workflows::Problem#from_h:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/problem.rb:Mankai::Workflows::Problem#initialize:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/problem.rb:Mankai::Workflows::Problem#safe_utf8:UncommunicativeMethodName:has the name 'safe_utf8'": 1
+"gems/mankai-workflows/lib/mankai/workflows/problem.rb:Mankai::Workflows::Problem#to_h:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/problem.rb:Mankai::Workflows::Problem:DataClump:takes parameters ['detail', 'details', 'instance', 'title'] to 8 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#build_slice_resolver:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#build_store!:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#build_store!:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#configured_library_jobs:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#detect_slice_prefix:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#find_provider:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#find_provider:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#library_job_mapped?:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#library_job_mapped?:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#parent_container:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#resolve_guard_calls:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#resolve_guard_calls:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#resolve_slice_safely:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#validate_clock!:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#validate_custom_store!:FeatureEnvy:refers to 'missing' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#validate_guard_calls!:FeatureEnvy:refers to 'value' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#validate_guard_calls!:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#validate_non_empty_string!:FeatureEnvy:refers to 'value' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#validate_optional_key!:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#validate_positive_integer!:FeatureEnvy:refers to 'value' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#validate_retention!:FeatureEnvy:refers to 'value' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#verify_sql_backend_modes!:FeatureEnvy:refers to 'jobs_backend' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource#verify_sql_backend_modes!:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:DataClump:takes parameters ['name', 'value'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:InstanceVariableAssumption:assumes too much for instance variable '@instrumenter'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'build_sql_store!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'build_store!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'reset_memoized!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'resolve_jobs_collaborators!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'resolve_jobs_component!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'validate_clock!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'validate_custom_store!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'validate_guard_calls!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'validate_history_limits!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'validate_non_empty_string!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'validate_optional_key!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'validate_positive_integer!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'validate_retention!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'validate_scalar_settings!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'validate_task_priority!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'verify_library_jobs!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:MissingSafeMethod:has missing safe method 'verify_sql_backend_modes!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/provider_source.rb:Mankai::Workflows::ProviderSource:TooManyMethods:has at least 33 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry#build_workflows_map!:ControlParameter:is controlled by argument 'validate_keys'": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry#initialize:BooleanParameter:has boolean parameter 'validate_keys'": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry#initialize:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry#key_registered?:FeatureEnvy:refers to 'container' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry#key_registered?:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry#qualify_activity_key:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry#qualify_workflow_type:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry#resolve_activity:DuplicateMethodCall:calls 'key.inspect' 4 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry#valid_non_empty_string?:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry#validate_slice_prefix!:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry:MissingSafeMethod:has missing safe method 'build_workflows_map!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry:MissingSafeMethod:has missing safe method 'normalize_workflow_entry!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry:MissingSafeMethod:has missing safe method 'validate_namespace!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry:MissingSafeMethod:has missing safe method 'validate_slice_prefix!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry:MissingSafeMethod:has missing safe method 'verify_workflow_key!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry:RepeatedConditional:tests 'target_container && key_registered?(target_container, local_key)' at least 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/registry.rb:Mankai::Workflows::Registry:TooManyMethods:has at least 17 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#coerce:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#initialize:LongParameterList:has 9 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#initialize:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#matches_any?:FeatureEnvy:refers to 'error_type' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#matches_any?:FeatureEnvy:refers to 'matchers' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#normalize_deserialized_options!:DuplicateMethodCall:calls 'kwargs[:jitter]' 4 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#optional_positive_real!:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#real_number?:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#resolve_ancestors:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#retry?:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#validate_backoff!:FeatureEnvy:refers to 'value' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#validate_jitter!:FeatureEnvy:refers to 'value' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#validate_jitter!:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#validate_matchers!:DuplicateMethodCall:calls 'entry.name' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#validate_matchers!:FeatureEnvy:refers to 'entry' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#validate_max_attempts!:FeatureEnvy:refers to 'value' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#validate_non_negative_real!:FeatureEnvy:refers to 'value' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy#validate_positive_real!:FeatureEnvy:refers to 'value' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy:DataClump:takes parameters ['error_ancestors', 'error_class'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy:DataClump:takes parameters ['name', 'value'] to 4 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy:MissingSafeMethod:has missing safe method 'normalize_deserialized_options!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy:MissingSafeMethod:has missing safe method 'optional_positive_real!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy:MissingSafeMethod:has missing safe method 'validate_backoff!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy:MissingSafeMethod:has missing safe method 'validate_jitter!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy:MissingSafeMethod:has missing safe method 'validate_matchers!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy:MissingSafeMethod:has missing safe method 'validate_max_attempts!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy:MissingSafeMethod:has missing safe method 'validate_non_negative_real!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy:MissingSafeMethod:has missing safe method 'validate_positive_real!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/retry_policy.rb:Mankai::Workflows::RetryPolicy:TooManyMethods:has at least 21 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/run_description.rb:Mankai::Workflows::RunDescription#initialize:LongParameterList:has 16 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/run_description.rb:Mankai::Workflows::RunDescription#normalize_utc:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/run_description.rb:Mankai::Workflows::RunDescription#normalize_utc:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/signal.rb:Mankai::Workflows::Signal#initialize:FeatureEnvy:refers to 'received_at' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/status.rb:Mankai::Workflows::Status:TooManyConstants:has 11 constants": 1
+"gems/mankai-workflows/lib/mankai/workflows/store.rb:Mankai::Workflows::Store#self.missing_methods:ManualDispatch:manually dispatches method call": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#apply_run_updates:FeatureEnvy:refers to 'updates' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#apply_run_updates:LongParameterList:has 7 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#build_history_event:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#build_new_run:LongParameterList:has 7 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#build_new_run:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#cancel_active_timers_unlocked:FeatureEnvy:refers to 'bucket' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#cancel_pending_activities_unlocked:FeatureEnvy:refers to 'bucket' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#claim_activity_attempt:ControlParameter:is controlled by argument 'attempt'": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#complete_activity_attempt:ControlParameter:is controlled by argument 'attempt'": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#create_activity:LongParameterList:has 7 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#create_run:LongParameterList:has 9 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#fail_activity_attempt:ControlParameter:is controlled by argument 'attempt'": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#fail_activity_attempt:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#matches_run_filter?:ControlParameter:is controlled by argument 'status'": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#matches_run_filter?:ControlParameter:is controlled by argument 'type'": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#matches_run_filter?:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#normalize_utc:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#normalize_utc:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#persist_new_run:DuplicateMethodCall:calls 'run.run_id' 6 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#persist_new_run:DuplicateMethodCall:calls 'run.workflow_id' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#persist_new_run:FeatureEnvy:refers to 'run' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#reschedule_activity_attempt:ControlParameter:is controlled by argument 'attempt'": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#reschedule_activity_attempt:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#run_after_commit:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#transaction:TooManyStatements:has approx 13 statements": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#update_run:LongParameterList:has 7 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory#update_run:TooManyStatements:has approx 13 statements": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory:DataClump:takes parameters ['attempt', 'run_id', 'seq'] to 4 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory:DataClump:takes parameters ['closed_at', 'run_id'] to 5 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory:DataClump:takes parameters ['closed_at', 'status'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory:DataClump:takes parameters ['queue', 'run_id'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory:DataClump:takes parameters ['run_id', 'seq'] to 11 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory:DataClump:takes parameters ['run_id', 'started_at'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory:DataClump:takes parameters ['run_id', 'workflow_id'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory:RepeatedConditional:tests 'bucket' at least 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory:RepeatedConditional:tests 'tx' at least 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory:TooManyInstanceVariables:has at least 8 instance variables": 1
+"gems/mankai-workflows/lib/mankai/workflows/stores/memory.rb:Mankai::Workflows::Stores::Memory:TooManyMethods:has at least 46 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing.rb:Mankai::Workflows::Testing#self.replay:BooleanParameter:has boolean parameter 'guard_calls'": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/environment.rb:Mankai::Workflows::Testing::Environment#advance_time:FeatureEnvy:refers to 'seconds' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/environment.rb:Mankai::Workflows::Testing::Environment#execute_job:DuplicateMethodCall:calls 'args[:run_id]' 4 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/environment.rb:Mankai::Workflows::Testing::Environment#execute_job:DuplicateMethodCall:calls 'args[:seq]' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/environment.rb:Mankai::Workflows::Testing::Environment#execute_job:DuplicateMethodCall:calls 'args[:workflow_id]' 4 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/environment.rb:Mankai::Workflows::Testing::Environment#execute_job:FeatureEnvy:refers to 'args' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/environment.rb:Mankai::Workflows::Testing::Environment#initialize:BooleanParameter:has boolean parameter 'guard_calls'": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/environment.rb:Mankai::Workflows::Testing::Environment#initialize:ControlParameter:is controlled by argument 'store'": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/environment.rb:Mankai::Workflows::Testing::Environment#initialize:LongParameterList:has 11 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/environment.rb:Mankai::Workflows::Testing::Environment#next_scheduled_job_up_to:FeatureEnvy:refers to 'job' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/environment.rb:Mankai::Workflows::Testing::Environment:MissingSafeMethod:has missing safe method 'drain!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/environment.rb:Mankai::Workflows::Testing::Environment:RepeatedConditional:tests 'result.success?' at least 5 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/environment.rb:Mankai::Workflows::Testing::Environment:TooManyInstanceVariables:has at least 13 instance variables": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/environment.rb:Mankai::Workflows::Testing::Environment:TooManyMethods:has at least 21 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/matchers.rb:Mankai::Workflows::Testing::Matchers#assert_replayable_by:BooleanParameter:has boolean parameter 'guard_calls'": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/matchers.rb:Mankai::Workflows::Testing::Matchers#assert_replayable_by:ControlParameter:is controlled by argument 'message'": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/matchers.rb:Mankai::Workflows::Testing::Matchers#be_replayable_by:BooleanParameter:has boolean parameter 'guard_calls'": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/matchers.rb:Mankai::Workflows::Testing::Matchers#be_replayable_by:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/matchers.rb:Mankai::Workflows::Testing::Matchers::ReplayMatcher#initialize:BooleanParameter:has boolean parameter 'guard_calls'": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/replay.rb:Mankai::Workflows::Testing::Replay#call:BooleanParameter:has boolean parameter 'guard_calls'": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/store_contract.rb:Mankai::Workflows::Testing::StoreContract#close_contract_run:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/store_contract.rb:Mankai::Workflows::Testing::StoreContract#create_contract_run:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/store_contract.rb:Mankai::Workflows::Testing::StoreContract#test_activity_fencing:DuplicateMethodCall:calls 'run.run_id' 4 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/store_contract.rb:Mankai::Workflows::Testing::StoreContract#test_activity_fencing:UncommunicativeVariableName:has the variable name 't0'": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/store_contract.rb:Mankai::Workflows::Testing::StoreContract#test_create_run_enforces_open_run_uniqueness_and_id_reuse:DuplicateMethodCall:calls 'run.run_id' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/store_contract.rb:Mankai::Workflows::Testing::StoreContract#test_create_run_enforces_open_run_uniqueness_and_id_reuse:UncommunicativeVariableName:has the variable name 't0'": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/store_contract.rb:Mankai::Workflows::Testing::StoreContract#test_delete_expired_closed_runs_preserves_open_runs:UncommunicativeVariableName:has the variable name 't0'": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/store_contract.rb:Mankai::Workflows::Testing::StoreContract#test_timer_cancellation:DuplicateMethodCall:calls 'run.run_id' 3 times": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/store_contract.rb:Mankai::Workflows::Testing::StoreContract#test_timer_cancellation:UncommunicativeVariableName:has the variable name 't0'": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/store_contract.rb:Mankai::Workflows::Testing::StoreContract#test_transaction_rollback_and_after_commit:TooManyStatements:has approx 16 statements": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/store_contract.rb:Mankai::Workflows::Testing::StoreContract#test_transaction_rollback_and_after_commit:UncommunicativeVariableName:has the variable name 't0'": 1
+"gems/mankai-workflows/lib/mankai/workflows/testing/store_examples.rb:start_run:LongParameterList:has 9 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/timeouts.rb:Mankai::Workflows::Timeouts#any?:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/timeouts.rb:Mankai::Workflows::Timeouts#coerce:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/timeouts.rb:Mankai::Workflows::Timeouts#validate_timeout!:FeatureEnvy:refers to 'value' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/timeouts.rb:Mankai::Workflows::Timeouts#validate_timeout!:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/timeouts.rb:Mankai::Workflows::Timeouts:MissingSafeMethod:has missing safe method 'validate_timeout!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/values.rb:Mankai::Workflows::Values#check:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/values.rb:Mankai::Workflows::Values#deep_dup:UncommunicativeVariableName:has the variable name 'k'": 1
+"gems/mankai-workflows/lib/mankai/workflows/values.rb:Mankai::Workflows::Values#deep_dup:UncommunicativeVariableName:has the variable name 'v'": 1
+"gems/mankai-workflows/lib/mankai/workflows/values.rb:Mankai::Workflows::Values#deep_freeze:UncommunicativeVariableName:has the variable name 'k'": 1
+"gems/mankai-workflows/lib/mankai/workflows/values.rb:Mankai::Workflows::Values#deep_freeze:UncommunicativeVariableName:has the variable name 'v'": 1
+"gems/mankai-workflows/lib/mankai/workflows/values.rb:Mankai::Workflows::Values#load:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/values.rb:Mankai::Workflows::Values:DataClump:takes parameters ['ancestors', 'depth', 'path'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/values.rb:Mankai::Workflows::Values:DataClump:takes parameters ['path', 'value'] to 3 methods": 1
+"gems/mankai-workflows/lib/mankai/workflows/workflow.rb:Mankai::Workflows::Workflow#activity:LongParameterList:has 8 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/workflow.rb:Mankai::Workflows::Workflow#current_context!:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/workflow.rb:Mankai::Workflows::Workflow#extract_activity_problem:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/workflow.rb:Mankai::Workflows::Workflow#fail_workflow:LongParameterList:has 6 parameters": 1
+"gems/mankai-workflows/lib/mankai/workflows/workflow.rb:Mankai::Workflows::Workflow#merge_activity_timeouts:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/workflow.rb:Mankai::Workflows::Workflow#merge_activity_timeouts:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/workflow.rb:Mankai::Workflows::Workflow::ClassMethods#coerce_name:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/workflow.rb:Mankai::Workflows::Workflow::ClassMethods#declared_query?:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/workflow.rb:Mankai::Workflows::Workflow::ClassMethods#declared_signal?:NilCheck:performs a nil-check": 1
+"gems/mankai-workflows/lib/mankai/workflows/workflow.rb:Mankai::Workflows::Workflow::ClassMethods#normalize_value:UtilityFunction:doesn't depend on instance state (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/workflow.rb:Mankai::Workflows::Workflow::ClassMethods#validate_hash_with_schema:FeatureEnvy:refers to 'schema_result' more than self (maybe move it to another class?)": 1
+"gems/mankai-workflows/lib/mankai/workflows/workflow.rb:Mankai::Workflows::Workflow:MissingSafeMethod:has missing safe method 'current_context!'": 1
+"gems/mankai-workflows/lib/mankai/workflows/workflow.rb:Mankai::Workflows::Workflow:TooManyMethods:has at least 18 methods": 1

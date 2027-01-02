@@ -45,6 +45,21 @@ Push messages from the server to the browser. To learn how WebSockets work first
 For every WebSockets setting, see the [`mankai-sockets` reference](../reference/sockets/index.md)
 and the [`mankai-sockets-sql` reference](../reference/sockets-sql/index.md).
 
+## Workflows
+
+Orchestrate durable multi-step flows with activities, timers, signals, and queries. To learn how
+replay works first, see [How workflows work](../explanation/workflows.md).
+
+- [Define and start workflows](workflows/define.md)
+- [Write activities and retries](workflows/activities.md)
+- [Use signals and queries](workflows/signals-and-queries.md)
+- [Keep workflows deterministic](workflows/determinism-and-versioning.md)
+- [Test workflows and replay histories](workflows/testing.md)
+- [Operate and monitor workflows](workflows/operations.md)
+
+For every workflows setting, see the [`mankai-workflows` reference](../reference/workflows/index.md)
+and the [`mankai-workflows-sql` reference](../reference/workflows-sql/index.md).
+
 ## Production
 
 Run your app with Mankai in production, and fix common errors.

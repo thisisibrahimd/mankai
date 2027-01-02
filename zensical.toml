@@ -1,6 +1,6 @@
 [project]
 site_name = "Mankai"
-site_description = "Background jobs, caching, and WebSockets for Hanami apps."
+site_description = "Background jobs, caching, WebSockets, and durable workflows for Hanami apps."
 site_url = "https://mankai.dev/"
 repo_url = "https://github.com/thisisibrahimd/mankai"
 repo_name = "thisisibrahimd/mankai"
@@ -14,6 +14,7 @@ nav = [
     { "Run your first background job" = "get-started/tutorials/first-job.md" },
     { "Cache your first view fragment" = "get-started/tutorials/first-cache.md" },
     { "Add your first WebSocket channel" = "get-started/tutorials/first-websocket.md" },
+    { "Run your first workflow" = "get-started/tutorials/first-workflow.md" },
   ] },
   { "Guides" = [
     { "Overview" = "guides/index.md" },
@@ -37,6 +38,14 @@ nav = [
       { "Broadcast across processes" = "guides/sockets/sql-backend.md" },
       { "Run and test WebSockets" = "guides/sockets/operations.md" },
     ] },
+    { "Workflows" = [
+      { "Define and start workflows" = "guides/workflows/define.md" },
+      { "Write activities and retries" = "guides/workflows/activities.md" },
+      { "Use signals and queries" = "guides/workflows/signals-and-queries.md" },
+      { "Keep workflows deterministic" = "guides/workflows/determinism-and-versioning.md" },
+      { "Test workflows and replay histories" = "guides/workflows/testing.md" },
+      { "Operate and monitor workflows" = "guides/workflows/operations.md" },
+    ] },
     { "Production" = [
       { "Deploy to production" = "guides/production/deploy.md" },
       { "Troubleshoot" = "guides/production/troubleshooting.md" },
@@ -50,6 +59,8 @@ nav = [
     { "mankai-cache-sql" = "reference/cache-sql/index.md" },
     { "mankai-sockets" = "reference/sockets/index.md" },
     { "mankai-sockets-sql" = "reference/sockets-sql/index.md" },
+    { "mankai-workflows" = "reference/workflows/index.md" },
+    { "mankai-workflows-sql" = "reference/workflows-sql/index.md" },
     { "Compatibility" = "reference/compatibility.md" },
   ] },
   { "Explanation" = [
@@ -58,6 +69,7 @@ nav = [
     { "How jobs work" = "explanation/jobs.md" },
     { "How the cache works" = "explanation/cache.md" },
     { "How WebSockets work" = "explanation/websockets.md" },
+    { "How workflows work" = "explanation/workflows.md" },
     { "Design principles" = "explanation/principles.md" },
   ] },
   { "Contributing" = [

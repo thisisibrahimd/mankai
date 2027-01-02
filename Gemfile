@@ -9,6 +9,8 @@ gem "mankai-cache", path: "gems/mankai-cache"
 gem "mankai-cache-sql", path: "gems/mankai-cache-sql"
 gem "mankai-sockets", path: "gems/mankai-sockets"
 gem "mankai-sockets-sql", path: "gems/mankai-sockets-sql"
+gem "mankai-workflows", path: "gems/mankai-workflows"
+gem "mankai-workflows-sql", path: "gems/mankai-workflows-sql"
 
 group :development, :test do
   gem "puma", ">= 7.1" # real-socket integration specs

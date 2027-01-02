@@ -1,0 +1,3 @@
+kind: Added
+body: Add Sequel SQL persistence store, editable migration installer, and Hanami diagnostics for mankai-workflows
+time: 2027-01-02T13:02:37.725217662Z

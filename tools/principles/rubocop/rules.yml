@@ -137,6 +137,7 @@ Mankai/NoHanamiInCore:
     - "gems/*/lib/mankai/cache.rb"
     - "gems/*/lib/mankai/jobs.rb"
     - "gems/*/lib/mankai/sockets.rb"
+    - "gems/*/lib/mankai/workflows.rb"
 
 Mankai/ExactLoadErrorGuard:
   Enabled: true
