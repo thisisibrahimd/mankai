@@ -1,0 +1,3 @@
+kind: Fixed
+body: Validate `threads` and `shutdown_timeout` in `Mankai::Jobs::Backends::Async#initialize`, reset `@unique` and check `forked?` in `#stats`/`#close` after fork, make lazy worker startup retry-safe with rollback, and stop starting queued ready jobs once `#close` is called.
+time: 2027-01-02T05:12:00.000000000Z

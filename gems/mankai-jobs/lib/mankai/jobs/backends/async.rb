@@ -34,6 +34,8 @@ module Mankai
           runner:, clock: -> { Time.now.utc }, logger: nil, threads: 3, shutdown_timeout: 5, hung_after: 3600,
           hung_grace: 60
         )
+          validate_threads!(threads)
+          validate_shutdown_timeout!(shutdown_timeout)
           @runner = runner
           @clock = clock
           @logger = logger
@@ -59,17 +61,24 @@ module Mankai
         # @api public
         # @since 0.1.0
         def push(envelope)
-          @mutex.synchronize do
+          unique = @mutex.synchronize do
             reset_after_fork if forked?
             raise Error, "the async backend is closed" if @stopping
+
+            @unique
           end
 
-          duplicate = @unique.acquire(envelope)
+          duplicate = unique.acquire(envelope)
           return duplicate if duplicate
 
-          closed = enqueue(envelope)
+          begin
+            closed = enqueue(envelope)
+          rescue StandardError
+            unique.release(envelope, :failed)
+            raise
+          end
           if closed
-            @unique.release(envelope, :failed)
+            unique.release(envelope, :failed)
             raise Error, "the async backend is closed"
           end
 
@@ -81,7 +90,10 @@ module Mankai
         # @api public
         # @since 0.1.0
         def stats
-          @mutex.synchronize { {ready: @ready.size, scheduled: @scheduled.size, running: @running, pending: @pending} }
+          @mutex.synchronize do
+            reset_after_fork if forked?
+            {ready: @ready.size, scheduled: @scheduled.size, running: @running, pending: @pending}
+          end
         end
 
         # Waits until no job is waiting or running (handy in scripts and tests).
@@ -102,7 +114,8 @@ module Mankai
         # @api public
         # @since 0.1.0
         def close
-          workers, scheduler, monitor, started = stop_state
+          workers, scheduler, monitor, started, dropped, unique = stop_state
+          dropped.each { |envelope| unique.release(envelope, :failed) }
           return unless started
 
           deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @shutdown_timeout
@@ -113,6 +126,22 @@ module Mankai
         end
 
         private
+
+        # @api private
+        # @since 0.3.0
+        def validate_threads!(value)
+          return if value.is_a?(Integer) && value >= 1
+
+          raise ConfigurationError, "threads must be a positive Integer, got #{value.inspect}"
+        end
+
+        # @api private
+        # @since 0.3.0
+        def validate_shutdown_timeout!(value)
+          return if value.is_a?(Numeric) && !value.is_a?(Complex) && value.to_f.finite? && value >= 0
+
+          raise ConfigurationError, "shutdown_timeout must be a non-negative finite number, got #{value.inspect}"
+        end
 
         # @api private
         # @since 0.2.0
@@ -129,11 +158,14 @@ module Mankai
         # @api private
         # @since 0.2.0
         def enqueue(envelope)
-          @mutex.synchronize do
+          rollback = nil
+          closed = @mutex.synchronize do
             reset_after_fork if forked?
-            return true if @stopping
+            next true if @stopping
 
-            ensure_started
+            rollback = start_if_needed
+            next false if rollback
+
             @pending += 1
             if envelope.due?(@clock.call)
               @ready << envelope
@@ -144,18 +176,41 @@ module Mankai
             end
             false
           end
+          if rollback
+            cleanup_failed_start(*rollback[:resources])
+            raise rollback[:error]
+          end
+          closed
         end
 
         # @api private
         # @since 0.2.0
         def stop_state
           @mutex.synchronize do
+            reset_after_fork if forked?
             @stopping = true
-            @wakeup.signal
+            @wakeup.broadcast
             @ready.close
+            dropped = @scheduled.dup
+            @scheduled.clear
+            drain_ready(@ready, dropped)
+            @pending -= dropped.size
             started = @started && @pid == Process.pid
-            [@workers.dup, @scheduler, @monitor, started]
+            [@workers.dup, @scheduler, @monitor, started, dropped, @unique]
           end
+        end
+
+        # @api private
+        # @since 0.3.0
+        def drain_ready(ready, dropped)
+          loop do
+            envelope = ready.pop(true)
+            break if envelope.nil?
+
+            dropped << envelope
+          end
+        rescue ThreadError
+          nil
         end
 
         # @api private
@@ -184,67 +239,125 @@ module Mankai
           @workers = []
           @scheduler = nil
           @monitor = build_monitor
+          @unique = Unique::Locks.new(clock: @clock)
         end
 
         # @api private
-        # @since 0.2.0
-        def ensure_started
-          return if @started
+        # @since 0.3.0
+        def start_if_needed
+          return nil if @started
 
+          ready = @ready
+          unique = @unique
+          monitor = @monitor
+          workers = []
+          scheduler = nil
+          @threads.times { |index| workers << spawn_worker(index, ready, unique, monitor) }
+          scheduler = spawn_scheduler(ready)
+          monitor.start
+          @workers = workers
+          @scheduler = scheduler
           @pid = Process.pid
           @started = true
-          ready = @ready
-          @workers = Array.new(@threads) { |index| spawn_worker(index, ready) }
-          @scheduler = spawn_scheduler(ready)
-          @monitor.start
+          nil
+        rescue StandardError => exception
+          reset_failed_start(ready)
+          {error: exception, resources: [workers, scheduler, monitor]}
+        end
+
+        # @api private
+        # @since 0.3.0
+        def reset_failed_start(ready)
+          ready.close
+          @ready = Thread::Queue.new
+          @wakeup.broadcast
+          @workers = []
+          @scheduler = nil
+          @monitor = build_monitor
+          @pid = nil
+          @started = false
+        end
+
+        # @api private
+        # @since 0.3.0
+        def cleanup_failed_start(workers, scheduler, monitor)
+          workers.each { |thread| thread.join(0.2) || thread.kill }
+          scheduler&.then { |thread| thread.join(0.2) || thread.kill }
+          monitor.stop
+        rescue StandardError
+          nil
         end
 
         # @api private
         # @since 0.1.0
-        def spawn_worker(index, ready)
+        def spawn_worker(index, ready, unique, monitor)
           Thread.new do
             Thread.current.name = "mankai-jobs-async-#{index}"
             while (envelope = ready.pop)
-              @mutex.synchronize { @running += 1 }
-              begin
-                perform(envelope)
-              ensure
-                @mutex.synchronize do
-                  @running -= 1
-                  @pending -= 1
-                end
-              end
+              run_or_drop(envelope, unique, monitor)
+            end
+          end
+        end
+
+        # @api private
+        # @since 0.3.0
+        def run_or_drop(envelope, unique, monitor)
+          should_run = @mutex.synchronize do
+            if @stopping
+              @pending -= 1
+              false
+            else
+              @running += 1
+              true
+            end
+          end
+          unless should_run
+            unique.release(envelope, :failed)
+            return
+          end
+
+          begin
+            perform(envelope, unique, monitor)
+          ensure
+            @mutex.synchronize do
+              @running -= 1
+              @pending -= 1
             end
           end
         end
 
         # @api private
         # @since 0.1.0
-        def perform(envelope)
-          outcome = @runner.call(envelope, interrupted: -> { stopping? }, monitor: @monitor)
+        def perform(envelope, unique, monitor)
+          settled = false
+          outcome = @runner.call(envelope, interrupted: -> { stopping? }, monitor: monitor)
           # A retry after close never runs.
           closing = stopping?
-          @unique.finish(envelope, outcome, retries: !closing)
+          unique.finish(envelope, outcome, retries: !closing)
+          settled = true
           return unless outcome.retry?
           return log_dropped_retry(envelope) if closing
 
-          retry_envelope(envelope, outcome)
+          retry_envelope(envelope, outcome, unique)
         rescue StandardError => exception
-          @unique.release(envelope, :failed)
+          unique.release(envelope, :failed)
+          settled = true
           Logging.error(
             @logger, "async job crashed",
             job: envelope.job, id: envelope.id, error: exception.class.name, message: exception.message
           )
+        ensure
+          unique.release(envelope, :failed) unless settled
         end
 
         # @api private
         # @since 0.2.0
-        def retry_envelope(envelope, outcome)
+        def retry_envelope(envelope, outcome, unique)
           push(Backend.retried(envelope, outcome))
         rescue Error
           raise unless stopping?
 
-          @unique.release(envelope, :failed)
+          unique.release(envelope, :failed)
           log_dropped_retry(envelope)
         end
 
@@ -260,7 +373,7 @@ module Mankai
           Thread.new do
             Thread.current.name = "mankai-jobs-async-scheduler"
             @mutex.synchronize do
-              until @stopping
+              until @stopping || ready.closed? || !@ready.equal?(ready)
                 now = @clock.call
                 ready << @scheduled.shift while @scheduled.first&.due?(now)
                 wait = @scheduled.first ? (@scheduled.first.scheduled_at - now).clamp(0.01, 1) : 1
