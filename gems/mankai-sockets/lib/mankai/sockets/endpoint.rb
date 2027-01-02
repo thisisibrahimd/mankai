@@ -35,12 +35,28 @@ module Mankai
           return [501, {}, ["Not Implemented"]]
         end
 
-        io = env["rack.hijack"].call
-        @server.adopt(io, env)
+        adopt_io(env["rack.hijack"].call, env)
         [-1, {}, []]
       end
 
       private
+
+      # @api private
+      # @since 0.1.1
+      def adopt_io(io, env)
+        @server.adopt(io, env)
+      rescue StandardError
+        close_io(io)
+        raise
+      end
+
+      # @api private
+      # @since 0.1.1
+      def close_io(io)
+        io.close if io.respond_to?(:close) && !(io.respond_to?(:closed?) && io.closed?)
+      rescue IOError, SystemCallError
+        nil
+      end
 
       # @api private
       # @since 0.1.0

@@ -46,4 +46,23 @@ RSpec.describe Mankai::Sockets::Endpoint do
     expect(server).to receive(:adopt).with(io, request_env)
     expect(endpoint.call(request_env)).to eq([-1, {}, []])
   end
+
+  it "closes the hijacked IO when server.adopt raises" do
+    io = StringIO.new
+    request_env = env("rack.hijack?" => true, "rack.hijack" => -> { io })
+    allow(server).to receive(:adopt).and_raise(RuntimeError, "adopt failed")
+
+    expect { endpoint.call(request_env) }.to raise_error(RuntimeError, "adopt failed")
+    expect(io).to be_closed
+  end
+
+  it "preserves the server.adopt exception if closing the hijacked IO raises IOError" do
+    io = Object.new
+    io.define_singleton_method(:closed?) { false }
+    io.define_singleton_method(:close) { raise IOError, "already closed" }
+    request_env = env("rack.hijack?" => true, "rack.hijack" => -> { io })
+    allow(server).to receive(:adopt).and_raise(RuntimeError, "adopt failed")
+
+    expect { endpoint.call(request_env) }.to raise_error(RuntimeError, "adopt failed")
+  end
 end

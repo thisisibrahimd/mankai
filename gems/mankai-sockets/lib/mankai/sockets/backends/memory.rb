@@ -23,8 +23,8 @@ module Mankai
         # @api public
         # @since 0.1.0
         def publish(stream_name, payload)
-          # Listeners run outside the lock: the hub takes its own lock to deliver, and also calls
-          # #subscribe while holding it, so holding ours here could deadlock.
+          # Listeners run outside the lock: the hub takes its own lock to deliver and synchronize
+          # stream membership, so holding ours here could deadlock.
           id, listeners = @mutex.synchronize do
             @last_id += 1
             [@last_id, @listeners.fetch(stream_name, {}).keys]

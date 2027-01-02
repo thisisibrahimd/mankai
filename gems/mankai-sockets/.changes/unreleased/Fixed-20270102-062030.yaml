@@ -1,0 +1,3 @@
+kind: Fixed
+body: Ignore non-object JSON control payloads and isolate broadcast errors in `Hub`, move backend `subscribe`/`unsubscribe` outside `Hub`'s `@mutex` with rollback, avoid leaking threads/selector FDs when `Server#ensure_started` fails, and close hijacked IOs when `Endpoint#call` adoption raises.
+time: 2027-01-02T06:20:30.000000000Z
