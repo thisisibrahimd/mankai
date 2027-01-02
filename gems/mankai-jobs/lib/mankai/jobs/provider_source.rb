@@ -123,6 +123,18 @@ module Mankai
       # @since 0.1.0
       setting :registry, default: nil
 
+      # Maps reserved `mankai.*` job keys to container keys for jobs shipped by other gems.
+      #
+      # @api public
+      # @since 0.3.0
+      setting :library_jobs, default: {}
+
+      # Generates job ids. Must respond to `#call` and return a non-empty String of at most 36 bytes.
+      #
+      # @api public
+      # @since 0.3.0
+      setting :id_generator, default: EnvelopeBuilder::DEFAULT_ID_GENERATOR
+
       # Container keys of collaborators, used when present.
       #
       # @api public
@@ -152,6 +164,7 @@ module Mankai
       # @api private
       # @since 0.1.0
       def start
+        validate_config!
         builder = build_builder
         perform_middleware, enqueue_middleware = build_middleware
         runner = build_runner(perform_middleware)
@@ -177,6 +190,40 @@ module Mankai
       end
 
       private
+
+      # Validates provider settings before registering components or memoizing ivars.
+      #
+      # @api private
+      # @since 0.3.0
+      def validate_config!
+        validate_id_generator!
+        validate_jobs_namespace!
+        Registry::Library.normalize_map!(config.library_jobs)
+      end
+
+      # @api private
+      # @since 0.3.0
+      def validate_id_generator!
+        return if config.id_generator.respond_to?(:call)
+
+        raise ConfigurationError,
+          "id_generator must respond to #call (for example, -> { SecureRandom.uuid }), " \
+          "got #{config.id_generator.inspect}"
+      end
+
+      # @api private
+      # @since 0.3.0
+      def validate_jobs_namespace!
+        namespace = config.jobs_namespace
+        unless namespace.is_a?(String) && !namespace.empty?
+          raise ConfigurationError, "jobs_namespace must be a non-empty String, got #{namespace.inspect}"
+        end
+        return unless namespace == "mankai" || namespace.start_with?(Registry::Library::PREFIX)
+
+        raise ConfigurationError,
+          "jobs_namespace #{namespace.inspect} conflicts with the reserved #{Registry::Library::PREFIX.inspect} " \
+          'library job namespace; choose another namespace such as "jobs"'
+      end
 
       # @api private
       # @since 0.1.0
@@ -205,7 +252,7 @@ module Mankai
       # @api private
       # @since 0.1.0
       def jobs_registry
-        @jobs_registry ||= config.registry || build_registry(hanami_slice)
+        @jobs_registry ||= build_library_registry(hanami_slice)
       end
 
       # @api private
@@ -213,7 +260,8 @@ module Mankai
       def build_builder
         slice = hanami_slice
         EnvelopeBuilder.new(
-          registry: jobs_registry, clock: config.clock, serializer: jobs_serializer,
+          registry: jobs_registry, clock: config.clock, id_generator: config.id_generator,
+          serializer: jobs_serializer,
           key_prefix: slice && !slice.app? ? "#{slice.slice_name}:" : nil,
           queue_prefix: config.queue_prefix
         )
@@ -275,6 +323,16 @@ module Mankai
         return backend.call(context) if backend.respond_to?(:call)
 
         raise ConfigurationError, "backend must be a name, a backend (responds to push) or a factory (responds to call)"
+      end
+
+      # @api private
+      # @since 0.3.0
+      def build_library_registry(slice)
+        return config.registry if config.registry && config.library_jobs.empty?
+
+        inner = config.registry || build_registry(slice)
+        fallback = slice && !slice.app? ? slice.app : nil
+        Registry::Library.new(inner: inner, container: target, map: config.library_jobs, fallback_container: fallback)
       end
 
       # @api private

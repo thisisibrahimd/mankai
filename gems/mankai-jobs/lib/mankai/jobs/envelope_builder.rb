@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-require "securerandom"
 require "dry/monads"
+require "mankai/id"
 
 module Mankai
   module Jobs
@@ -20,6 +20,24 @@ module Mankai
       # @since 0.1.0
       RESERVED_ARGUMENTS = %w[envelope steps time_limit].freeze
 
+      # Default job id type: `job_` followed by a 26-character lowercase ULID (30 bytes).
+      #
+      # @api private
+      # @since 0.3.0
+      JOB_ID = Mankai::ID::IdType.new(prefix: "job")
+
+      # Maximum byte length of a generated job id (fits the 36-byte SQL `uuid` column).
+      #
+      # @api private
+      # @since 0.3.0
+      MAX_ID_BYTES = 36
+
+      # Default id generator: produces time-ordered `job_` prefixed lowercase ULIDs.
+      #
+      # @api private
+      # @since 0.3.0
+      DEFAULT_ID_GENERATOR = -> { JOB_ID.generate }
+
       # @api private
       # @since 0.1.0
       attr_reader :registry, :clock, :serializer, :key_prefix
@@ -29,7 +47,7 @@ module Mankai
       #
       # @api private
       # @since 0.1.0
-      def initialize(registry:, clock: -> { Time.now.utc }, id_generator: -> { SecureRandom.uuid },
+      def initialize(registry:, clock: -> { Time.now.utc }, id_generator: DEFAULT_ID_GENERATOR,
                      serializer: Serializer.default, key_prefix: nil, queue_prefix: nil, queue_delimiter: "_")
         @registry = registry
         @clock = clock
@@ -69,12 +87,15 @@ module Mankai
         Failure[:invalid_options, exception.message]
       end
 
-      # "jobs.x" -> "admin:jobs.x" in a slice; keys that already name a slice stay as they are.
+      # "jobs.x" -> "admin:jobs.x" in a slice; keys that already name a slice or are reserved
+      # library keys ("mankai.*") stay as they are.
       #
       # @api private
       # @since 0.1.0
       def qualify(job_key)
         job_key = job_key.to_s
+        return job_key if job_key.start_with?(Registry::Library::PREFIX)
+
         @key_prefix && !job_key.include?(":") ? "#{@key_prefix}#{job_key}" : job_key
       end
 
@@ -103,9 +124,52 @@ module Mankai
         ) { |name| prefixed(name) }
 
         Envelope.new(
-          id: @id_generator.call, job: job_key, args: args, scheduled_at: scheduled_at(now, *scheduled),
+          id: generate_id, job: job_key, args: args, scheduled_at: scheduled_at(now, *scheduled),
           attempts: 0, enqueued_at: now, metadata: {}, **attributes
         )
+      end
+
+      # @api private
+      # @since 0.3.0
+      def generate_id
+        id = invoke_id_generator
+        unless valid_id?(id)
+          raise ConfigurationError,
+            "id_generator must return a non-empty valid UTF-8 String without NUL bytes of at most " \
+            "#{MAX_ID_BYTES} bytes (36-character limit), got #{id.inspect}"
+        end
+
+        String.new(id, encoding: Encoding::UTF_8).freeze
+      end
+
+      # @api private
+      # @since 0.3.0
+      def invoke_id_generator
+        unless @id_generator.respond_to?(:call)
+          raise ConfigurationError, "id_generator must respond to #call, got #{@id_generator.inspect}"
+        end
+
+        @id_generator.call
+      rescue ArgumentError => exception
+        arity = @id_generator.respond_to?(:arity) ? @id_generator.arity : @id_generator.method(:call).arity
+        if !arity.zero? && arity != -1
+          raise ConfigurationError, "id_generator must accept zero arguments (#{exception.message})"
+        end
+
+        raise ConfigurationError, "id_generator failed (#{exception.class}: #{exception.message})"
+      rescue StandardError => exception
+        raise ConfigurationError, "id_generator failed (#{exception.class}: #{exception.message})"
+      end
+
+      # @api private
+      # @since 0.3.0
+      def valid_id?(id)
+        id.is_a?(String) &&
+          !id.empty? &&
+          id.bytesize <= MAX_ID_BYTES &&
+          id.valid_encoding? &&
+          (id.encoding == Encoding::UTF_8 || id.encoding == Encoding::US_ASCII) &&
+          !id.include?("\x00")
       end
 
       # @api private

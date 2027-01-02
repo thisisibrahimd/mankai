@@ -30,6 +30,10 @@ module Mankai
         # @since 0.1.0
         attr_reader :database, :semaphores, :processes, :admin, :recurring_tasks
 
+        # @api private
+        # @since 0.3.0
+        attr_reader :in_transaction
+
         def_delegators :database, :db, :tables, :clock, :instrumenter, :table, :transaction
 
         # Decides what happens to a job whose process died while running it: called with the

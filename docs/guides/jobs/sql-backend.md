@@ -230,8 +230,9 @@ steps:
     backend.retry_failed(JOB_ID)
     ```
 
-    Replace `JOB_ID` with a `:uuid` value from the previous step. The method returns the number of
-    jobs that it retried.
+    Replace `JOB_ID` with a `:uuid` value from the previous step (a `job_` ULID by default, or a
+    UUID for jobs stored with an earlier generator). The method returns the number of jobs that it
+    retried.
 
 To hear about lost jobs as they happen, subscribe to the `mankai.jobs.sql.rescue_claims` event. See
 [Subscribe to job events](schedule-and-monitor.md#subscribe-to-job-events). For the other

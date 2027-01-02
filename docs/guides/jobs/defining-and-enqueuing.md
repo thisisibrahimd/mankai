@@ -258,7 +258,9 @@ enqueuer.call("jobs.send_welcome", {user_id: 1}, queue: "low", priority: 5) # ov
 ```
 
 The enqueuer returns `Success(envelope)`, or a `Failure` whose first value names the problem, such as
-`:invalid_args` or `:duplicate`. For every failure, see
+`:invalid_args` or `:duplicate`. Each envelope gets a time-ordered job ID prefixed with `job_` (for
+example, `job_01jf8x6r3k9q2m5v7w4y0z1a2b`). To use a different ID format, set `config.id_generator`
+on the provider; see [Job IDs](../../reference/jobs/index.md#job-ids) and
 [Enqueue results](../../reference/jobs/index.md#enqueue-results).
 
 If the job matters, check the result. An enqueue failure that you ignore loses the job, and nothing
@@ -305,9 +307,10 @@ provider setting:
 
 | Set on the app's provider | Set on each slice's provider |
 |---|---|
-| `middleware`, `log_jobs`, `retry_policy`, `error_reporter`, and `recurring` | `enqueue_middleware`, `queue_prefix`, and `capture_locale`, which apply when the slice enqueues |
+| `middleware`, `log_jobs`, `retry_policy`, `error_reporter`, and `recurring` | `enqueue_middleware`, `queue_prefix`, `capture_locale`, `id_generator`, `library_jobs`, and `serializers`, which apply when the slice enqueues |
 
-Give both providers the same `serializers`, so that workers can load what the slice stored.
+Give both providers the same `serializers` and `library_jobs`, so that workers can load and resolve
+what the slice stored.
 
 ## What's next
 

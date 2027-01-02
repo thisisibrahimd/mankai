@@ -35,5 +35,6 @@ Gem::Specification.new do |spec|
   spec.add_runtime_dependency "dry-schema", "~> 1.13"
   spec.add_runtime_dependency "dry-system", "~> 1.1"
   spec.add_runtime_dependency "fugit", "~> 1.11"
+  spec.add_runtime_dependency "mankai-id", "~> 0.1"
   spec.add_runtime_dependency "zeitwerk", "~> 2.6"
 end
