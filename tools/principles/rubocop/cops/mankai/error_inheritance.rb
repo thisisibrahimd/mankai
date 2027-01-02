@@ -24,7 +24,7 @@ module RuboCop
           return unless custom_error_name?(name)
 
           parent = node.parent_class
-          return unless parent.nil? || forbidden_parent?(parent)
+          return if parent && !forbidden_parent?(parent)
 
           parent_name = parent ? parent.source : "Object"
           add_offense(node, message: format(MSG, name: name, parent: parent_name))
@@ -49,8 +49,8 @@ module RuboCop
         def forbidden_parent?(parent_node)
           return false unless parent_node.const_type?
 
-          FORBIDDEN_PARENTS.include?(parent_node.short_name.to_s) &&
-            (parent_node.namespace.nil? || parent_node.namespace.cbase_type?)
+          namespace = parent_node.namespace
+          FORBIDDEN_PARENTS.include?(parent_node.short_name.to_s) && (!namespace || namespace.cbase_type?)
         end
       end
     end

@@ -18,7 +18,7 @@ module Mankai
         # @api public
         # @since 0.1.0
         def dump(value)
-          validate!(value)
+          Validator.new.validate(value, 0)
           ::JSON.generate(value)
         end
 
@@ -28,46 +28,69 @@ module Mankai
           ::JSON.parse(data.dup.force_encoding(Encoding::UTF_8))
         end
 
+        # Validates that a Ruby object graph is safe and acyclic for JSON serialization.
+        #
         # @api private
         # @since 0.2.0
-        def validate!(value, depth: 0, seen: nil)
-          raise SerializationError, "value exceeds maximum JSON nesting depth (#{MAX_DEPTH})" if depth > MAX_DEPTH
-
-          case value
-          when String, Integer, Float, TrueClass, FalseClass, NilClass
-            nil
-          when Array
-            validate_collection(value, depth: depth, seen: seen) do |next_seen|
-              value.each { |item| validate!(item, depth: depth + 1, seen: next_seen) }
-            end
-          when Hash
-            validate_collection(value, depth: depth, seen: seen) do |next_seen|
-              value.each do |key, item|
-                unless key.is_a?(String) || key.is_a?(Symbol)
-                  raise TypeError, "Hash key #{key.class} cannot be serialized as JSON"
-                end
-
-                validate!(item, depth: depth + 1, seen: next_seen)
-              end
-            end
-          else
-            raise TypeError, "#{value.class} cannot be serialized as JSON"
+        class Validator
+          # @api private
+          # @since 0.2.0
+          def initialize
+            @seen = {}.compare_by_identity
           end
-        end
 
-        # @api private
-        # @since 0.2.0
-        def validate_collection(collection, depth:, seen:)
-          raise SerializationError, "value exceeds maximum JSON nesting depth (#{MAX_DEPTH})" if depth >= MAX_DEPTH
+          # @api private
+          # @since 0.2.0
+          def validate(value, depth)
+            raise SerializationError, "value exceeds maximum JSON nesting depth (#{MAX_DEPTH})" if depth > MAX_DEPTH
 
-          seen ||= {}.compare_by_identity
-          raise SerializationError, "circular reference cannot be serialized as JSON" if seen[collection]
+            case value
+            when String, Integer, Float, TrueClass, FalseClass, NilClass
+              nil
+            when Array
+              with_collection(value, depth) { validate_array(value, depth + 1) }
+            when Hash
+              with_collection(value, depth) { validate_hash(value, depth + 1) }
+            else
+              raise TypeError, "#{value.class} cannot be serialized as JSON"
+            end
+          end
 
-          seen[collection] = true
-          begin
-            yield(seen)
+          # @api private
+          # @since 0.2.0
+          def self.validate_hash_key(key)
+            return if key.is_a?(String) || key.is_a?(Symbol)
+
+            raise TypeError, "Hash key #{key.class} cannot be serialized as JSON"
+          end
+
+          private
+
+          # @api private
+          # @since 0.2.0
+          def validate_array(array, depth)
+            array.each { |item| validate(item, depth) }
+          end
+
+          # @api private
+          # @since 0.2.0
+          def validate_hash(hash, depth)
+            hash.each do |key, item|
+              self.class.validate_hash_key(key)
+              validate(item, depth)
+            end
+          end
+
+          # @api private
+          # @since 0.2.0
+          def with_collection(collection, depth)
+            raise SerializationError, "value exceeds maximum JSON nesting depth (#{MAX_DEPTH})" if depth >= MAX_DEPTH
+            raise SerializationError, "circular reference cannot be serialized as JSON" if @seen[collection]
+
+            @seen[collection] = true
+            yield
           ensure
-            seen.delete(collection)
+            @seen.delete(collection)
           end
         end
       end

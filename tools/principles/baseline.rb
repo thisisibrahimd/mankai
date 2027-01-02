@@ -10,13 +10,36 @@ module Mankai
     # - Fails on any new violation not listed in the baseline.
     # - Fails on any stale baseline entry that no longer fires (so fixed items
     #   are pruned immediately and cannot regress silently).
-    # - Supports `strict: true` to ignore the baseline and list every open gap.
+    # - Supports strict evaluation that ignores the baseline and lists every open gap.
     class Baseline
+      # Result of comparing current principle violations against the stored baseline.
       Evaluation = Data.define(:new_violations, :stale_entries, :baselined_count) do
+        def self.strict(violations)
+          new(new_violations: violations, stale_entries: [], baselined_count: 0)
+        end
+
+        def self.compare(violations, known)
+          current_ids = violations.map(&:id)
+          new_violations = violations.reject { |violation| known.key?(violation.id) }
+          stale_entries = known.keys.reject { |id| current_ids.include?(id) }.sort
+
+          new(
+            new_violations: new_violations,
+            stale_entries: stale_entries,
+            baselined_count: violations.size - new_violations.size
+          )
+        end
+
         def ok?
           new_violations.empty? && stale_entries.empty?
         end
       end
+
+      HEADER = <<~YAML
+        # Pre-existing cross-file principle violations to burn down in follow-up alignment PRs.
+        # CI fails on any new violation AND on any stale entry that has already been fixed.
+
+      YAML
 
       def initialize(path)
         @path = Pathname(path)
@@ -29,31 +52,17 @@ module Mankai
         loaded.is_a?(Hash) ? loaded : {}
       end
 
-      def evaluate(violations, strict: false)
-        return Evaluation.new(new_violations: violations, stale_entries: [], baselined_count: 0) if strict
-
-        known = entries
-        current_ids = violations.map(&:id)
-        new_violations = violations.reject { |v| known.key?(v.id) }
-        stale_entries = known.keys.reject { |id| current_ids.include?(id) }.sort
-        baselined_count = violations.size - new_violations.size
-
-        Evaluation.new(
-          new_violations: new_violations,
-          stale_entries: stale_entries,
-          baselined_count: baselined_count
-        )
+      def evaluate(violations)
+        Evaluation.compare(violations, entries)
       end
 
-      def write!(violations)
-        map = violations.sort_by(&:id).each_with_object({}) { |v, h| h[v.id] = v.message }
-        header = <<~YAML
-          # Pre-existing cross-file principle violations to burn down in follow-up alignment PRs.
-          # CI fails on any new violation AND on any stale entry that has already been fixed.
+      def write(violations)
+        @path.write("#{HEADER}#{Baseline.format_violations(violations)}")
+      end
 
-        YAML
-        body = map.empty? ? "{}\n" : YAML.dump(map, line_width: -1).delete_prefix("---\n")
-        @path.write("#{header}#{body}")
+      def self.format_violations(violations)
+        map = violations.sort_by(&:id).to_h { |violation| [violation.id, violation.message] }
+        map.empty? ? "{}\n" : YAML.dump(map, line_width: -1).delete_prefix("---\n")
       end
     end
   end

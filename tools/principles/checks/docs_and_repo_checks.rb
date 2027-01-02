@@ -25,31 +25,61 @@ module Mankai
 
         def initialize(root)
           @root = Pathname(root)
+          @violations = []
         end
 
         def call
-          violations = []
-          check_readme_env_in_providers(violations)
-          check_sockets_readme_standalone(violations)
-          check_readme_events_parity(violations)
-          check_js_esm_hygiene(violations)
-          check_rubocop_sync(violations)
-          check_changie_dates(violations)
-          check_loading_specs(violations)
-          check_shared_examples(violations)
-          check_cache_default_serializer(violations)
-          violations
+          @violations = []
+          check_readme_env_in_providers
+          check_sockets_readme_standalone
+          check_readme_events_parity
+          check_js_esm_hygiene
+          check_rubocop_sync
+          check_changie_dates
+          check_loading_specs
+          check_shared_examples
+          check_cache_default_serializer
+          @violations
+        end
+
+        def self.provider_block_uses_env?(markdown)
+          markdown.scan(/^[ \t]*```ruby\n(.*?)^[ \t]*```/m).any? do |(block)|
+            provider_snippet = block.match?(/(?:register|configure)_provider|\bconfig\.\w+\s*=/)
+            provider_snippet && block.match?(/\bENV(?:\[|\.fetch)/)
+          end
+        end
+
+        def self.extract_events(source)
+          match = source.match(/EVENTS\s*=\s*%[iw]\[([^\]]+)\]/m)
+          return [] unless match
+
+          match[1].split
+        end
+
+        def self.majority_digest(present)
+          return nil if present.empty?
+
+          present.tally.max_by { |_, count| count }.first
         end
 
         private
 
-        def check_readme_env_in_providers(violations)
+        def record_violation(id:, principle:, message:)
+          @violations << Violation.new(id: id, principle: principle, message: message)
+        end
+
+        def read_file(rel)
+          full_path = (@root / rel).to_s
+          File.read(full_path) if File.exist?(full_path)
+        end
+
+        def check_readme_env_in_providers
           readme_paths = [@root / "README.md", *@root.glob("gems/*/README.md").sort]
           readme_paths.select(&:exist?).each do |path|
-            next unless provider_block_uses_env?(path.read)
+            next unless self.class.provider_block_uses_env?(path.read)
 
             rel = path.relative_path_from(@root).to_s
-            violations << Violation.new(
+            record_violation(
               id: "readme_no_env_in_provider:#{rel}",
               principle: 8,
               message: "#{rel} uses `ENV` inside a provider snippet; show `target[\"settings\"]` instead " \
@@ -58,22 +88,15 @@ module Mankai
           end
         end
 
-        def provider_block_uses_env?(markdown)
-          markdown.scan(/^[ \t]*```ruby\n(.*?)^[ \t]*```/m).any? do |(block)|
-            provider_snippet = block.match?(/(?:register|configure)_provider|\bconfig\.\w+\s*=/)
-            provider_snippet && block.match?(/\bENV(?:\[|\.fetch)/)
-          end
-        end
+        def check_sockets_readme_standalone
+          readme = read_file("gems/mankai-sockets/README.md")
+          return unless readme
 
-        def check_sockets_readme_standalone(violations)
-          readme = @root / "gems/mankai-sockets/README.md"
-          return unless readme.exist?
-
-          req_section = readme.read[/^## Requirements\s*\n(.*?)(?=^## |\z)/m, 1].to_s
+          req_section = readme[/^## Requirements\s*\n(.*?)(?=^## |\z)/m, 1].to_s
           hanami_line = req_section.lines.find { |line| line.match?(/^\s*-\s*Hanami\b/i) }
           return unless hanami_line && !hanami_line.match?(/optional/i)
 
-          violations << Violation.new(
+          record_violation(
             id: "readme_standalone_sockets:gems/mankai-sockets/README.md",
             principle: 12,
             message: "gems/mankai-sockets/README.md lists Hanami as a hard requirement under Requirements " \
@@ -81,50 +104,45 @@ module Mankai
           )
         end
 
-        def check_readme_events_parity(violations)
+        def check_readme_events_parity
           EVENT_FILES.each do |gem_name, (rel_src, prefix)|
-            src = @root / "gems/#{gem_name}/#{rel_src}"
-            readme = @root / "gems/#{gem_name}/README.md"
-            next unless src.exist? && readme.exist?
-
-            doc = readme.read
-            extract_events(src.read).each do |event|
-              full_name = "#{prefix}.#{event}"
-              next if doc.include?(full_name)
-
-              violations << Violation.new(
-                id: "readme_event_documented:#{gem_name}:#{full_name}",
-                principle: 13,
-                message: "#{gem_name}/README.md does not document instrumented event `#{full_name}` " \
-                         "(PRINCIPLES.md #13)"
-              )
-            end
+            check_gem_events_documented(gem_name, rel_src, prefix)
           end
         end
 
-        def extract_events(source)
-          match = source.match(/EVENTS\s*=\s*%[iw]\[([^\]]+)\]/m)
-          return [] unless match
+        def check_gem_events_documented(gem_name, rel_src, prefix)
+          source = read_file("gems/#{gem_name}/#{rel_src}")
+          doc = read_file("gems/#{gem_name}/README.md")
+          return unless source && doc
 
-          match[1].split
+          self.class.extract_events(source).each do |event|
+            full_name = "#{prefix}.#{event}"
+            next if doc.include?(full_name)
+
+            record_violation(
+              id: "readme_event_documented:#{gem_name}:#{full_name}",
+              principle: 13,
+              message: "#{gem_name}/README.md does not document instrumented event `#{full_name}` " \
+                       "(PRINCIPLES.md #13)"
+            )
+          end
         end
 
-        def check_js_esm_hygiene(violations)
-          js_path = @root / "gems/mankai-sockets/js/mankai-sockets.js"
-          return unless js_path.exist?
+        def check_js_esm_hygiene
+          js_source = read_file("gems/mankai-sockets/js/mankai-sockets.js")
+          return unless js_source
 
-          content = js_path.read
-          unless content.match?(/^\s*export\b/)
-            violations << Violation.new(
+          unless js_source.match?(/^\s*export\b/)
+            record_violation(
               id: "js_esm_exports:gems/mankai-sockets/js/mankai-sockets.js",
               principle: 14,
               message: "gems/mankai-sockets/js/mankai-sockets.js must use ES module exports (PRINCIPLES.md #14)"
             )
           end
 
-          return unless content.match?(/\b(?:window|globalThis)\.[A-Za-z_$][\w$]*\s*=/)
+          return unless js_source.match?(/\b(?:window|globalThis)\.[A-Za-z_$][\w$]*\s*=/)
 
-          violations << Violation.new(
+          record_violation(
             id: "js_no_globals:gems/mankai-sockets/js/mankai-sockets.js",
             principle: 14,
             message: "gems/mankai-sockets/js/mankai-sockets.js must not assign to window/globalThis " \
@@ -132,20 +150,18 @@ module Mankai
           )
         end
 
-        def check_rubocop_sync(violations)
-          hashes = RUBOCOP_PACKAGES.each_with_object({}) do |pkg, map|
+        def check_rubocop_sync
+          digests = RUBOCOP_PACKAGES.to_h do |pkg|
             file = @root / pkg / ".rubocop.yml"
-            map[pkg] = file.exist? ? Digest::SHA256.file(file).hexdigest : nil
+            [pkg, file.exist? ? Digest::SHA256.file(file).hexdigest : nil]
           end
+          baseline_hash = self.class.majority_digest(digests.values.compact)
+          return unless baseline_hash
 
-          present = hashes.compact
-          return if present.empty?
-
-          baseline_hash = present.values.tally.max_by { |_, count| count }.first
-          hashes.each do |pkg, digest|
+          digests.each do |pkg, digest|
             next if digest == baseline_hash
 
-            violations << Violation.new(
+            record_violation(
               id: "rubocop_config_sync:#{pkg}",
               principle: 15,
               message: "#{pkg}/.rubocop.yml differs from the synced Hanakai config (run `make lint/config`) " \
@@ -154,12 +170,12 @@ module Mankai
           end
         end
 
-        def check_changie_dates(violations)
+        def check_changie_dates
           @root.glob("gems/*/.changie.yaml").sort.each do |path|
             next if path.read.match?(/versionFormat:.*2006-01-02/)
 
             rel = path.relative_path_from(@root).to_s
-            violations << Violation.new(
+            record_violation(
               id: "changie_release_date:#{rel}",
               principle: 15,
               message: "#{rel} versionFormat must include a release date (`2006-01-02`) (PRINCIPLES.md #15)"
@@ -167,25 +183,26 @@ module Mankai
           end
         end
 
-        def check_loading_specs(violations)
+        def check_loading_specs
           @root.glob("gems/*").select(&:directory?).sort.each do |gem_dir|
-            next if (gem_dir / "spec/integration/loading_spec.rb").exist?
+            gem_name = gem_dir.basename.to_s
+            next if (@root / "gems" / gem_name / "spec/integration/loading_spec.rb").exist?
 
-            violations << Violation.new(
-              id: "loading_spec_present:#{gem_dir.basename}",
+            record_violation(
+              id: "loading_spec_present:#{gem_name}",
               principle: 16,
-              message: "gems/#{gem_dir.basename} is missing spec/integration/loading_spec.rb (PRINCIPLES.md #16)"
+              message: "gems/#{gem_name} is missing spec/integration/loading_spec.rb (PRINCIPLES.md #16)"
             )
           end
         end
 
-        def check_shared_examples(violations)
+        def check_shared_examples
           CORE_PLUGGABLE_GEMS.each do |gem_name|
             gem_dir = @root / "gems" / gem_name
             next unless gem_dir.directory?
-            next if gem_dir.glob("lib/**/testing/*_examples.rb").any?
+            next if @root.glob("gems/#{gem_name}/lib/**/testing/*_examples.rb").any?
 
-            violations << Violation.new(
+            record_violation(
               id: "shared_examples_present:#{gem_name}",
               principle: 16,
               message: "gems/#{gem_name} must ship reusable contract shared examples under " \
@@ -194,18 +211,18 @@ module Mankai
           end
         end
 
-        def check_cache_default_serializer(violations)
+        def check_cache_default_serializer
           checks = {
             "gems/mankai-cache/lib/mankai/cache/coder.rb" => /def initialize\([^)]*serializer:\s*:json\b/m,
             "gems/mankai-cache/lib/mankai/cache/provider_source.rb" => /setting\s+:serializer,\s*default:\s*:json\b/
           }
 
           checks.each do |rel, pattern|
-            path = @root / rel
-            next unless path.exist?
-            next if path.read.match?(pattern)
+            source = read_file(rel)
+            next unless source
+            next if source.match?(pattern)
 
-            violations << Violation.new(
+            record_violation(
               id: "cache_default_serializer_json:#{rel}",
               principle: 17,
               message: "#{rel} must default serializer to `:json` instead of `:marshal` (PRINCIPLES.md #17)"

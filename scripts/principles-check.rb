@@ -21,12 +21,12 @@ violations = Mankai::Principles::Checker.new(root).call
 baseline = Mankai::Principles::Baseline.new(baseline_path)
 
 if update_baseline
-  baseline.write!(violations)
+  baseline.write(violations)
   puts "Updated #{baseline_path} with #{violations.size} baselined violations."
   exit 0
 end
 
-result = baseline.evaluate(violations, strict: strict)
+result = strict ? Mankai::Principles::Baseline::Evaluation.strict(violations) : baseline.evaluate(violations)
 
 if result.ok?
   suffix = result.baselined_count.positive? ? " (#{result.baselined_count} baselined)" : ""

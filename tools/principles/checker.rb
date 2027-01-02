@@ -7,6 +7,7 @@ require_relative "baseline"
 
 module Mankai
   module Principles
+    # One cross-file principle check failure with stable baseline ID.
     Violation = Data.define(:id, :principle, :message)
 
     # Runs all deterministic cross-file checks enforcing PRINCIPLES.md.
@@ -20,7 +21,7 @@ module Mankai
           Checks::GemspecChecks.new(@root),
           Checks::DocsAndRepoChecks.new(@root),
           Checks::DemoAppChecks.new(@root)
-        ].flat_map(&:call).sort_by { |v| [v.principle, v.id] }
+        ].flat_map(&:call).sort_by { |violation| [violation.principle, violation.id] }
       end
     end
   end

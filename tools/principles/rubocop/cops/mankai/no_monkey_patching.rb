@@ -15,7 +15,7 @@ module RuboCop
         RESTRICT_ON_SEND = %i[refine using].freeze
 
         def on_send(node)
-          return unless node.receiver.nil?
+          return if node.receiver
 
           add_offense(node, message: format(REFINEMENT_MSG, method: node.method_name))
         end
@@ -33,10 +33,10 @@ module RuboCop
         def check_top_level_namespace(node)
           return if nested_inside_type?(node)
 
-          root = root_const_name(node.identifier)
-          return if root == :Mankai
+          identifier = node.identifier
+          return if root_const_name(identifier) == :Mankai
 
-          add_offense(node.identifier, message: format(OUTSIDE_NAMESPACE_MSG, name: node.identifier.source))
+          add_offense(identifier, message: format(OUTSIDE_NAMESPACE_MSG, name: identifier.source))
         end
 
         def nested_inside_type?(node)

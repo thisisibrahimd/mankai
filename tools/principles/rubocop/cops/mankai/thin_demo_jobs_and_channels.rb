@@ -16,11 +16,10 @@ module RuboCop
         PATTERN
 
         def on_send(node)
-          deps_lookup?(node) do |args|
-            args.each do |arg|
-              check_dep_arg(arg)
-            end
-          end
+          args = deps_lookup?(node)
+          return unless args
+
+          args.each { |arg| check_dep_arg(arg) }
         end
 
         private

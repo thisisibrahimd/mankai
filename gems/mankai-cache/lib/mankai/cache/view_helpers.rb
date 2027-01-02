@@ -39,6 +39,7 @@ module Mankai
       #
       # @api public
       # @since 0.1.0
+      # :reek:ManualDispatch
       def cache(key, **options)
         unless _context.respond_to?(:cache)
           raise ConfigurationError, "the cache helper needs the view context to have the cache: add " \

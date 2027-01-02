@@ -27,12 +27,12 @@ module RuboCop
         private
 
         def keep_reference_false?(node)
-          node.arguments.any? do |arg|
-            next false unless arg.hash_type?
+          node.arguments.any? { |arg| arg.hash_type? && hash_has_keep_reference_false?(arg) }
+        end
 
-            arg.pairs.any? do |pair|
-              pair.key.sym_type? && pair.key.value == :keep_reference && pair.value.false_type?
-            end
+        def hash_has_keep_reference_false?(hash_node)
+          hash_node.pairs.any? do |pair|
+            pair.key.sym_type? && pair.key.value == :keep_reference && pair.value.false_type?
           end
         end
       end

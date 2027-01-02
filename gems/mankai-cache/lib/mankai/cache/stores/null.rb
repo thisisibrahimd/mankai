@@ -19,6 +19,7 @@ module Mankai
 
         # @api public
         # @since 0.1.0
+        # :reek:UnusedParameters
         def write(_key, _data, expires_at:)
           true
         end

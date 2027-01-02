@@ -8,62 +8,77 @@ module Mankai
     # @api private
     # @since 0.2.0
     module Logging
+      # Emits one log entry against a structured or stdlib logger.
+      #
+      # @api private
+      # @since 0.2.0
+      Emitter = Data.define(:logger, :tag, :message, :details) do
+        # @api private
+        # @since 0.2.0
+        def emit(level)
+          return unless logger
+
+          with_tag do
+            if structured?(level) && !details.empty?
+              emit_structured(level)
+            elsif structured?(level)
+              logger.public_send(level, message)
+            else
+              logger.public_send(level, format_plain)
+            end
+          end
+        end
+
+        private
+
+        # @api private
+        # @since 0.2.0
+        def emit_structured(level)
+          logger.public_send(level, message, **details)
+        rescue ArgumentError
+          logger.public_send(level, format_plain)
+        end
+
+        # @api private
+        # @since 0.2.0
+        # :reek:ManualDispatch
+        def with_tag(&block)
+          logger.respond_to?(:tagged) ? logger.tagged(tag, &block) : yield
+        end
+
+        # @api private
+        # @since 0.2.0
+        # :reek:ManualDispatch
+        def structured?(level)
+          return false unless logger.respond_to?(level)
+
+          logger.method(level).parameters.any? { |kind, _| kind == :keyrest }
+        end
+
+        # @api private
+        # @since 0.2.0
+        # :reek:ManualDispatch
+        def format_plain
+          prefix = logger.respond_to?(:tagged) ? "" : "[#{tag}] "
+          return "#{prefix}#{message}" if details.empty?
+
+          pairs = details.map { |key, value| "#{key}=#{value}" }.join(" ")
+          "#{prefix}#{message} #{pairs}"
+        end
+      end
+
       module_function
 
       # @api private
       # @since 0.2.0
       def warn(logger, message, tag: "mankai-cache", **details)
-        emit(logger, :warn, message, details, tag: tag)
+        Emitter.new(logger: logger, tag: tag, message: message, details: details).emit(:warn)
       end
 
       # @api private
       # @since 0.2.0
       def error(logger, message, tag: "mankai-cache", **details)
-        emit(logger, :error, message, details, tag: tag)
-      end
-
-      # @api private
-      # @since 0.2.0
-      def emit(logger, level, message, details, tag: "mankai-cache")
-        return unless logger
-
-        with_tag(logger, tag) do
-          if structured?(logger, level) && !details.empty?
-            begin
-              logger.public_send(level, message, **details)
-            rescue ArgumentError
-              logger.public_send(level, format_plain(logger, message, details, tag))
-            end
-          elsif structured?(logger, level)
-            logger.public_send(level, message)
-          else
-            logger.public_send(level, format_plain(logger, message, details, tag))
-          end
-        end
-      end
-
-      # @api private
-      # @since 0.2.0
-      def with_tag(logger, tag, &block)
-        logger.respond_to?(:tagged) ? logger.tagged(tag, &block) : yield
-      end
-
-      # @api private
-      # @since 0.2.0
-      def structured?(logger, level)
-        return false unless logger.respond_to?(level)
-
-        logger.method(level).parameters.any? { |kind, _| kind == :keyrest }
-      end
-
-      # @api private
-      # @since 0.2.0
-      def format_plain(logger, message, details, tag)
-        prefix = logger.respond_to?(:tagged) ? "" : "[#{tag}] "
-        return "#{prefix}#{message}" if details.empty?
-
-        pairs = details.map { |key, value| "#{key}=#{value}" }.join(" ")
-        "#{prefix}#{message} #{pairs}"
+        Emitter.new(logger: logger, tag: tag, message: message, details: details).emit(:error)
       end
     end
   end

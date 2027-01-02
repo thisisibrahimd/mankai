@@ -58,12 +58,12 @@ module Mankai
         return notifications.instrument(id, payload) unless block_given?
 
         result = nil
-        started = now
+        started = self.class.monotonic_ms
         begin
           notifications.instrument(id, payload) { result = yield(payload) }
         rescue Exception => exception # rubocop:disable Lint/RescueException
           # dry-monitor skips the event when the block raises; publish it with the error instead.
-          notifications.instrument(id, payload.merge(exception: exception, time: now - started))
+          notifications.instrument(id, payload.merge(exception: exception, time: self.class.monotonic_ms - started))
           raise
         end
         result
@@ -84,13 +84,11 @@ module Mankai
         id
       end
 
-      private
-
       # Milliseconds, like dry-monitor's `time:`.
       #
       # @api private
-      # @since 0.1.0
-      def now
+      # @since 0.2.0
+      def self.monotonic_ms
         Process.clock_gettime(Process::CLOCK_MONOTONIC, :millisecond)
       end
 

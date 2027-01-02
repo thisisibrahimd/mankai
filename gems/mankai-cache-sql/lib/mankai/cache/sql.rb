@@ -48,11 +48,8 @@ module Mankai
       def self.store(gateway: "db.gateway", logger_key: "logger", notifications_key: "notifications", **options)
         factory = lambda do |container|
           logger = options.fetch(:logger) { lookup(container, logger_key) }
-          instrumenter = options.fetch(:instrumenter) do
-            notifications = lookup(container, notifications_key)
-            Instrumenter.new(notifications) if notifications
-          end
-          db = database(gateway, container, logger: logger, warn_sqlite: false)
+          instrumenter = resolve_instrumenter(container, notifications_key, options)
+          db = resolve_database(gateway, container)
           Store.new(db: db, **options, logger: logger, instrumenter: instrumenter)
         rescue ArgumentError => exception
           raise ConfigurationError, exception.message
@@ -62,14 +59,29 @@ module Mankai
       end
 
       # @api private
+      # @since 0.2.0
+      def self.resolve_instrumenter(container, notifications_key, options)
+        options.fetch(:instrumenter) do
+          notifications = lookup(container, notifications_key)
+          Instrumenter.new(notifications) if notifications
+        end
+      end
+
+      # @api private
       # @since 0.1.0
-      def self.database(gateway, container, logger: nil, warn_sqlite: true)
+      def self.database(gateway, container, logger: nil)
+        resolve_database(gateway, container).tap do |db|
+          warn_about_sqlite_locking(db, logger: logger)
+        end
+      end
+
+      # @api private
+      # @since 0.2.0
+      # :reek:ManualDispatch
+      def self.resolve_database(gateway, container)
         gateway = lookup_gateway(container, gateway) if gateway.is_a?(String)
         gateway = gateway.connection if gateway.respond_to?(:connection) && !gateway.is_a?(Sequel::Database)
-        if gateway.is_a?(Sequel::Database)
-          warn_about_sqlite_locking(gateway, logger: logger) if warn_sqlite
-          return gateway
-        end
+        return gateway if gateway.is_a?(Sequel::Database)
 
         raise ConfigurationError,
           "gateway must be a container key, a ROM gateway or a Sequel::Database, got #{gateway.inspect}"
@@ -77,22 +89,25 @@ module Mankai
 
       # @api private
       # @since 0.2.0
+      # :reek:ManualDispatch
       def self.lookup_gateway(container, key)
+        label = key.inspect
         unless valid_container_key?(key) && container.respond_to?(:[])
-          raise ConfigurationError, "gateway #{key.inspect} could not be resolved from the container"
+          raise ConfigurationError, "gateway #{label} could not be resolved from the container"
         end
         if container.respond_to?(:key?) && !container.key?(key)
           raise ConfigurationError,
-            "gateway #{key.inspect} is not registered in the container; configure gateway: or register #{key.inspect}"
+            "gateway #{label} is not registered in the container; configure gateway: or register #{label}"
         end
 
         container[key]
       rescue KeyError => exception
-        raise ConfigurationError, "gateway #{key.inspect} is not registered in the container: #{exception.message}"
+        raise ConfigurationError, "gateway #{label} is not registered in the container: #{exception.message}"
       end
 
       # @api private
       # @since 0.2.0
+      # :reek:ManualDispatch
       def self.lookup(container, key)
         return unless valid_container_key?(key) && container.respond_to?(:key?) && container.key?(key)
 
@@ -113,7 +128,7 @@ module Mankai
       # @api private
       # @since 0.1.0
       def self.warn_about_sqlite_locking(db, logger: nil)
-        return unless db.database_type == :sqlite && db.opts[:after_connect].nil?
+        return unless db.database_type == :sqlite && !db.opts[:after_connect]
 
         if logger
           Cache::Logging.warn(

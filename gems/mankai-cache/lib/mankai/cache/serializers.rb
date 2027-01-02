@@ -25,6 +25,7 @@ module Mankai
 
       # @api private
       # @since 0.1.0
+      # :reek:ManualDispatch
       def resolve(serializer)
         return serializer if serializer.respond_to?(:dump) && serializer.respond_to?(:load)
 

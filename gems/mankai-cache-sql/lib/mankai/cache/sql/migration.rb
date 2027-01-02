@@ -86,6 +86,7 @@ module Mankai
 
         # @api private
         # @since 0.1.0
+        # :reek:NilCheck
         def migrations_dir(gateway)
           return "migrate" if gateway.nil?
 

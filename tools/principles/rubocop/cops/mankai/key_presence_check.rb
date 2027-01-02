@@ -17,8 +17,8 @@ module RuboCop
         PATTERN
 
         def on_and(node)
-          truthy_and_not_is_a?(node) do |var, var2|
-            next unless var == var2
+          truthy_and_not_is_a?(node) do |var, other_var|
+            next unless var == other_var
 
             add_offense(node, message: format(MSG, var: var))
           end

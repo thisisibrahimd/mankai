@@ -40,6 +40,12 @@ directories:
       enabled: false
     UtilityFunction:
       enabled: false
+  # RuboCop AST cops are stateless visitors whose helpers inspect AST::Node arguments.
+  "tools/principles/rubocop/cops":
+    FeatureEnvy:
+      enabled: false
+    UtilityFunction:
+      enabled: false
 
 exclude_paths:
   - .bundle

@@ -32,7 +32,7 @@ module Mankai
           # @api private
           # @since 0.2.0
           def applies?
-            !table.nil?
+            !table.to_s.empty?
           end
 
           # @api private
@@ -74,21 +74,10 @@ module Mankai
             }.join
           end
 
-          private
-
           # @api private
           # @since 0.2.0
-          def table
-            messages = collect_messages(@exception)
-            PATTERNS.each do |pattern|
-              messages.each { |message| (match = pattern.match(message)) and return match[:table] }
-            end
-            nil
-          end
-
-          # @api private
-          # @since 0.2.0
-          def collect_messages(error)
+          # :reek:ManualDispatch
+          def self.collect_messages(error)
             messages = []
             seen = {}.compare_by_identity
             while error && !seen[error]
@@ -101,10 +90,32 @@ module Mankai
 
           # @api private
           # @since 0.2.0
-          def normalize_message(message)
+          def self.normalize_message(message)
             text = message.to_s
             text = text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace) unless text.encoding == Encoding::UTF_8
             text.valid_encoding? ? text : text.scrub
+          end
+
+          # @api private
+          # @since 0.2.0
+          def self.match_table(message)
+            PATTERNS.each do |pattern|
+              match = pattern.match(message)
+              return match[:table] if match
+            end
+            nil
+          end
+
+          private
+
+          # @api private
+          # @since 0.2.0
+          def table
+            self.class.collect_messages(@exception).each do |message|
+              matched = self.class.match_table(message)
+              return matched if matched
+            end
+            nil
           end
         end
       end

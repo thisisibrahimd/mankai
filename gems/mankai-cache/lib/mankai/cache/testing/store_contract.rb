@@ -32,10 +32,16 @@ module Mankai
         def test_store_writes_and_reads_entries
           assert_nil cache_store.read("a")
           assert_equal true, cache_store.write("a", "one".b, expires_at: nil)
-          assert_equal "one".b, cache_store.read("a")
+          assert_stored("a", "one".b)
 
           cache_store.write("a", "two".b, expires_at: nil)
-          assert_equal "two".b, cache_store.read("a")
+          assert_stored("a", "two".b)
+        end
+
+        # @api private
+        # @since 0.2.0
+        def assert_stored(key, expected)
+          assert_equal expected, cache_store.read(key)
         end
 
         # @api public
