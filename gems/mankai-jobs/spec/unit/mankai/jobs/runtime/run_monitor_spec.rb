@@ -120,4 +120,39 @@ RSpec.describe Mankai::Jobs::Runtime::RunMonitor do
     end
     expect(log.string).to include("reporter down")
   end
+
+  it "still calls error_reporter and on_hung when a :hung subscriber raises" do
+    notifications = Dry::Monitor::Notifications.new(:test)
+    broken_instrumenter = Mankai::Jobs::Instrumenter.new(notifications)
+    notifications.subscribe(:"mankai.jobs.hung") { raise "subscriber boom" }
+    log = StringIO.new
+    reported = []
+    restarted = []
+    mon = described_class.new(
+      instrumenter: broken_instrumenter,
+      error_reporter: ->(error, **) { reported << error },
+      on_hung: ->(envelopes) { restarted.concat(envelopes) },
+      logger: Logger.new(log),
+      clock: clock
+    )
+
+    mon.watch(envelope, Mankai::Jobs::TimeLimit.new) do
+      advance(3600)
+      expect(mon.check.size).to eq(1)
+    end
+    expect(reported.size).to eq(1)
+    expect(restarted.map(&:id)).to eq(["id-1"])
+    expect(log.string).to include("subscriber boom")
+  end
+
+  it "is idempotent across repeated start and stop calls" do
+    monitor.start
+    first_timer = monitor.instance_variable_get(:@timer)
+    monitor.start
+    expect(monitor.instance_variable_get(:@timer)).to equal(first_timer)
+
+    monitor.stop
+    expect(monitor.instance_variable_get(:@timer)).to be_nil
+    expect { monitor.stop }.not_to raise_error
+  end
 end

@@ -67,15 +67,31 @@ module Mankai
 
         # @api private
         # @since 0.1.0
-        def initialize(job_key)
+        def initialize(job_key, serializer: nil)
           @job_key = job_key&.to_s
+          @serializer = serializer
+          @raw_args = nil
+          @args = nil
           @attributes = {}
         end
 
         # @api private
         # @since 0.1.0
         def args(args)
-          tap { @args = Serializer.dump(args) }
+          tap do
+            @raw_args = args
+            @args = @serializer&.dump(args)
+          end
+        end
+
+        # @api private
+        # @since 0.3.0
+        def use_serializer(serializer)
+          return self unless serializer
+
+          @serializer = serializer
+          @args = @serializer.dump(@raw_args) unless @raw_args.nil?
+          self
         end
 
         # @api private
@@ -101,8 +117,9 @@ module Mankai
         # @api private
         # @since 0.1.0
         def match?(envelope)
+          expected_args = dumped_args
           (@job_key.nil? || envelope.job == @job_key) &&
-            (@args.nil? || envelope.args == @args) &&
+            (expected_args.nil? || envelope.args == expected_args) &&
             (@at.nil? || at_match?(envelope.scheduled_at)) &&
             @attributes.all? { |key, value| envelope.public_send(key) == value }
         end
@@ -110,12 +127,21 @@ module Mankai
         # @api private
         # @since 0.1.0
         def describe
-          parts = [@job_key || "any job", @args && "with #{@args}", @attributes.any? && @attributes.inspect,
-                   @at && "at #{@at}"]
+          shown_args = @args || @raw_args
+          parts = [@job_key || "any job", shown_args && "with #{shown_args}",
+                   @attributes.any? && @attributes.inspect, @at && "at #{@at}"]
           parts.select { |part| part }.join(" ")
         end
 
         private
+
+        # @api private
+        # @since 0.3.0
+        def dumped_args
+          return nil if @raw_args.nil?
+
+          @args ||= (@serializer || Serializer.default).dump(@raw_args)
+        end
 
         # @api private
         # @since 0.1.0
@@ -213,6 +239,7 @@ module Mankai
         # @api public
         # @since 0.1.0
         def matches?(backend)
+          @criteria.use_serializer(backend.serializer) if backend.respond_to?(:serializer)
           @actual = backend.enqueued
           count_matches?(@actual.select { |envelope| @criteria.match?(envelope) })
         end
@@ -260,6 +287,7 @@ module Mankai
         # @since 0.1.0
         def matches?(block)
           backend = @backend.call
+          @criteria.use_serializer(backend.serializer) if backend.respond_to?(:serializer)
           before = backend.enqueued.map(&:id)
           block.call
           @actual = backend.enqueued.reject { |envelope| before.include?(envelope.id) }
@@ -326,7 +354,8 @@ module Mankai
         # @api private
         # @since 0.1.0
         def criteria_for(job_key, args, queue, priority, at)
-          criteria = Criteria.new(job_key)
+          serializer = jobs_backend.serializer if jobs_backend.respond_to?(:serializer)
+          criteria = Criteria.new(job_key, serializer: serializer)
           criteria.args(args) if args
           criteria.queue(queue) if queue
           criteria.priority(priority) if priority

@@ -173,12 +173,15 @@ module Mankai
         #
         # @api public
         # @since 0.1.0
-        def envelope_attributes(job_key, args:, serialized_args:, now:, queue: nil, priority: nil)
+        def envelope_attributes(
+          job_key, args:, serialized_args:, now:, queue: nil, priority: nil, serializer: Serializer.default
+        )
           raw_queue = queue.nil? ? resolve_setting(config.queue, args, :queue) : queue
           queue = validate_queue!(raw_queue)
           queue = yield(queue) if block_given?
           request = LockRequest.new(
-            job_key: job_key, args: args, serialized_args: serialized_args, queue: queue, now: now
+            job_key: job_key, args: args, serialized_args: serialized_args, queue: queue, now: now,
+            serializer: serializer
           )
           {
             queue: queue,

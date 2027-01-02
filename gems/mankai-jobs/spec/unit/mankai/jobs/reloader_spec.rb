@@ -118,4 +118,28 @@ RSpec.describe Mankai::Jobs::Reloader do
     expect(described_class.for(app_class.new("/tmp", 0, false, nil))).to be_nil
     expect(described_class.for(Struct.new(:root).new("/tmp"))).to be_nil
   end
+
+  it "does not hold its mutex during @app.reload, handles glob metacharacters in root, and ignores symlink loops" do
+    Dir.mktmpdir do |outer|
+      root = File.join(outer, "app[1]")
+      FileUtils.mkdir_p(File.join(root, "app"))
+      File.write(File.join(root, "app/job.rb"), "1")
+      File.symlink(File.join(root, "app/loop.rb"), File.join(root, "app/loop.rb"))
+
+      reloader = nil
+      changed_during_reload = nil
+      reloading_app = Object.new
+      reloading_app.define_singleton_method(:reload) do
+        changed_during_reload = reloader.changed?
+      end
+      reloader = described_class.new(app: reloading_app, root: root)
+
+      expect(reloader.changed?).to be(false)
+      File.write(File.join(root, "app/added.rb"), "2")
+      expect(reloader.changed?).to be(true)
+      expect(reloader.call).to be(true)
+      expect(changed_during_reload).to be(true)
+      expect(reloader.changed?).to be(false)
+    end
+  end
 end

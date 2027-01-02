@@ -31,6 +31,8 @@ module Mankai
           if @reader.wait_readable(seconds)
             drain
           end
+        rescue IOError
+          nil
         end
 
         # Safe to call from a trap handler.
@@ -46,7 +48,11 @@ module Mankai
         # @api public
         # @since 0.1.0
         def close
-          [@reader, @writer].each { |io| io.close unless io.closed? }
+          [@reader, @writer].each do |io|
+            io.close unless io.closed?
+          rescue IOError
+            nil
+          end
         end
 
         private
@@ -72,7 +78,7 @@ module Mankai
         # @api public
         # @since 0.1.0
         def initialize(size, on_idle: nil, on_error: nil)
-          raise ArgumentError, "pool size must be positive" unless size.positive?
+          raise ArgumentError, "pool size must be positive" unless size.is_a?(Integer) && size.positive?
 
           @size = size
           @on_idle = on_idle
@@ -101,17 +107,24 @@ module Mankai
           available_capacity < size
         end
 
-        # @raise [ArgumentError] if there is no free thread; claim only up to available_capacity
+        # @raise [ArgumentError] if no block is given or there is no free thread; claim only up to available_capacity
         #
         # @api public
         # @since 0.1.0
         def post(&block)
+          raise ArgumentError, "block is required" unless block
+
           @mutex.synchronize do
             raise ArgumentError, "no free thread in pool" unless @available.positive?
 
             @available -= 1
           end
-          @queue << block
+          begin
+            @queue << block
+          rescue StandardError
+            @mutex.synchronize { @available += 1 }
+            raise
+          end
         end
 
         # @api public
@@ -146,16 +159,36 @@ module Mankai
           Thread.new do
             Thread.current.name = "mankai-jobs-#{index}"
             while (block = @queue.pop)
-              begin
-                block.call
-              rescue Exception => exception # rubocop:disable Lint/RescueException
-                @on_error&.call(exception)
-              ensure
-                @mutex.synchronize { @available += 1 }
-                @on_idle&.call
-              end
+              run_block(block)
             end
           end
+        end
+
+        # @api private
+        # @since 0.3.0
+        def run_block(block)
+          block.call
+        rescue Exception => exception # rubocop:disable Lint/RescueException
+          notify_error(exception)
+        ensure
+          @mutex.synchronize { @available += 1 }
+          notify_idle
+        end
+
+        # @api private
+        # @since 0.3.0
+        def notify_error(exception)
+          @on_error&.call(exception)
+        rescue StandardError
+          nil
+        end
+
+        # @api private
+        # @since 0.3.0
+        def notify_idle
+          @on_idle&.call
+        rescue StandardError
+          nil
         end
       end
 
@@ -179,20 +212,11 @@ module Mankai
         # @api public
         # @since 0.1.0
         def start
-          thread = Thread.new do
-            Thread.current.name = "mankai-jobs-timer"
-            until stopped?
-              @sleeper.sleep(@interval)
-              break if stopped?
+          @mutex.synchronize do
+            return self if @thread || @stopped
 
-              begin
-                @block.call
-              rescue StandardError => exception
-                @on_error&.call(exception)
-              end
-            end
+            @thread = Thread.new { run_loop }
           end
-          @mutex.synchronize { @thread = thread }
           self
         end
 
@@ -205,10 +229,40 @@ module Mankai
           end
           @sleeper.wake_up
           thread&.join(5)
-          @sleeper.close
+          @sleeper.close if thread.nil?
         end
 
         private
+
+        # @api private
+        # @since 0.3.0
+        def run_loop
+          Thread.current.name = "mankai-jobs-timer"
+          until stopped?
+            @sleeper.sleep(@interval)
+            break if stopped?
+
+            tick
+          end
+        ensure
+          @sleeper.close
+        end
+
+        # @api private
+        # @since 0.3.0
+        def tick
+          @block.call
+        rescue StandardError => exception
+          notify_error(exception)
+        end
+
+        # @api private
+        # @since 0.3.0
+        def notify_error(exception)
+          @on_error&.call(exception)
+        rescue StandardError
+          nil
+        end
 
         # @api private
         # @since 0.2.0

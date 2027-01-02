@@ -51,6 +51,8 @@ module Mankai
         @logger = logger
         @watch_dirs = normalize_watch_dirs(watch_dirs)
         @mutex = Mutex.new
+        @cond = ConditionVariable.new
+        @reloading = false
         @restart_files = scan_restart_files
         @watched = scan_watched(@restart_files)
       end
@@ -58,9 +60,10 @@ module Mankai
       # @api private
       # @since 0.1.0
       def changed?
+        restart = scan_restart_files
+        watched = scan_watched(restart)
         @mutex.synchronize do
-          restart = scan_restart_files
-          restart != @restart_files || scan_watched(restart) != @watched
+          restart != @restart_files || watched != @watched
         end
       end
 
@@ -69,38 +72,63 @@ module Mankai
       # @api private
       # @since 0.1.0
       def call
-        @mutex.synchronize do
-          warn_on_restart_changes
-          current = scan_watched(@restart_files)
-          return false if current == @watched
+        loop do
+          restart = scan_restart_files
+          current = scan_watched(restart)
+          status, restart_changed = claim_reload(restart, current)
+          Logging.warn(@logger, "restart required", files: restart_changed.join(",")) if restart_changed
+          next if status == :retry
+          return false if status == :unchanged
 
-          started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          @app.reload
-          @watched = current
-          elapsed_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
-          Logging.info(@logger, "reloaded code", duration_ms: elapsed_ms)
-          true
+          return perform_reload(current)
         end
       end
 
       private
 
       # @api private
-      # @since 0.2.0
-      def normalize_watch_dirs(watch_dirs)
-        dirs = Array(watch_dirs).map(&:to_s).reject(&:empty?)
-        (dirs.empty? ? WATCHED : dirs).freeze
+      # @since 0.3.0
+      def claim_reload(restart, current)
+        @mutex.synchronize do
+          if @reloading
+            @cond.wait(@mutex) while @reloading
+            return [:retry, nil]
+          end
+
+          restart_changed = restart == @restart_files ? nil : diff_paths(@restart_files, restart)
+          @restart_files = restart
+          return [:unchanged, restart_changed] if current == @watched
+
+          @reloading = true
+          [:reload, restart_changed]
+        end
+      end
+
+      # @api private
+      # @since 0.3.0
+      def perform_reload(current)
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        reloaded = false
+        begin
+          @app.reload
+          reloaded = true
+        ensure
+          @mutex.synchronize do
+            @watched = current if reloaded
+            @reloading = false
+            @cond.broadcast
+          end
+        end
+        elapsed_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
+        Logging.info(@logger, "reloaded code", duration_ms: elapsed_ms)
+        true
       end
 
       # @api private
       # @since 0.2.0
-      def warn_on_restart_changes
-        current = scan_restart_files
-        return if current == @restart_files
-
-        changed = diff_paths(@restart_files, current)
-        @restart_files = current
-        Logging.warn(@logger, "restart required", files: changed.join(","))
+      def normalize_watch_dirs(watch_dirs)
+        dirs = Array(watch_dirs).map(&:to_s).reject(&:empty?)
+        (dirs.empty? ? WATCHED : dirs).freeze
       end
 
       # @api private
@@ -123,10 +151,11 @@ module Mankai
       # @since 0.2.0
       def scan_watched(restart_files)
         mtimes = {}
+        pattern = File.join("**", "*.{#{EXTENSIONS.join(",")}}")
         @watch_dirs.each do |dir|
           base = File.absolute_path?(dir) ? dir : File.join(@root, dir)
-          pattern = File.join(base, "**", "*.{#{EXTENSIONS.join(",")}}")
-          Dir.glob(pattern).each do |path|
+          glob_paths(pattern, base: base).each do |rel|
+            path = File.join(base, rel)
             next if restart_files.key?(path)
 
             mtime = safe_mtime(path)
@@ -141,8 +170,9 @@ module Mankai
       def scan_restart_files
         mtimes = {}
         RESTART_REQUIRED.each do |relative|
-          Dir.glob(File.join(@root, relative)).each do |path|
-            next unless File.file?(path)
+          glob_paths(relative, base: @root).each do |rel|
+            path = File.join(@root, rel)
+            next unless safe_file?(path)
 
             mtime = safe_mtime(path)
             mtimes[path] = mtime if mtime
@@ -152,10 +182,28 @@ module Mankai
       end
 
       # @api private
+      # @since 0.3.0
+      def glob_paths(pattern, base:)
+        return [] unless Dir.exist?(base)
+
+        Dir.glob(pattern, base: base)
+      rescue Errno::ENOENT, Errno::EACCES, Errno::ELOOP, Errno::ENOTDIR
+        []
+      end
+
+      # @api private
+      # @since 0.3.0
+      def safe_file?(path)
+        File.file?(path)
+      rescue Errno::ENOENT, Errno::EACCES, Errno::ELOOP, Errno::ENOTDIR
+        false
+      end
+
+      # @api private
       # @since 0.2.0
       def safe_mtime(path)
         File.mtime(path).to_f
-      rescue Errno::ENOENT
+      rescue Errno::ENOENT, Errno::EACCES, Errno::ELOOP, Errno::ENOTDIR
         nil
       end
     end

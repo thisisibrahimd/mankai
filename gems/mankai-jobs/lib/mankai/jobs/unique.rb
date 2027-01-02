@@ -69,7 +69,8 @@ module Mankai
         # @api private
         # @since 0.1.0
         def lock_for(request)
-          parts = {"by" => canonical(selection(request.args, request.serialized_args)), "job" => request.job_key}
+          selected = selection(request.args, request.serialized_args, request.serializer)
+          parts = {"by" => canonical(selected), "job" => request.job_key}
           parts["period"] = (request.now.to_r / period).floor if period
           parts["queue"] = request.queue if queue
           Lock.new(key: Digest::SHA256.hexdigest(JSON.generate(parts)), period: period)
@@ -79,23 +80,31 @@ module Mankai
 
         # @api private
         # @since 0.1.0
-        def selection(args, serialized_args)
+        def selection(args, serialized_args, serializer = Serializer.default)
           case by
           when :args then serialized_args
-          when Symbol then serialized_args.fetch(by.to_s) {
-            raise ConfigurationError, "unique argument #{by.inspect} is missing"
-          }
-          when Array then by.to_h { |name| [name.to_s, serialized_args[name.to_s]] }
-          else
-            value = begin
-              by.call(args)
-            rescue ConfigurationError, SerializationError
-              raise
-            rescue StandardError => exception
-              raise ConfigurationError, "unique :by callable failed (#{exception.class}: #{exception.message})"
-            end
-            Serializer.default.dump_value(value, "unique.by")
+          when Symbol then fetch_selection_key(serialized_args, by)
+          when Array then by.to_h { |name| [name.to_s, fetch_selection_key(serialized_args, name)] }
+          else (serializer || Serializer.default).dump_value(call_selection(args), "unique.by")
           end
+        end
+
+        # @api private
+        # @since 0.3.0
+        def fetch_selection_key(serialized_args, name)
+          serialized_args.fetch(name.to_s) do
+            raise ConfigurationError, "unique argument #{name.inspect} is missing"
+          end
+        end
+
+        # @api private
+        # @since 0.3.0
+        def call_selection(args)
+          by.call(args)
+        rescue ConfigurationError, SerializationError
+          raise
+        rescue StandardError => exception
+          raise ConfigurationError, "unique :by callable failed (#{exception.class}: #{exception.message})"
         end
 
         # Sorts hash keys so equal arguments always give the same key.
@@ -198,6 +207,7 @@ module Mankai
             return Duplicate.new(envelope: envelope, existing_id: existing) if existing
 
             @held[lock.key] = envelope.id
+            @expiring.delete(lock.key)
           end
           nil
         end
@@ -213,6 +223,7 @@ module Mankai
 
             if lock.released_by?(status)
               @held.delete(lock.key)
+              @expiring.delete(lock.key)
             else
               expires_at = lock.expires_at(envelope.enqueued_at)
               @expiring[lock.key] = expires_at

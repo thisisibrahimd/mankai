@@ -20,18 +20,29 @@ module Mankai
         # @api public
         # @since 0.1.0
         def self.factory
-          ->(context) { new(runner: context.runner, clock: context.clock) }
+          ->(context) { new(runner: context.runner, clock: context.clock, serializer: context.runner&.serializer) }
         end
 
         # @api public
         # @since 0.1.0
-        def initialize(runner:, clock: -> { Time.now.utc })
+        def initialize(runner:, clock: -> { Time.now.utc }, serializer: nil)
           @runner = runner
           @clock = clock
+          @serializer = serializer
           @jobs = []
           @outcomes = []
           @mutex = Mutex.new
           @unique = Unique::Locks.new(clock: clock)
+        end
+
+        # The serializer used to encode job arguments for this backend, for test matchers.
+        #
+        # @return [Serializer]
+        #
+        # @api public
+        # @since 0.3.0
+        def serializer
+          @serializer || (@runner.serializer if @runner.respond_to?(:serializer)) || Serializer.default
         end
 
         # @api public
