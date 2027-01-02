@@ -23,6 +23,14 @@ module Mankai
     class InvalidKeyError < Error
     end
 
+    # Raised when an operation requires a specific cached value type (e.g. an Integer for
+    # #increment/#decrement) and finds another type stored under that key.
+    #
+    # @api public
+    # @since 0.2.0
+    class InvalidValueError < Error
+    end
+
     # Raised when the serializer cannot turn a value into bytes, e.g. :marshal and a ROM struct.
     # Cache plain data instead (such as `struct.to_h`), or configure a serializer that can.
     #
