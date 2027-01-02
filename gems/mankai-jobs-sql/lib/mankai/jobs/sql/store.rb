@@ -299,7 +299,7 @@ module Mankai
             next 0 if rows.empty?
 
             table(:scheduled).where(id: rows.map { |row| row[:id] }).delete
-            dispatch(records(table(:records).where(id: rows.map { |row| row[:job_id] })), now: current)
+            dispatch_due(records(table(:records).where(id: rows.map { |row| row[:job_id] })), now: current)
             rows.size
           end.tap { |size| event(:dispatch_scheduled, size: size) if size.positive? }
         end
@@ -397,11 +397,18 @@ module Mankai
         # @since 0.1.0
         def dispatch(records, now: self.now)
           due, later = records.partition { |record| record.due?(now) }
-          limited, free = due.partition(&:concurrency_limited?)
-
           table(:scheduled).multi_insert(later.map { |record|
             record.execution_row(now).merge(scheduled_at: record.scheduled_at)
           })
+          dispatch_due(due, now: now)
+        end
+
+        # Puts already-due records into ready or blocked. Call inside a transaction.
+        #
+        # @api private
+        # @since 0.3.0
+        def dispatch_due(records, now: self.now)
+          limited, free = records.partition(&:concurrency_limited?)
           # Sorted so concurrent dispatchers take semaphore row locks in the same order and
           # cannot deadlock each other.
           admitted = limited.sort_by { |record| [record.concurrency_key, record.id] }.select { |record|
@@ -478,14 +485,14 @@ module Mankai
         # @api private
         # @since 0.1.0
         def records(dataset)
-          dataset.all.map { |row| Record.new(row) }
+          dataset.all.map { |row| database.record(row) }
         end
 
         # @api private
         # @since 0.1.0
         def find_record(id)
           row = table(:records).where(id: id).first
-          row && Record.new(row)
+          row && database.record(row)
         end
 
         # @return [Integer, nil] the semaphore id, or nil if the record's key has no free slot
@@ -648,7 +655,7 @@ module Mankai
           claim_ids = claimed.to_h
           position = claimed.each_with_index.to_h { |(job_id, _), index| [job_id, index] }
           table(:records).where(id: claim_ids.keys).all
-            .map { |row| Record.new(row, claim_id: claim_ids.fetch(row[:id]), process_id: process_id) }
+            .map { |row| database.record(row, claim_id: claim_ids.fetch(row[:id]), process_id: process_id) }
             .sort_by { |record| position.fetch(record.id) }
         end
 

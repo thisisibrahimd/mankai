@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "time"
+
 module Mankai
   module Jobs
     module SQL
@@ -31,6 +33,10 @@ module Mankai
         ].map { |name| :"sql.#{name}" }.freeze
 
         # @api private
+        # @since 0.3.0
+        TIMESTAMP_COLUMNS = %i[scheduled_at enqueued_at finished_at].freeze
+
+        # @api private
         # @since 0.1.0
         attr_reader :db, :tables, :clock, :instrumenter
 
@@ -53,7 +59,39 @@ module Mankai
         # @api private
         # @since 0.1.0
         def now
-          clock.call
+          current = clock.call
+          current.respond_to?(:getutc) ? current.getutc : current
+        end
+
+        # Normalizes a timestamp read from the database to UTC, compensating when Sequel has no
+        # database timezone configured (where UTC wall-clock values are stored without an offset
+        # and read back tagged with the host's local timezone).
+        #
+        # @param value [Time, String, nil]
+        # @return [Time, nil]
+        #
+        # @api private
+        # @since 0.3.0
+        def normalize_time(value)
+          return nil if value.nil?
+
+          unconfigured = unconfigured_timezone?
+          return parse_unconfigured_timestamp(value) if unconfigured && value.is_a?(String)
+
+          time = value.is_a?(String) ? db.to_application_timestamp(value) : value
+          time.is_a?(Time) ? coerce_utc(time, unconfigured) : time
+        end
+
+        # Builds a Record with timestamps normalized to UTC.
+        #
+        # @api private
+        # @since 0.3.0
+        def record(row, claim_id: nil, process_id: nil)
+          normalized = row.dup
+          TIMESTAMP_COLUMNS.each do |column|
+            normalized[column] = normalize_time(normalized[column]) if normalized.key?(column)
+          end
+          Record.new(normalized, claim_id: claim_id, process_id: process_id)
         end
 
         # Retried after a deadlock or serialization failure (the database rolled it back), unless
@@ -86,6 +124,30 @@ module Mankai
         end
 
         private
+
+        # @api private
+        # @since 0.3.0
+        def unconfigured_timezone?
+          db.timezone.nil? && Sequel.database_timezone.nil?
+        end
+
+        # @api private
+        # @since 0.3.0
+        def coerce_utc(time, unconfigured)
+          return time.getutc if !unconfigured || time.utc?
+
+          Time.utc(time.year, time.month, time.day, time.hour, time.min, time.sec, time.subsec)
+        end
+
+        # @api private
+        # @since 0.3.0
+        def parse_unconfigured_timestamp(value)
+          if value.match?(/[Zz]\z|[+-]\d\d:?\d\d\z/)
+            Time.parse(value).getutc
+          else
+            Time.parse("#{value} UTC")
+          end
+        end
 
         # @api private
         # @since 0.1.0
