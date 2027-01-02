@@ -81,6 +81,26 @@ RSpec.describe Mankai::Cache::SQL::Store do
     expect(store).to have_received(:update_once).once
   end
 
+  it "bounds retries and raises SerializationFailure when update_once keeps hitting insert conflicts" do
+    allow(store).to receive(:update_once).and_return(false)
+    expect do
+      DB.transaction { store.update("stuck") { |data| [data || "1", nil] } }
+    end.to raise_error(Sequel::SerializationFailure, /after #{described_class::UPDATE_ATTEMPTS} attempts/)
+    expect(store).to have_received(:update_once).exactly(described_class::UPDATE_ATTEMPTS).times
+  end
+
+  it "deduplicates identical key_hash entries in write_multi keeping the last value" do
+    utf8_key = "café"
+    binary_key = utf8_key.b
+    expect(utf8_key.eql?(binary_key)).to be(false)
+
+    store.write_multi({utf8_key => "first", binary_key => "second", "other" => "ok"}, expires_at: nil)
+
+    expect(entries.count).to eq(2)
+    expect(store.read(utf8_key)).to eq("second")
+    expect(store.read("other")).to eq("ok")
+  end
+
   it "works behind a cache" do
     cache = Mankai::Cache.new(store: store, clock: clock)
     expect(cache.fetch(["book", 1], expires_in: 60) { |_key| {"title" => "Dune"} }).to eq("title" => "Dune")
