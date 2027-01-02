@@ -28,7 +28,7 @@ module Mankai
       BUILT_IN_STORES = {
         memory: ->(**options) { Stores::Memory.new(**options) },
         file: ->(**options) { Stores::File.new(**options) },
-        null: ->(**) { Stores::Null.new }
+        null: -> { Stores::Null.new }
       }.freeze
 
       # :memory, :file or :null; a store object; or a factory (responds to call(container)) such
@@ -105,25 +105,101 @@ module Mankai
       # @api private
       # @since 0.1.0
       def start
-        @cache = Cache.new(
-          store: build_store,
-          namespace: config.namespace,
-          expires_in: config.expires_in,
-          coder: build_coder,
-          max_key_size: config.max_key_size,
-          clock: config.clock,
-          instrumenter: @instrumenter || build_instrumenter
-        )
-        register "cache", @cache
+        validate_config!
+        instrumenter = @instrumenter || build_instrumenter
+        coder = build_coder
+        store, owns_store = build_store
+
+        cache = build_and_register_cache(store, owns_store, coder, instrumenter)
+        @cache = cache
+        @owns_store = owns_store
       end
 
       # @api private
       # @since 0.1.0
       def stop
-        @cache&.close
+        @cache&.close if @owns_store
+      ensure
+        @cache = nil
+        @owns_store = false
       end
 
       private
+
+      # @api private
+      # @since 0.2.0
+      def validate_config!
+        validate_notifications_key!
+        validate_clock!
+        validate_max_key_size!
+        validate_expires_in!
+        validate_store_options!
+      end
+
+      # @api private
+      # @since 0.2.0
+      def validate_notifications_key!
+        key = config.notifications_key
+        return if key.nil? || key.is_a?(String) || key.is_a?(Symbol)
+
+        raise ConfigurationError, "notifications_key must be a String, Symbol, or nil, got #{key.inspect}"
+      end
+
+      # @api private
+      # @since 0.2.0
+      def validate_clock!
+        return if config.clock.respond_to?(:call)
+
+        raise ConfigurationError, "clock must respond to #call, got #{config.clock.inspect}"
+      end
+
+      # @api private
+      # @since 0.2.0
+      def validate_max_key_size!
+        max = config.max_key_size
+        return if max.is_a?(Integer) && max >= MIN_MAX_KEY_SIZE
+
+        raise ConfigurationError,
+          "max_key_size must be an Integer of at least #{MIN_MAX_KEY_SIZE}, got #{max.inspect}"
+      end
+
+      # @api private
+      # @since 0.2.0
+      def validate_expires_in!
+        value = config.expires_in
+        return if value.nil?
+        return if value.is_a?(Numeric) && value.real? && value.to_f.finite?
+
+        raise ConfigurationError, "expires_in must be a finite real Numeric or nil, got #{value.inspect}"
+      end
+
+      # @api private
+      # @since 0.2.0
+      def validate_store_options!
+        options = config.store_options
+        unless options.is_a?(Hash) && options.keys.all?(Symbol)
+          raise ConfigurationError, "store_options must be a Hash with Symbol keys, got #{options.inspect}"
+        end
+      end
+
+      # @api private
+      # @since 0.2.0
+      def build_and_register_cache(store, owns_store, coder, instrumenter)
+        cache = Cache.new(
+          store: store,
+          namespace: config.namespace,
+          expires_in: config.expires_in,
+          coder: coder,
+          max_key_size: config.max_key_size,
+          clock: config.clock,
+          instrumenter: instrumenter
+        )
+        register "cache", cache
+        cache
+      rescue StandardError
+        store.close if owns_store && store.respond_to?(:close)
+        raise
+      end
 
       # @api private
       # @since 0.1.0
@@ -139,7 +215,10 @@ module Mankai
       # @api private
       # @since 0.1.0
       def build_instrumenter
+        validate_notifications_key!
         key = config.notifications_key
+        return Instrumenter.new(nil) if key.nil?
+
         Instrumenter.new(target.key?(key) ? target[key] : nil)
       end
 
@@ -148,18 +227,39 @@ module Mankai
       def build_store
         store = config.store
         if store.is_a?(Symbol) || store.is_a?(String)
-          factory = BUILT_IN_STORES.fetch(store.to_sym) do
-            raise ConfigurationError,
-              "unknown store #{store.inspect}; use #{BUILT_IN_STORES.keys.inspect}, a store object, " \
-              "or a factory such as Mankai::Cache::SQL.store(...)"
-          end
-          return factory.call(**store_options(store.to_sym))
+          return [instantiate_built_in_store(store), true]
         end
-        return store if store.respond_to?(:read) && store.respond_to?(:write)
-        return store.call(target) if store.respond_to?(:call)
+        return [store, false] if store.respond_to?(:read) && store.respond_to?(:write)
+        return [instantiate_factory_store(store), true] if store.respond_to?(:call)
 
         raise ConfigurationError, "store must be a name, a store (responds to read and write) or a factory " \
           "(responds to call)"
+      end
+
+      # @api private
+      # @since 0.2.0
+      def instantiate_built_in_store(store)
+        name = store.to_sym
+        factory = BUILT_IN_STORES.fetch(name) do
+          raise ConfigurationError,
+            "unknown store #{store.inspect}; use #{BUILT_IN_STORES.keys.inspect}, a store object, " \
+            "or a factory such as Mankai::Cache::SQL.store(...)"
+        end
+        factory.call(**store_options(name))
+      rescue ArgumentError, TypeError => exception
+        raise ConfigurationError, "invalid store_options for #{name.inspect}: #{exception.message}"
+      end
+
+      # @api private
+      # @since 0.2.0
+      def instantiate_factory_store(factory)
+        built = factory.call(target)
+        unless built.respond_to?(:read) && built.respond_to?(:write)
+          raise ConfigurationError,
+            "store factory must return a store (responds to read and write), got #{built.inspect}"
+        end
+
+        built
       end
 
       # @api private

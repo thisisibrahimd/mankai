@@ -70,6 +70,10 @@ module Mankai
         compress_threshold: 1024,
         max_decompressed_size: DEFAULT_MAX_DECOMPRESSED_SIZE
       )
+        unless compress_threshold.is_a?(Integer) && compress_threshold >= 0
+          raise ConfigurationError,
+            "compress_threshold must be a non-negative Integer, got #{compress_threshold.inspect}"
+        end
         unless max_decompressed_size.is_a?(Integer) && max_decompressed_size.positive?
           raise ConfigurationError,
             "max_decompressed_size must be a positive Integer, got #{max_decompressed_size.inspect}"

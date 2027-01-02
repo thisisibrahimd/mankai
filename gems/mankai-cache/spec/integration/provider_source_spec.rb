@@ -138,13 +138,94 @@ RSpec.describe Mankai::Cache::ProviderSource do
     expect(events).to contain_exactly(include(key: "a", hit: false, time: kind_of(Numeric)))
   end
 
-  it "closes the store when the container stops" do
+  it "does not close a caller-provided or shared store when the container stops" do
     store = Mankai::Cache::Stores::Null.new
     allow(store).to receive(:close)
     app = container { |config| config.store = store }
     app.start(:cache)
     app.stop(:cache)
-    expect(store).to have_received(:close)
+    expect(store).not_to have_received(:close)
+  end
+
+  it "closes an owned built-in or factory-created store when the container stops" do
+    factory_store = Mankai::Cache::Stores::Null.new
+    allow(factory_store).to receive(:close)
+    app = container { |config| config.store = ->(_target) { factory_store } }
+    app.start(:cache)
+    app.stop(:cache)
+    expect(factory_store).to have_received(:close)
+
+    memory_app = container { |config| config.store = :memory }
+    memory_app.start(:cache)
+    memory_store = memory_app["cache"].store
+    allow(memory_store).to receive(:close).and_call_original
+    memory_app.stop(:cache)
+    expect(memory_store).to have_received(:close)
+  end
+
+  it "allows notifications_key: nil without raising NoMethodError" do
+    app = container { |config| config.notifications_key = nil }
+    expect { app.prepare(:cache) }.not_to raise_error
+    cache = app["cache"]
+    expect(cache.instrumenter.notifications).to be_nil
+    expect(cache.fetch("a") { |_key| 1 }).to eq(1)
+  end
+
+  it "raises ConfigurationError for invalid notifications_key, clock, compress_threshold, and store_options" do
+    expect { container { |config| config.notifications_key = 123 }.prepare(:cache) }
+      .to raise_error(Mankai::Cache::ConfigurationError, /notifications_key/)
+    expect { container { |config| config.clock = :not_callable }["cache"] }
+      .to raise_error(Mankai::Cache::ConfigurationError, /clock/)
+    expect { container { |config| config.compress_threshold = -1 }["cache"] }
+      .to raise_error(Mankai::Cache::ConfigurationError, /compress_threshold/)
+    expect { container { |config| config.compress_threshold = nil }["cache"] }
+      .to raise_error(Mankai::Cache::ConfigurationError, /compress_threshold/)
+    expect { container { |config| config.store_options = {unknown_option: true} }["cache"] }
+      .to raise_error(Mankai::Cache::ConfigurationError, /invalid store_options/)
+    expect {
+      container { |config|
+        config.store = :null
+        config.store_options = {unknown_option: true}
+      }["cache"]
+    }.to raise_error(Mankai::Cache::ConfigurationError, /invalid store_options/)
+    expect { container { |config| config.store_options = "not a hash" }["cache"] }
+      .to raise_error(Mankai::Cache::ConfigurationError, /store_options/)
+    expect { container { |config| config.store_options = {"size" => 1024} }["cache"] }
+      .to raise_error(Mankai::Cache::ConfigurationError, /store_options/)
+    expect { container { |config| config.store = ->(_target) { Object.new } }["cache"] }
+      .to raise_error(Mankai::Cache::ConfigurationError, /store factory/)
+  end
+
+  it "validates coder and cache settings before invoking a store factory so no store leaks on error" do
+    built = false
+    factory = ->(_target) {
+      built = true
+      Mankai::Cache::Stores::Null.new
+    }
+
+    expect {
+      container { |config|
+        config.store = factory
+        config.serializer = :bogus
+      }["cache"]
+    }.to raise_error(Mankai::Cache::ConfigurationError)
+    expect(built).to be(false)
+
+    expect {
+      container { |config|
+        config.store = factory
+        config.max_key_size = 10
+      }["cache"]
+    }.to raise_error(Mankai::Cache::ConfigurationError)
+    expect(built).to be(false)
+
+    expect {
+      container { |config|
+        config.store = factory
+        config.expires_in = Float::NAN
+      }["cache"]
+    }.to raise_error(Mankai::Cache::ConfigurationError)
+    expect(built).to be(false)
   end
 
   it "raises ConfigurationError on start when expires_in is non-finite, Complex, or non-numeric" do
