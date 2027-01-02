@@ -206,6 +206,14 @@ module Mankai
           @mutex.synchronize { @closed }
         end
 
+        # Forcibly closes the underlying IO during reactor shutdown.
+        #
+        # @api private
+        # @since 0.1.1
+        def force_close
+          close_io
+        end
+
         private
 
         # @api private

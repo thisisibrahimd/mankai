@@ -32,8 +32,7 @@ module Mankai
       # @api private
       # @since 0.1.0
       def adopt(io, env)
-        ensure_started
-        @session_factory.call(io, env)
+        ensure_started.call(io, env)
       end
 
       # Publishes a control message; works before the server has started, so a job can disconnect
@@ -54,17 +53,10 @@ module Mankai
       # @api private
       # @since 0.1.0
       def stop
-        @mutex.synchronize do
-          return if !@pid.nil? && @pid != Process.pid
-
-          if @pid == Process.pid
-            @sessions.each { |session| session.close_requested(CloseCode::GOING_AWAY) }
-            @executor.shutdown(SHUTDOWN_TIMEOUT)
-            @reactor.stop
-            @pid = nil
-          end
-          @backend.stop
-        end
+        sessions, executor, reactor = detach_owned
+        stop_components(sessions, executor, reactor) if sessions
+      ensure
+        @backend.stop
       end
 
       private
@@ -73,14 +65,15 @@ module Mankai
       # @since 0.1.0
       def ensure_started
         @mutex.synchronize do
-          next if @pid == Process.pid
+          next @session_factory if @pid == Process.pid
 
           # Objects inherited from a parent process are dropped, never stopped.
-          @sessions = Sessions.new
-          @hub = Hub.new(backend: @backend, sessions: @sessions, logger: @logger, instrumenter: @instrumenter)
+          sessions = Sessions.new
+          @sessions = sessions
+          @hub = Hub.new(backend: @backend, sessions: sessions, logger: @logger, instrumenter: @instrumenter)
           @executor = Executor.new(threads: @executor_threads, on_error: ->(error) { report(error) })
           @reactor = Transport::Reactor.new(
-            on_tick: ->(now) { @sessions.each { |session| session.clock_ticked(now) } },
+            on_tick: ->(now) { sessions.each { |session| session.clock_ticked(now) } },
             clock: @clock,
             on_error: ->(error) { report(error) }
           )
@@ -88,13 +81,41 @@ module Mankai
             executor: @executor, reactor: @reactor,
             authentication: @session_dependencies.authentication,
             channels: @session_dependencies.channels,
-            hub: @hub, sessions: @sessions, limits: @limits,
+            hub: @hub, sessions: sessions, limits: @limits,
             instrumenter: @instrumenter, clock: @clock
           )
           @backend.start
           @hub.start
           @pid = Process.pid
           Logging.info(@logger, "server started", pid: @pid)
+          @session_factory
+        end
+      end
+
+      # @api private
+      # @since 0.1.1
+      def detach_owned
+        @mutex.synchronize do
+          owned = @pid == Process.pid ? [@sessions, @executor, @reactor] : nil
+          @sessions = nil
+          @hub = nil
+          @executor = nil
+          @reactor = nil
+          @session_factory = nil
+          @pid = nil
+          owned
+        end
+      end
+
+      # @api private
+      # @since 0.1.1
+      def stop_components(sessions, executor, reactor)
+        sessions.each { |session| session.close_requested(CloseCode::GOING_AWAY) }
+      ensure
+        begin
+          executor.shutdown(SHUTDOWN_TIMEOUT)
+        ensure
+          reactor.stop
         end
       end
 
