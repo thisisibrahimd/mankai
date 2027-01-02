@@ -53,8 +53,14 @@ module Mankai
         # @api private
         # @since 0.2.0
         def self.validate_table!(table)
+          unless table.is_a?(String) || table.is_a?(Symbol)
+            raise ConfigurationError, "invalid table #{table.inspect}; must match #{TABLE_PATTERN.inspect}"
+          end
+
           name = table.to_s
-          return name.to_sym if TABLE_PATTERN.match?(name)
+          if name.encoding.ascii_compatible? && name.valid_encoding? && TABLE_PATTERN.match?(name)
+            return name.to_sym
+          end
 
           raise ConfigurationError, "invalid table #{table.inspect}; must match #{TABLE_PATTERN.inspect}"
         end
@@ -91,9 +97,10 @@ module Mankai
           instrumenter: nil,
           on_error: nil
         )
-          unless EXPIRY_MODES.include?(expiry)
-            raise ConfigurationError, "expiry must be one of #{EXPIRY_MODES.inspect}, got #{expiry.inspect}"
-          end
+          validate_options!(
+            expiry: expiry, expiry_batch_size: expiry_batch_size, max_age: max_age,
+            max_entries: max_entries, max_size: max_size, clock: clock, on_error: on_error
+          )
 
           @db = db
           @table = self.class.validate_table!(table)
@@ -111,6 +118,9 @@ module Mankai
           @writes = 0
           @lock = Mutex.new
           @expiring = nil
+          @pid = Process.pid
+          @closed = false
+          SQL.warn_about_sqlite_locking(@db, logger: @logger)
         end
 
         # @api public
@@ -204,20 +214,29 @@ module Mankai
 
         # Runs an expiry pass now (see Expiry). Expired entries are not looked for one by one.
         #
+        # @param now [Time, Numeric, nil] timestamp to expire against (defaults to `clock.call`)
         # @return [Integer] how many entries were deleted
         #
         # @api public
         # @since 0.1.0
-        def cleanup(_now = nil)
-          @expiry.call(@clock.call)
+        def cleanup(now = nil)
+          @expiry.call(coerce_time(now))
         end
 
-        # Waits for a running background expiry pass.
+        # Stops future background expiry passes and waits for any running pass to finish.
         #
         # @api public
         # @since 0.1.0
         def close
-          @lock.synchronize { @expiring }&.join
+          thread = @lock.synchronize do
+            reset_fork_state
+            @closed = true
+            @expiring
+          end
+          thread&.join
+          nil
+        ensure
+          @lock.synchronize { @expiring = nil if thread && @expiring.equal?(thread) }
         end
 
         # @api private
@@ -321,6 +340,9 @@ module Mankai
         # @since 0.1.0
         def wrote(count)
           due = @lock.synchronize do
+            reset_fork_state
+            next false if @closed
+
             @writes += count
             next false if @writes < @expire_every
 
@@ -336,7 +358,8 @@ module Mankai
         # @since 0.1.0
         def expire_in_background
           @lock.synchronize do
-            return if @expiring&.alive?
+            reset_fork_state
+            return if @closed || @expiring&.alive?
 
             @expiring = Thread.new do
               cleanup
@@ -344,6 +367,77 @@ module Mankai
               report_expiry_error(exception)
             end
           end
+        end
+
+        # @api private
+        # @since 0.2.0
+        def reset_fork_state
+          return if @pid == Process.pid
+
+          @pid = Process.pid
+          @writes = 0
+          @expiring = nil
+          @closed = false
+        end
+
+        # @api private
+        # @since 0.2.0
+        def coerce_time(now)
+          return @clock.call if now.nil?
+          return now if now.is_a?(Time)
+          return Time.at(now) if finite_numeric?(now)
+
+          raise ArgumentError, "now must be a Time, finite Numeric, or nil, got #{now.inspect}"
+        end
+
+        # @api private
+        # @since 0.2.0
+        def validate_options!(expiry:, expiry_batch_size:, max_age:, max_entries:, max_size:, clock:, on_error:)
+          unless EXPIRY_MODES.include?(expiry)
+            raise ConfigurationError, "expiry must be one of #{EXPIRY_MODES.inspect}, got #{expiry.inspect}"
+          end
+
+          validate_positive_integer!(expiry_batch_size, :expiry_batch_size)
+          validate_positive_integer!(max_entries, :max_entries) unless max_entries.nil?
+          validate_positive_integer!(max_size, :max_size) unless max_size.nil?
+          validate_max_age!(max_age) unless max_age.nil?
+          validate_callable!(clock, :clock)
+          validate_callable!(on_error, :on_error) unless on_error.nil?
+        end
+
+        # @api private
+        # @since 0.2.0
+        def validate_positive_integer!(value, name)
+          return if value.is_a?(Integer) && value.positive?
+
+          raise ConfigurationError, "#{name} must be a positive Integer, got #{value.inspect}"
+        end
+
+        # @api private
+        # @since 0.2.0
+        def validate_max_age!(value)
+          return if finite_numeric?(value) && value >= 0
+
+          raise ConfigurationError, "max_age must be a finite non-negative Numeric or nil, got #{value.inspect}"
+        end
+
+        # @api private
+        # @since 0.2.0
+        def validate_callable!(value, name)
+          return if value.respond_to?(:call)
+
+          raise ConfigurationError, "#{name} must respond to #call, got #{value.inspect}"
+        end
+
+        # @api private
+        # @since 0.2.0
+        def finite_numeric?(value)
+          return false unless value.is_a?(Numeric) && value.real? && value.respond_to?(:to_f)
+
+          float = value.to_f
+          float.is_a?(Float) && float.finite?
+        rescue StandardError
+          false
         end
 
         # @api private

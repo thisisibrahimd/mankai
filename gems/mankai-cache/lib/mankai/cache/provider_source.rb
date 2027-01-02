@@ -100,6 +100,7 @@ module Mankai
       # @since 0.2.0
       def prepare
         @instrumenter = build_instrumenter
+        config.store.prepare(@instrumenter) if config.store.respond_to?(:prepare)
       end
 
       # @api private

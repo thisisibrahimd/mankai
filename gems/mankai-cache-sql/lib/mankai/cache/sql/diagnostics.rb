@@ -79,16 +79,32 @@ module Mankai
           # @api private
           # @since 0.2.0
           def table
-            messages = []
-            error = @exception
-            while error
-              messages << error.message
-              error = error.cause
-            end
+            messages = collect_messages(@exception)
             PATTERNS.each do |pattern|
               messages.each { |message| (match = pattern.match(message)) and return match[:table] }
             end
             nil
+          end
+
+          # @api private
+          # @since 0.2.0
+          def collect_messages(error)
+            messages = []
+            seen = {}.compare_by_identity
+            while error && !seen[error]
+              seen[error] = true
+              messages << normalize_message(error.message)
+              error = error.respond_to?(:cause) ? error.cause : nil
+            end
+            messages
+          end
+
+          # @api private
+          # @since 0.2.0
+          def normalize_message(message)
+            text = message.to_s
+            text = text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace) unless text.encoding == Encoding::UTF_8
+            text.valid_encoding? ? text : text.scrub
           end
         end
       end

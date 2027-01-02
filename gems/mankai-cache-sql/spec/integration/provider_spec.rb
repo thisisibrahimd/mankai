@@ -88,4 +88,22 @@ RSpec.describe "SQL store through the provider" do
     app = container { |config| config.store = Mankai::Cache::SQL.store(gateway: Object.new) }
     expect { app["cache"] }.to raise_error(Mankai::Cache::ConfigurationError, /gateway/)
   end
+
+  it "raises ConfigurationError when the configured gateway key is missing or malformed" do
+    missing = container { |config| config.store = Mankai::Cache::SQL.store(gateway: "db.gateways.missing") }
+    expect { missing["cache"] }.to raise_error(Mankai::Cache::ConfigurationError, /not registered/)
+
+    blank = container { |config| config.store = Mankai::Cache::SQL.store(gateway: "") }
+    expect { blank["cache"] }.to raise_error(Mankai::Cache::ConfigurationError, /gateway/)
+  end
+
+  it "registers mankai.cache.sql.error during prepare before start" do
+    require "dry/monitor"
+    bus = Dry::Monitor::Notifications.new(:cache_sql_prepare_test)
+    app = container { |config| config.store = Mankai::Cache::SQL.store }
+    app.register("notifications", bus)
+
+    app.prepare(:cache)
+    expect { bus.subscribe(:"mankai.cache.sql.error") { nil } }.not_to raise_error
+  end
 end
