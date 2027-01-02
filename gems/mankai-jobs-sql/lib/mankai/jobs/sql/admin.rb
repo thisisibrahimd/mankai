@@ -67,7 +67,9 @@ module Mankai
         # @since 0.1.0
         def retry_failed(job_ids)
           @database.transaction do
-            ids = failed_record_ids(job_ids)
+            ids = locked_failed_record_ids(job_ids)
+            next 0 if ids.empty?
+
             table(:failed).where(job_id: ids).delete
             table(:records).where(id: ids).update(scheduled_at: nil, semaphore_id: nil, updated_at: @database.now)
             @store.dispatch(table(:records).where(id: ids).all.map { |row| @database.record(row) })
@@ -83,7 +85,12 @@ module Mankai
         # @api private
         # @since 0.1.0
         def discard_failed(job_ids)
-          table(:records).where(id: failed_record_ids(job_ids)).delete
+          @database.transaction do
+            ids = locked_failed_record_ids(job_ids)
+            next 0 if ids.empty?
+
+            table(:records).where(id: ids).delete
+          end
         end
 
         # Deletes finished jobs (and recurring run markers for deleted jobs) in batches.
@@ -100,7 +107,7 @@ module Mankai
           @store.release_unique_keys(batch_size: batch_size)
           total = delete_finished(cutoff, queues: {queue: queue, excluding_queues: excluding_queues},
             batch_size: batch_size)
-          prune_recurring_runs
+          prune_recurring_runs(cutoff)
           total
         end
 
@@ -117,7 +124,7 @@ module Mankai
           cutoff = @database.to_utc(older_than)
           total = delete_failed(cutoff, queues: {queue: queue, excluding_queues: excluding_queues},
             batch_size: batch_size)
-          prune_recurring_runs
+          prune_recurring_runs(cutoff)
           total
         end
 
@@ -132,8 +139,10 @@ module Mankai
         def apply_retention(retention, batch_size: 500)
           retention = Retention.normalize(retention)
           @store.release_unique_keys(batch_size: batch_size)
-          deleted = delete_per_state(retention, @database.now, batch_size)
-          prune_recurring_runs
+          current = @database.now
+          deleted = delete_per_state(retention, current, batch_size)
+          cutoff = recurring_retention_cutoff(retention, current)
+          prune_recurring_runs(cutoff) if cutoff
           total = deleted.values.sum
           @database.event(:apply_retention, size: total, **deleted) if total.positive?
           total
@@ -192,12 +201,10 @@ module Mankai
         def clear_queue(queue, batch_size: 500)
           total = 0
           loop do
-            ready_ids = table(:ready).where(queue: queue.to_s).limit(batch_size).select(:job_id)
-            records = table(:records).where(id: ready_ids).all.map { |row| @database.record(row) }
-            break if records.empty?
+            deleted = clear_queue_batch(queue.to_s, batch_size)
+            break if deleted.zero?
 
-            total += table(:records).where(id: records.map(&:id)).delete
-            records.each { |record| @store.release_concurrency(record) }
+            total += deleted
           end
           total
         end
@@ -212,6 +219,30 @@ module Mankai
         end
 
         private
+
+        # @api private
+        # @since 0.3.0
+        def clear_queue_batch(queue, batch_size)
+          @database.transaction do
+            ready_rows = locked_ready_batch(queue, batch_size)
+            next 0 if ready_rows.empty?
+
+            records = table(:records).where(id: ready_rows.map { |row| row[:job_id] }).all
+              .map { |row| @database.record(row) }
+            table(:ready).where(id: ready_rows.map { |row| row[:id] }).delete
+            deleted = table(:records).where(id: records.map(&:id)).delete
+            records.each { |record| @store.release_concurrency(record) } if deleted.positive?
+            deleted
+          end
+        end
+
+        # @api private
+        # @since 0.3.0
+        def locked_ready_batch(queue, batch_size)
+          @database.skip_locked(
+            table(:ready).where(queue: queue).order(:id).limit(batch_size).select(:id, :job_id)
+          ).all
+        end
 
         # {succeeded: n, discarded: n, failed: n}: deletions per state, applying each queue's
         # retention, then "*" to the queues not listed.
@@ -272,10 +303,21 @@ module Mankai
           total
         end
 
+        # Deletes orphaned recurring run markers older than `cutoff`, including rows whose job_id
+        # became NULL when their record was deleted.
+        #
         # @api private
         # @since 0.2.0
-        def prune_recurring_runs
-          table(:recurring_runs).exclude(job_id: table(:records).select(:id)).delete
+        def prune_recurring_runs(cutoff)
+          orphaned = Sequel.|({job_id: nil}, Sequel.~(job_id: table(:records).select(:id)))
+          table(:recurring_runs).where(Sequel[:run_at] < cutoff).where(orphaned).delete
+        end
+
+        # @api private
+        # @since 0.3.0
+        def recurring_retention_cutoff(retention, now)
+          max_seconds = retention.values.flat_map(&:values).compact.max
+          max_seconds ? now - max_seconds : nil
         end
 
         # Records finished before `older_than`, except those still holding a unique key: a
@@ -309,16 +351,16 @@ module Mankai
           excluding_queues.any? ? scope.exclude(column => excluding_queues.map(&:to_s)) : scope
         end
 
-        # Record ids of the failed jobs among `job_ids`: UUIDs (Strings) or record ids (Integers).
+        # Locks and returns record ids of failed jobs among `job_ids` inside a transaction.
         #
         # @api private
-        # @since 0.1.0
-        def failed_record_ids(job_ids)
+        # @since 0.3.0
+        def locked_failed_record_ids(job_ids)
           uuids, record_ids = Array(job_ids).partition { |id| id.is_a?(String) }
           record_ids += table(:records).where(uuid: uuids).select_map(:id) if uuids.any?
           return [] if record_ids.empty?
 
-          table(:failed).where(job_id: record_ids).select_map(:job_id)
+          @database.skip_locked(table(:failed).where(job_id: record_ids).select(:job_id)).select_map(:job_id)
         end
 
         # @api private

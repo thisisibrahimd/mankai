@@ -660,5 +660,79 @@ RSpec.describe Mankai::Jobs::SQL::Store do
       stored_meta = JSON.parse(DB[tables[:records]].where(id: record.id).first[:metadata])
       expect(stored_meta["cursor"]).to include("bad")
     end
+
+    it "bounds prune_recurring_runs by run_at cutoff, cleans up NULL job_id markers, and skips unique duplicates" do
+      ephemeral_job = Class.new(Mankai::Jobs::Job) do
+        config.preserve_finished = false
+        config.unique = {}
+        def call(**) = Success()
+      end
+      s = build_stack({"jobs.ephemeral" => ephemeral_job.new})
+      run_at = s.clock.now
+      envelope = s.builder.call("jobs.ephemeral", {k: 1}).value!
+
+      expect(s.store.push_recurring(envelope, task_key: "hourly", run_at: run_at)).to be(true)
+      # Deduplicated by unique: returns false and does not insert a NULL job_id marker.
+      duplicate_env = s.builder.call("jobs.ephemeral", {k: 1}).value!
+      expect(s.store.push_recurring(duplicate_env, task_key: "other", run_at: run_at + 60)).to be(false)
+      expect(DB[tables[:recurring_runs]].where(task_key: "other").count).to eq(0)
+
+      # Job finishes under preserve_finished: false -> record deleted, leaving recurring_runs orphaned.
+      work_off(s)
+      expect(count(:records)).to eq(0)
+
+      # Also test an explicit NULL job_id marker (e.g., ON DELETE SET NULL or legacy NULL row).
+      DB[tables[:recurring_runs]].insert(task_key: "null_marker", run_at: run_at, job_id: nil, created_at: run_at)
+
+      # Pruning older than (run_at - 10) keeps recent markers so a second scheduler cannot duplicate the run.
+      s.store.admin.clear_finished(older_than: run_at - 10)
+      expect(DB[tables[:recurring_runs]].where(task_key: "hourly").count).to eq(1)
+      expect(DB[tables[:recurring_runs]].where(task_key: "null_marker").count).to eq(1)
+      expect(s.store.push_recurring(s.builder.call("jobs.ephemeral", {k: 1}).value!,
+        task_key: "hourly", run_at: run_at)).to be(false)
+
+      # Pruning older than (run_at + 10) cleans up both orphaned and job_id: NULL rows.
+      s.store.admin.clear_finished(older_than: run_at + 10)
+      expect(DB[tables[:recurring_runs]].where(task_key: "hourly").count).to eq(0)
+      expect(DB[tables[:recurring_runs]].where(task_key: "null_marker").count).to eq(0)
+    end
+
+    it "honors declared queue order for ['urgent', '*'] and preserves global priority for ['*'] when another queue is paused" do
+      enqueuer.call("jobs.echo", {n: 1}, queue: "default", priority: 1)
+      enqueuer.call("jobs.echo", {n: 2}, queue: "urgent", priority: 10)
+      enqueuer.call("jobs.echo", {n: 3}, queue: "alpha", priority: 5)
+      worker_id = store.processes.register(kind: :worker, name: "w", pid: 1, hostname: "h")
+
+      claimed = store.claim(["urgent", "*"], 3, worker_id)
+      expect(claimed.map { |r| [r.queue, r.priority] }).to eq([["urgent", 10], ["default", 1], ["alpha", 5]])
+
+      enqueuer.call("jobs.echo", {n: 4}, queue: "a_low", priority: 10)
+      enqueuer.call("jobs.echo", {n: 5}, queue: "z_high", priority: 1)
+      enqueuer.call("jobs.echo", {n: 6}, queue: "paused_q", priority: 0)
+      store.admin.pause("paused_q")
+
+      global = store.claim(["*"], 3, worker_id)
+      expect(global.map { |r| [r.queue, r.priority] }).to eq([["z_high", 1], ["a_low", 10]])
+    end
+
+    it "keeps clear_queue, retry_failed, and discard_failed transactional and leaves claimed jobs untouched" do
+      enqueuer.call("jobs.echo", {n: 1}, queue: "work")
+      enqueuer.call("jobs.echo", {n: 2}, queue: "work")
+      worker_id = store.processes.register(kind: :worker, name: "w", pid: 1, hostname: "h")
+      claimed = store.claim(["work"], 1, worker_id).first
+
+      expect(store.admin.clear_queue("work")).to eq(1)
+      expect(count(:ready)).to eq(0)
+      expect(count(:claimed)).to eq(1)
+      expect(DB[tables[:records]].where(id: claimed.id).count).to eq(1)
+
+      error = Mankai::Jobs::ErrorInfo.from_exception(RuntimeError.new("boom"))
+      store.finish(claimed, Mankai::Jobs::Outcome.failed(claimed.to_envelope, error),
+        process_id: worker_id, claim_id: claimed.claim_id)
+      expect(store.admin.retry_failed([claimed.id])).to eq(1)
+      expect(store.admin.retry_failed([claimed.id])).to eq(0)
+      expect(store.admin.discard_failed([claimed.id])).to eq(0)
+      expect(count(:ready)).to eq(1)
+    end
   end
 end

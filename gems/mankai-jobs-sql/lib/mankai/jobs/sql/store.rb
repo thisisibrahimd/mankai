@@ -124,12 +124,16 @@ module Mankai
         # @since 0.1.0
         def push_recurring(envelope, task_key:, run_at:)
           run_at = @database.to_utc(run_at)
-          transaction do
+          enqueued = transaction do
             job_ids, = write([envelope])
-            table(:recurring_runs).insert(task_key: task_key, run_at: run_at, job_id: job_ids.first, created_at: now)
+            job_id = job_ids.first
+            next false unless job_id
+
+            table(:recurring_runs).insert(task_key: task_key, run_at: run_at, job_id: job_id, created_at: now)
+            true
           end
-          event(:enqueue_recurring, task: task_key, run_at: run_at, enqueued: true)
-          true
+          event(:enqueue_recurring, task: task_key, run_at: run_at, enqueued: enqueued)
+          enqueued
         rescue Sequel::UniqueConstraintViolation
           event(:enqueue_recurring, task: task_key, run_at: run_at, enqueued: false)
           false
@@ -337,9 +341,13 @@ module Mankai
         # @api private
         # @since 0.1.0
         def concurrency_maintenance
-          semaphores.delete_expired
-          keys = table(:blocked).where(Sequel[:expires_at] < now).distinct.select_map(:concurrency_key)
-          keys.count { |key| unblock_next(key) }
+          expired_keys = semaphores.delete_expired_keys
+          candidate_keys = (expired_keys + expired_blocked_keys + unblockable_blocked_keys).uniq
+          unblocked = 0
+          candidate_keys.each do |key|
+            unblocked += 1 while unblock_next(key)
+          end
+          unblocked
         end
 
         # Frees the unique keys of succeeded jobs whose unique period has ended. Rows of jobs that
@@ -735,7 +743,8 @@ module Mankai
           end
         end
 
-        # One dataset per queue, in the order the worker lists them.
+        # One dataset per queue pattern, in declared pattern order, preserving global priority
+        # order across wildcards even when unrelated queues are paused.
         #
         # @api private
         # @since 0.1.0
@@ -744,29 +753,82 @@ module Mankai
           patterns = Array(queues).map(&:to_s)
           patterns = ["*"] if patterns.empty?
           paused = paused_queues
-          return [ready] if patterns.include?("*") && paused.empty?
+          return [ready] if patterns == ["*"] && paused.empty?
 
-          names = patterns.include?("*") ? ready.distinct.select_order_map(:queue) : queue_names(ready, patterns)
-          (names - paused).map { |name| ready.where(queue: name) }
+          datasets_for_patterns(ready, patterns, paused)
         end
 
-        # Exact names as given, and names of ready queues matching each "prefix*", in pattern order.
-        #
         # @api private
-        # @since 0.1.0
-        def queue_names(ready, patterns) # rubocop:disable Metrics/PerceivedComplexity
-          prefixes = patterns.select { |pattern| pattern.end_with?("*") }.map { |pattern| pattern.delete_suffix("*") }
-          found =
-            if prefixes.empty?
-              []
-            else
-              ready.where(Sequel.|(*prefixes.map { |prefix| Sequel.like(:queue, "#{ready.escape_like(prefix)}%") }))
-                .distinct.select_order_map(:queue)
-            end
+        # @since 0.3.0
+        def datasets_for_patterns(ready, patterns, paused)
+          excluded_queues = paused.dup
+          excluded_prefixes = []
+          datasets = []
 
-          patterns.flat_map { |pattern|
-            pattern.end_with?("*") ? found.select { |queue| QueuePatterns.match?(pattern, queue) } : [pattern]
-          }.uniq
+          patterns.each do |pattern|
+            dataset = dataset_for_pattern(ready, pattern, excluded_queues, excluded_prefixes)
+            datasets << dataset if dataset
+            break if pattern == "*"
+          end
+          datasets
+        end
+
+        # @api private
+        # @since 0.3.0
+        def dataset_for_pattern(ready, pattern, excluded_queues, excluded_prefixes)
+          return exclude_covered(ready, excluded_queues, excluded_prefixes) if pattern == "*"
+          if pattern.end_with?("*")
+            return prefix_dataset(ready, pattern.delete_suffix("*"), excluded_queues, excluded_prefixes)
+          end
+          return nil if covered_queue?(pattern, excluded_queues, excluded_prefixes)
+
+          excluded_queues << pattern
+          ready.where(queue: pattern)
+        end
+
+        # @api private
+        # @since 0.3.0
+        def prefix_dataset(ready, prefix, excluded_queues, excluded_prefixes)
+          return nil if excluded_prefixes.any? { |seen| prefix.start_with?(seen) }
+
+          scope = ready.where(Sequel.like(:queue, "#{ready.escape_like(prefix)}%"))
+          scope = exclude_covered(scope, excluded_queues, excluded_prefixes)
+          excluded_prefixes << prefix
+          scope
+        end
+
+        # @api private
+        # @since 0.3.0
+        def covered_queue?(queue, excluded_queues, excluded_prefixes)
+          excluded_queues.include?(queue) || excluded_prefixes.any? { |seen| queue.start_with?(seen) }
+        end
+
+        # @api private
+        # @since 0.3.0
+        def exclude_covered(dataset, excluded_queues, excluded_prefixes)
+          scope = excluded_queues.empty? ? dataset : dataset.exclude(queue: excluded_queues)
+          return scope if excluded_prefixes.empty?
+
+          conditions = excluded_prefixes.map { |prefix| Sequel.like(:queue, "#{dataset.escape_like(prefix)}%") }
+          scope.exclude(Sequel.|(*conditions))
+        end
+
+        # @api private
+        # @since 0.3.0
+        def expired_blocked_keys
+          table(:blocked).where(Sequel[:expires_at] < now).distinct.select_map(:concurrency_key)
+        end
+
+        # @api private
+        # @since 0.3.0
+        def unblockable_blocked_keys
+          blocked = @database.tables[:blocked]
+          sems = @database.tables[:semaphores]
+          table(:blocked)
+            .left_join(sems, key: :concurrency_key)
+            .where(Sequel.|({Sequel[sems][:id] => nil}, Sequel[sems][:value] > 0))
+            .distinct
+            .select_map(Sequel[blocked][:concurrency_key])
         end
       end
     end

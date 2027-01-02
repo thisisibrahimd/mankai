@@ -111,4 +111,73 @@ RSpec.describe "SQL concurrency controls" do
     expect(stack.store.finish(record_b, Mankai::Jobs::Outcome.succeeded(nil))).to be(true)
     expect(stack.store.admin.counts).to include(claimed: 0, blocked: 0, ready: 1, finished: 1)
   end
+
+  it "unblocks all free slots in one maintenance pass including newer blocked jobs whose own expiry is future" do
+    2.times { |n| stack.enqueuer.call("jobs.limited", {account_id: 1, n: n}) }
+    process_id = store.processes.register(kind: :worker, name: "w", pid: 1, hostname: "h")
+    store.claim(["*"], 2, process_id)
+    DB[tables[:claimed]].delete # simulate lost releases
+
+    # Enqueue 2 more jobs at t+50 so their blocked.expires_at is t+110 (still in the future at t+61).
+    stack.clock.advance(50)
+    2.times { |n| stack.enqueuer.call("jobs.limited", {account_id: 1, n: n + 10}) }
+    expect(store.admin.counts).to include(ready: 0, blocked: 2)
+
+    # At t+61 the semaphore expired (at t+60), while the 2 blocked jobs expire at t+110.
+    stack.clock.advance(11)
+    expect(store.concurrency_maintenance).to eq(2)
+    expect(store.admin.counts).to include(ready: 2, blocked: 0)
+  end
+
+  it "reclaims an expired semaphore directly on acquire and skips refreshed semaphores in delete_expired" do
+    sems = store.send(:semaphores)
+    first_id = DB.transaction { sems.acquire(key: "k", limit: 1, duration: 60) }
+    expect(first_id).not_to be_nil
+    expect(DB.transaction { sems.acquire(key: "k", limit: 1, duration: 60) }).to be_nil
+
+    # After expiry, acquire reclaims the expired semaphore directly without waiting for maintenance.
+    stack.clock.advance(61)
+    second_id = DB.transaction { sems.acquire(key: "k", limit: 1, duration: 60) }
+    expect(second_id).not_to be_nil
+    expect(second_id).not_to eq(first_id)
+
+    # A stale release of the old semaphore id must not affect the new row.
+    sems.release(id: first_id, limit: 1, duration: 60)
+    expect(DB[tables[:semaphores]].where(id: second_id).get(:value)).to eq(0)
+
+    # delete_expired re-checks expires_at in its DELETE so a concurrently refreshed row survives.
+    stack.clock.advance(61)
+    fresh_until = stack.clock.now + 120
+    original_dataset = sems.send(:dataset)
+    wrapper_class = Class.new do
+      def initialize(ds, &on_all)
+        @ds = ds
+        @on_all = on_all
+      end
+
+      def all
+        rows = @ds.all
+        @on_all.call(rows)
+        rows
+      end
+
+      def method_missing(name, *, **, &)
+        result = @ds.public_send(name, *, **, &)
+        result.is_a?(Sequel::Dataset) ? self.class.new(result, &@on_all) : result
+      end
+
+      def respond_to_missing?(name, include_private = false)
+        @ds.respond_to?(name, include_private)
+      end
+    end
+
+    allow(sems).to receive(:dataset) do
+      wrapper_class.new(original_dataset) do |rows|
+        original_dataset.where(id: second_id).update(expires_at: fresh_until) if rows.any?
+      end
+    end
+
+    expect(sems.delete_expired).to eq(0)
+    expect(original_dataset.where(id: second_id).count).to eq(1)
+  end
 end

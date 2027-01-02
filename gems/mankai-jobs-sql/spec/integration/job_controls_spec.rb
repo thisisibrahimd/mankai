@@ -144,13 +144,14 @@ RSpec.describe "SQL job controls: unique, snooze, output, preserve, retention, t
       expect(count(:records)).to eq(18) # 6 accounts x 3 values of n
     end
 
-    it "lets a recurring task's duplicate run through without failing the scheduler" do
+    it "skips a recurring task's duplicate run without failing the scheduler or inserting a NULL marker" do
       stack = build_stack({"jobs.x" => ok_job(unique: {}).new})
       stack.enqueuer.call("jobs.x", {})
       envelope = stack.builder.call("jobs.x", {}).value!
 
-      expect(stack.store.push_recurring(envelope, task_key: "t", run_at: stack.clock.now)).to be(true)
+      expect(stack.store.push_recurring(envelope, task_key: "t", run_at: stack.clock.now)).to be(false)
       expect(count(:records)).to eq(1)
+      expect(count(:recurring_runs)).to eq(0)
     end
   end
 
