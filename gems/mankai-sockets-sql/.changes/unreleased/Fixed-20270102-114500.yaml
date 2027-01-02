@@ -1,0 +1,7 @@
+kind: Fixed
+body: >-
+  `Mankai::Sockets::SQL::Options.call` now raises `ConfigurationError` instead of `NoMethodError`,
+  `TypeError`, `ArgumentError`, or `Encoding::CompatibilityError` on non-Hash inputs, unknown or
+  invalid-encoding option keys, invalid-encoding table names, and non-finite (`Infinity` /
+  overflow) `polling_interval` or `late_commit_window` values.
+time: 2027-01-02T11:45:00.000000000Z

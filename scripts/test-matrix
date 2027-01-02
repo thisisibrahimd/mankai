@@ -27,5 +27,16 @@ while read -r name url; do
     )
     echo "${gem} on ${name}: ${summary} (log: ${log})"
   done
+
+  log="${log_dir}/hardening-sql-${name}.log"
+  if ! DATABASE_URL="${url}" bundle exec rspec tools/hardening/spec --tag sql > "${log}" 2>&1; then
+    echo "hardening-sql on ${name} failed (log: ${log})" >&2
+    status=1
+  fi
+  summary=$(
+    grep -E 'examples,|error occurred' "${log}" \
+      | tail -1
+  )
+  echo "hardening-sql on ${name}: ${summary} (log: ${log})"
 done < <(printf 'sqlite\n'; "${root}/scripts/db-matrix" list)
 exit "${status}"

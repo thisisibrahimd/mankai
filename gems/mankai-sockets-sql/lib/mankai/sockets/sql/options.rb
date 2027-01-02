@@ -58,12 +58,15 @@ module Mankai
         # @api private
         # @since 0.1.0
         def validate_table!(table)
-          unless (table.is_a?(String) || table.is_a?(Symbol)) && table.to_s.match?(VALID_TABLE)
-            raise ConfigurationError,
-              "mankai-sockets-sql table must match #{VALID_TABLE.inspect}, got #{table.inspect}"
+          if table.is_a?(String) || table.is_a?(Symbol)
+            name = table.to_s
+            if name.encoding.ascii_compatible? && name.valid_encoding? && VALID_TABLE.match?(name)
+              return name.to_sym
+            end
           end
 
-          table.to_sym
+          raise ConfigurationError,
+            "mankai-sockets-sql table must match #{VALID_TABLE.inspect}, got #{table.inspect}"
         end
 
         # @return [Hash] frozen options with defaults
@@ -72,10 +75,13 @@ module Mankai
         # @api private
         # @since 0.1.0
         def call(raw)
-          options = raw.to_h
-          %i[polling_interval late_commit_window].each do |key|
-            options[key] = options[key].to_f if options[key].is_a?(Integer)
+          unless raw.is_a?(Hash)
+            raise ConfigurationError, "mankai-sockets-sql options must be a Hash, got #{raw.class}"
           end
+
+          options = raw.dup
+          validate_keys!(options)
+          normalize_float_options!(options)
           options[:table] = validate_table!(options[:table]) if options.key?(:table)
 
           result = Schema.call(options)
@@ -84,6 +90,32 @@ module Mankai
           end
 
           DEFAULTS.merge(result.to_h).freeze
+        end
+
+        # @api private
+        # @since 0.1.1
+        def validate_keys!(options)
+          options.each_key do |key|
+            next if key.is_a?(Symbol) && DEFAULTS.key?(key)
+
+            raise ConfigurationError, "unknown mankai-sockets-sql option: #{key.inspect}"
+          end
+        end
+
+        # @api private
+        # @since 0.1.1
+        def normalize_float_options!(options)
+          %i[polling_interval late_commit_window].each do |key|
+            next unless options.key?(key)
+
+            raw_value = options[key]
+            value = raw_value.is_a?(Integer) ? raw_value.to_f : raw_value
+            if value.is_a?(Float) && !value.finite?
+              raise ConfigurationError, "mankai-sockets-sql #{key} must be finite, got #{raw_value.inspect}"
+            end
+
+            options[key] = value
+          end
         end
       end
     end

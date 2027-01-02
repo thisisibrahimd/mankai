@@ -99,8 +99,9 @@ module Mankai
       # @api private
       # @since 0.2.0
       def prepare
-        @instrumenter = build_instrumenter
-        config.store.prepare(@instrumenter) if config.store.respond_to?(:prepare)
+        instrumenter = build_instrumenter
+        @instrumenter = instrumenter if instrumenter.notifications
+        config.store.prepare(@instrumenter) if @instrumenter && config.store.respond_to?(:prepare)
       end
 
       # @api private
@@ -108,6 +109,9 @@ module Mankai
       def start
         validate_config!
         instrumenter = @instrumenter || build_instrumenter
+        if @instrumenter.nil? && instrumenter.notifications && config.store.respond_to?(:prepare)
+          config.store.prepare(instrumenter)
+        end
         coder = build_coder
         store, owns_store = build_store
 
