@@ -336,7 +336,7 @@ module Mankai
     # @since 0.1.0
     def key_for(key)
       name = Key.expand(key)
-      name = "#{namespace}:#{name}" if namespace
+      name = "#{Key.normalize_string(namespace.to_s)}:#{name}" if namespace
       return name if name.bytesize <= max_key_size
 
       digest = Digest::SHA256.hexdigest(name)

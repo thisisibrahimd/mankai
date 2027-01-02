@@ -45,5 +45,43 @@ RSpec.describe Mankai::Cache::Key do
       expect(described_class.version(["list"])).to be_nil
       expect(described_class.version("a")).to be_nil
     end
+
+    it "rejects circular references and excessive nesting depth in .expand and .version" do
+      cyclic_array = []
+      cyclic_array << cyclic_array
+      cyclic_hash = {}
+      cyclic_hash[:self] = cyclic_hash
+
+      expect { described_class.expand(cyclic_array) }.to raise_error(Mankai::Cache::InvalidKeyError, /circular/)
+      expect { described_class.expand(cyclic_hash) }.to raise_error(Mankai::Cache::InvalidKeyError, /circular/)
+      expect { described_class.version(cyclic_array) }.to raise_error(Mankai::Cache::InvalidKeyError, /circular/)
+      expect { described_class.version(cyclic_hash) }.to raise_error(Mankai::Cache::InvalidKeyError, /circular/)
+
+      deep = "leaf"
+      70.times { deep = [deep] }
+      expect { described_class.expand(deep) }.to raise_error(Mankai::Cache::InvalidKeyError, /depth/)
+      expect { described_class.version(deep) }.to raise_error(Mankai::Cache::InvalidKeyError, /depth/)
+
+      shared = ["part"]
+      expect(described_class.expand([shared, shared])).to eq("part/part")
+    end
+
+    it "normalizes valid non-UTF-8 strings and rejects invalid encodings or non-ASCII binary keys" do
+      utf16 = "café".encode("UTF-16BE")
+      latin1 = "café".encode("ISO-8859-1")
+      ascii_bin = "plain".b
+      expect(described_class.expand(utf16)).to eq("café")
+      expect(described_class.expand(latin1)).to eq("café")
+      expect(described_class.expand(ascii_bin)).to eq("plain")
+
+      cache = Mankai::Cache.new(namespace: "ns")
+      expect(cache.key_for(utf16)).to eq("ns:café")
+
+      bad_utf8 = "\xFF".dup.force_encoding("UTF-8")
+      non_ascii_bin = "\xFF".b
+      expect { described_class.expand(bad_utf8) }.to raise_error(Mankai::Cache::InvalidKeyError)
+      expect { described_class.expand(non_ascii_bin) }.to raise_error(Mankai::Cache::InvalidKeyError)
+      expect { cache.key_for(bad_utf8) }.to raise_error(Mankai::Cache::InvalidKeyError)
+    end
   end
 end

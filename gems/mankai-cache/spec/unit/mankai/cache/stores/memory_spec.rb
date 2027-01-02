@@ -43,4 +43,32 @@ RSpec.describe Mankai::Cache::Stores::Memory do
     threads.each(&:join)
     expect(store.read("n")).to eq("800")
   end
+
+  it "validates that size is a positive Integer" do
+    [0, -100, 1.5, "1024", nil].each do |bad|
+      expect { described_class.new(size: bad) }.to raise_error(ArgumentError, /size/)
+    end
+  end
+
+  it "skips entries larger than size without wiping existing entries, while removing stale values for that key" do
+    store = described_class.new(size: 500)
+    store.write("keep", "a" * 50, expires_at: nil)
+    store.write("big", "old", expires_at: nil)
+
+    expect(store.write("big", "x" * 500, expires_at: nil)).to be(false)
+    expect(store.read("keep")).to eq("a" * 50)
+    expect(store.read("big")).to be_nil
+    expect(store.count).to eq(1)
+  end
+
+  it "keeps a newly written entry whose cost is between 75% and 100% of size" do
+    store = described_class.new(size: 500)
+    store.write("old", "a" * 100, expires_at: nil)
+
+    # Cost = 3 + 300 + 120 = 423 (> 375 = 75% of 500, <= 500)
+    expect(store.write("new", "b" * 300, expires_at: nil)).to be(true)
+    expect(store.read("old")).to be_nil
+    expect(store.read("new")).to eq("b" * 300)
+    expect(store.count).to eq(1)
+  end
 end
