@@ -201,5 +201,74 @@ RSpec.describe Mankai::Cache::SQL::Store do
       store.close
       expect(errors.map(&:message)).to eq(["boom"])
     end
+
+    it "honors an explicit Time or Numeric timestamp in #cleanup and rejects invalid timestamps" do
+      store = described_class.new(db: DB, expiry: :inline, clock: clock, max_age: 60, expiry_batch_size: 10)
+      fill(store, 2)
+
+      expect(store.cleanup(clock.now + 30)).to eq(0)
+      expect(store.cleanup((clock.now + 61).to_f)).to eq(2)
+      expect(entries.count).to eq(0)
+      expect { store.cleanup("later") }.to raise_error(ArgumentError, /now/)
+      expect { store.cleanup(Float::NAN) }.to raise_error(ArgumentError, /now/)
+    end
+
+    it "refuses to spawn background expiry threads after #close" do
+      store = described_class.new(db: DB, clock: clock, max_age: 60, expiry_batch_size: 2)
+      store.close
+
+      expect(Thread).not_to receive(:new)
+      fill(store, 3)
+      expect(store.instance_variable_get(:@expiring)).to be_nil
+    end
+
+    it "resets background expiry state safely after a fork" do
+      skip "fork unavailable" unless Process.respond_to?(:fork)
+
+      store = described_class.new(db: DB, clock: clock, max_age: 60, expiry_batch_size: 2)
+      store.close
+      DB.disconnect
+
+      reader, writer = IO.pipe
+      pid = fork do
+        reader.close
+        store.write("child", "v", expires_at: nil)
+        store.close
+        writer.write("ok")
+        writer.close
+        exit!(0)
+      end
+      writer.close
+      output = reader.read
+      reader.close
+      _, status = Process.wait2(pid)
+
+      expect(status).to be_success
+      expect(output).to eq("ok")
+    end
+
+    it "validates store options and table encoding with ConfigurationError" do
+      bad_utf8 = "\xFF".dup.force_encoding("UTF-8")
+      utf16 = "cache_entries".encode("UTF-16BE")
+
+      expect { described_class.new(db: DB, expiry_batch_size: "100") }.to raise_error(Mankai::Cache::ConfigurationError)
+      expect { described_class.new(db: DB, expiry_batch_size: 0) }.to raise_error(Mankai::Cache::ConfigurationError)
+      expect { described_class.new(db: DB, max_age: -1) }.to raise_error(Mankai::Cache::ConfigurationError)
+      expect { described_class.new(db: DB, max_age: Float::INFINITY) }.to raise_error(Mankai::Cache::ConfigurationError)
+      expect { described_class.new(db: DB, max_entries: 0) }.to raise_error(Mankai::Cache::ConfigurationError)
+      expect { described_class.new(db: DB, max_size: -5) }.to raise_error(Mankai::Cache::ConfigurationError)
+      expect { described_class.new(db: DB, clock: :not_callable) }.to raise_error(Mankai::Cache::ConfigurationError)
+      expect { described_class.new(db: DB, on_error: :not_callable) }.to raise_error(Mankai::Cache::ConfigurationError)
+      expect { described_class.new(db: DB, table: bad_utf8) }.to raise_error(Mankai::Cache::ConfigurationError)
+      expect { described_class.new(db: DB, table: utf16) }.to raise_error(Mankai::Cache::ConfigurationError)
+    end
+
+    it "warns about missing SQLite busy_handler_timeout on direct Store.new",
+      if: DATABASE_URL.start_with?("sqlite") do
+      plain = Sequel.connect(DATABASE_URL)
+      expect { described_class.new(db: plain, expiry: :inline) }.to output(/busy_handler_timeout/).to_stderr
+    ensure
+      plain&.disconnect
+    end
   end
 end

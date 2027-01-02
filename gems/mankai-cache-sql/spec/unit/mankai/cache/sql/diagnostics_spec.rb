@@ -49,4 +49,15 @@ RSpec.describe Mankai::Cache::SQL::Diagnostics::MissingTables do
 
     expect(registrations).to eq([["Sequel::DatabaseError", "Mankai::Cache::SQL::Diagnostics::MissingTables"]])
   end
+
+  it "handles invalid UTF-8, binary, and UTF-16BE exception messages without raising" do
+    bad_utf8 = "SQLite3::SQLException: \xFF no such table: cache_entries".dup.force_encoding("UTF-8")
+    utf16 = "no such table: cache_entries".encode("UTF-16BE")
+    binary = "no such table: cache_entries \xFF".b
+
+    [bad_utf8, utf16, binary].each do |msg|
+      diagnostic = described_class.new(StandardError.new(msg))
+      expect(diagnostic.applies?).to be(true)
+    end
+  end
 end

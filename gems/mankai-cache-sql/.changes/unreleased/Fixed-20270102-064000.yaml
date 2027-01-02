@@ -1,0 +1,3 @@
+kind: Fixed
+body: Harden SQL::Store#close and post-fork background expiry lifecycle, honor cleanup(now), validate Store and gateway options with ConfigurationError, scrub Diagnostics messages, warn on direct SQLite Store.new, and register mankai.cache.sql.error on prepare
+time: 2027-01-02T06:40:00.000000Z

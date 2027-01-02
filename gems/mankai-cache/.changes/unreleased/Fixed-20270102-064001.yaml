@@ -1,0 +1,3 @@
+kind: Fixed
+body: Invoke optional store factory #prepare hook in ProviderSource#prepare so custom store backends can register notification events before start
+time: 2027-01-02T06:40:01.000000Z

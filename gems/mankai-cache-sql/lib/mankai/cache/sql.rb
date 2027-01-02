@@ -46,24 +46,26 @@ module Mankai
       # @api public
       # @since 0.1.0
       def self.store(gateway: "db.gateway", logger_key: "logger", notifications_key: "notifications", **options)
-        lambda do |container|
+        factory = lambda do |container|
           logger = options.fetch(:logger) { lookup(container, logger_key) }
           instrumenter = options.fetch(:instrumenter) do
             notifications = lookup(container, notifications_key)
             Instrumenter.new(notifications) if notifications
           end
-          db = database(gateway, container, logger: logger)
+          db = database(gateway, container, logger: logger, warn_sqlite: false)
           Store.new(db: db, **options, logger: logger, instrumenter: instrumenter)
         end
+        factory.define_singleton_method(:prepare) { |instrumenter| instrumenter&.register(:"sql.error") }
+        factory
       end
 
       # @api private
       # @since 0.1.0
-      def self.database(gateway, container, logger: nil)
-        gateway = container[gateway] if gateway.is_a?(String)
+      def self.database(gateway, container, logger: nil, warn_sqlite: true)
+        gateway = lookup_gateway(container, gateway) if gateway.is_a?(String)
         gateway = gateway.connection if gateway.respond_to?(:connection) && !gateway.is_a?(Sequel::Database)
         if gateway.is_a?(Sequel::Database)
-          warn_about_sqlite_locking(gateway, logger: logger)
+          warn_about_sqlite_locking(gateway, logger: logger) if warn_sqlite
           return gateway
         end
 
@@ -73,8 +75,35 @@ module Mankai
 
       # @api private
       # @since 0.2.0
+      def self.lookup_gateway(container, key)
+        unless valid_container_key?(key) && container.respond_to?(:[])
+          raise ConfigurationError, "gateway #{key.inspect} could not be resolved from the container"
+        end
+        if container.respond_to?(:key?) && !container.key?(key)
+          raise ConfigurationError,
+            "gateway #{key.inspect} is not registered in the container; configure gateway: or register #{key.inspect}"
+        end
+
+        container[key]
+      rescue KeyError => exception
+        raise ConfigurationError, "gateway #{key.inspect} is not registered in the container: #{exception.message}"
+      end
+
+      # @api private
+      # @since 0.2.0
       def self.lookup(container, key)
-        container[key] if container && key && container.respond_to?(:key?) && container.key?(key)
+        return unless valid_container_key?(key) && container.respond_to?(:key?) && container.key?(key)
+
+        container[key]
+      end
+
+      # @api private
+      # @since 0.2.0
+      def self.valid_container_key?(key)
+        return false unless key.is_a?(String) || key.is_a?(Symbol)
+
+        text = key.to_s
+        text.encoding.ascii_compatible? && text.valid_encoding? && !text.split(".").empty?
       end
 
       # See the README: a SQLite connection waiting for a lock otherwise stalls every thread.
