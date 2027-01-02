@@ -118,7 +118,7 @@ module Mankai
       # @api private
       # @since 0.1.0
       def stop
-        @cache&.close if @owns_store
+        @cache.close if @owns_store && @cache&.store.respond_to?(:close)
       ensure
         @cache = nil
         @owns_store = false
@@ -140,9 +140,11 @@ module Mankai
       # @since 0.2.0
       def validate_notifications_key!
         key = config.notifications_key
-        return if key.nil? || key.is_a?(String) || key.is_a?(Symbol)
+        return if key.nil?
+        return if (key.is_a?(String) || key.is_a?(Symbol)) && !key.to_s.split(".").empty?
 
-        raise ConfigurationError, "notifications_key must be a String, Symbol, or nil, got #{key.inspect}"
+        raise ConfigurationError,
+          "notifications_key must be a non-empty String, Symbol, or nil, got #{key.inspect}"
       end
 
       # @api private
@@ -167,10 +169,20 @@ module Mankai
       # @since 0.2.0
       def validate_expires_in!
         value = config.expires_in
-        return if value.nil?
-        return if value.is_a?(Numeric) && value.real? && value.to_f.finite?
+        return if value.nil? || finite_numeric?(value)
 
         raise ConfigurationError, "expires_in must be a finite real Numeric or nil, got #{value.inspect}"
+      end
+
+      # @api private
+      # @since 0.2.0
+      def finite_numeric?(value)
+        return false unless value.is_a?(Numeric) && value.real? && value.respond_to?(:to_f)
+
+        float = value.to_f
+        float.is_a?(Float) && float.finite?
+      rescue StandardError
+        false
       end
 
       # @api private
@@ -217,7 +229,7 @@ module Mankai
       def build_instrumenter
         validate_notifications_key!
         key = config.notifications_key
-        return Instrumenter.new(nil) if key.nil?
+        return Instrumenter::NULL if key.nil?
 
         Instrumenter.new(target.key?(key) ? target[key] : nil)
       end

@@ -229,4 +229,12 @@ RSpec.describe Mankai::Cache::Coder do
       expect(coder.load(corrupted)).to be_nil
     end
   end
+
+  it "validates compress_threshold in initialize" do
+    expect(described_class.new(compress_threshold: 0).compress_threshold).to eq(0)
+    [-1, nil, 1.5, "1024", false].each do |bad|
+      expect { described_class.new(compress_threshold: bad) }
+        .to raise_error(Mankai::Cache::ConfigurationError, /compress_threshold/)
+    end
+  end
 end
