@@ -213,28 +213,64 @@ RSpec.describe Mankai::Cache::SQL::Store do
       expect { store.cleanup(Float::NAN) }.to raise_error(ArgumentError, /now/)
     end
 
-    it "refuses to spawn background expiry threads after #close" do
+    it "refuses to spawn background expiry threads after #close and waits for in-flight passes across concurrent callers" do
+      entered = Queue.new
+      release = Queue.new
+      expiry_runs = 0
       store = described_class.new(db: DB, clock: clock, max_age: 60, expiry_batch_size: 2)
-      store.close
+      allow(store.expiry).to receive(:call) do |_now|
+        expiry_runs += 1
+        entered << true
+        release.pop
+        0
+      end
 
-      expect(Thread).not_to receive(:new)
-      fill(store, 3)
+      store.write("first", "v", expires_at: nil)
+      entered.pop
+
+      closer1 = Thread.new { store.close }
+      closer2 = Thread.new { store.close }
+      Thread.pass until closer1.status == "sleep" && closer2.status == "sleep"
+
+      expect(closer1.alive?).to be(true)
+      expect(closer2.alive?).to be(true)
+
+      release << true
+      closer1.join(5)
+      closer2.join(5)
+      expect(closer1.alive?).to be(false)
+      expect(closer2.alive?).to be(false)
       expect(store.instance_variable_get(:@expiring)).to be_nil
+
+      # Racing writes after close must not spawn any new background expiry threads.
+      3.times { |i| store.write("after#{i}", "v", expires_at: nil) }
+      expect(store.instance_variable_get(:@expiring)).to be_nil
+      expect(expiry_runs).to eq(1)
     end
 
-    it "resets background expiry state safely after a fork" do
+    it "resets inherited expiry thread, write counter, and closed state after a fork" do
       skip "fork unavailable" unless Process.respond_to?(:fork)
 
-      store = described_class.new(db: DB, clock: clock, max_age: 60, expiry_batch_size: 2)
-      store.close
+      store = described_class.new(db: DB, clock: clock, max_age: 60, expiry_batch_size: 4)
+      store.write("old", "v", expires_at: nil)
+      # Simulate an inherited parent expiry thread handle and non-zero counter, then close before fork.
+      parent_thread = Thread.new { nil }.join
+      store.instance_variable_set(:@expiring, parent_thread)
+      store.instance_variable_set(:@writes, 1)
       DB.disconnect
 
       reader, writer = IO.pipe
       pid = fork do
         reader.close
-        store.write("child", "v", expires_at: nil)
+        clock.advance(120)
+        # Child must reset parent @writes/@expiring without joining parent_thread, and run its own expiry.
+        store.write("child1", "v", expires_at: nil)
+        after_first_write_pid = store.instance_variable_get(:@pid)
+        after_first_write_count = store.instance_variable_get(:@writes)
+        store.write("child2", "v", expires_at: nil)
         store.close
-        writer.write("ok")
+        remaining = DB[:cache_entries].select_map(:key).sort
+        writer.write("#{after_first_write_pid == Process.pid}|#{after_first_write_count}|#{remaining.join(",")}")
         writer.close
         exit!(0)
       end
@@ -244,7 +280,7 @@ RSpec.describe Mankai::Cache::SQL::Store do
       _, status = Process.wait2(pid)
 
       expect(status).to be_success
-      expect(output).to eq("ok")
+      expect(output).to eq("true|1|child1,child2")
     end
 
     it "validates store options and table encoding with ConfigurationError" do

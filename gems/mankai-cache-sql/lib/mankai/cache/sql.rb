@@ -54,6 +54,8 @@ module Mankai
           end
           db = database(gateway, container, logger: logger, warn_sqlite: false)
           Store.new(db: db, **options, logger: logger, instrumenter: instrumenter)
+        rescue ArgumentError => exception
+          raise ConfigurationError, exception.message
         end
         factory.define_singleton_method(:prepare) { |instrumenter| instrumenter&.register(:"sql.error") }
         factory
@@ -103,7 +105,7 @@ module Mankai
         return false unless key.is_a?(String) || key.is_a?(Symbol)
 
         text = key.to_s
-        text.encoding.ascii_compatible? && text.valid_encoding? && !text.split(".").empty?
+        text.encoding.ascii_compatible? && text.valid_encoding? && !text.include?("\x00") && !text.split(".").empty?
       end
 
       # See the README: a SQLite connection waiting for a lock otherwise stalls every thread.

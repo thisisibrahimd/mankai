@@ -231,12 +231,12 @@ module Mankai
           thread = @lock.synchronize do
             reset_fork_state
             @closed = true
-            running = @expiring
-            @expiring = nil
-            running
+            @expiring
           end
           thread&.join
           nil
+        ensure
+          @lock.synchronize { @expiring = nil if thread && @expiring.equal?(thread) }
         end
 
         # @api private
