@@ -80,7 +80,8 @@ module Mankai
             return name
           end
 
-          raise ConfigurationError, "retention queue key must be valid UTF-8 without NUL bytes, got #{queue.inspect}"
+          raise ConfigurationError,
+            "retention queue key must be a non-empty valid UTF-8 string without NUL bytes, got #{queue.inspect}"
         end
 
         # @api private

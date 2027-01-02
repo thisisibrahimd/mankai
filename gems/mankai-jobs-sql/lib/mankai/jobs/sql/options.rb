@@ -254,11 +254,20 @@ module Mankai
         def coerce_process_numbers(process)
           return process unless process.is_a?(Hash)
 
-          normalized = process.transform_keys { |key| key.is_a?(String) ? key.to_sym : key }
+          normalized = process.transform_keys { |key| safe_symbolize_key(key) }
           %i[polling_interval fallback_polling_interval].each do |key|
             normalized[key] = normalized[key].to_f if normalized[key].is_a?(Integer)
           end
           normalized
+        end
+
+        # @api private
+        # @since 0.3.0
+        def safe_symbolize_key(key)
+          return key unless key.is_a?(String) && key.valid_encoding?
+          return key unless key.encoding == Encoding::UTF_8 || key.encoding == Encoding::US_ASCII
+
+          key.to_sym
         end
       end
     end
