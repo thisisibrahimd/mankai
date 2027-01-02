@@ -97,23 +97,37 @@ RSpec.describe "connections across fork", if: Process.respond_to?(:fork) do
 
     DB.disconnect
     reader, writer = IO.pipe
-    child_pid = fork do
+    rebuild_pid = fork do
       reader.close
-      backend.close
-      closed_parent = disconnected_pids.dup
       child_store = backend.process_store
       rebuilt = !child_store.equal?(parent_store)
+      parent_untouched = disconnected_pids.empty?
       backend.close
-      writer.write("#{closed_parent.empty?},#{rebuilt},#{disconnected_pids == [Process.pid]}")
+      writer.write("#{rebuilt},#{parent_untouched},#{disconnected_pids == [Process.pid]}")
       writer.close
       exit!(0)
     end
     writer.close
-    result = reader.read
+    rebuild_result = reader.read
     reader.close
-    Process.wait(child_pid)
+    Process.wait(rebuild_pid)
+    expect(rebuild_result).to eq("true,true,true")
 
-    expect(result).to eq("true,true,true")
+    DB.disconnect
+    close_reader, close_writer = IO.pipe
+    close_pid = fork do
+      close_reader.close
+      backend.close
+      close_writer.write(disconnected_pids.empty?.to_s)
+      close_writer.close
+      exit!(0)
+    end
+    close_writer.close
+    close_result = close_reader.read
+    close_reader.close
+    Process.wait(close_pid)
+    expect(close_result).to eq("true")
+
     backend.close
     expect(disconnected_pids).to eq([Process.pid])
   end

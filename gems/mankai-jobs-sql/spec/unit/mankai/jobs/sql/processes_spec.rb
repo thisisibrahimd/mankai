@@ -213,11 +213,24 @@ RSpec.describe "SQL processes" do
     supervisor = backend(dispatchers: []).supervisor(mode: :async, only: [:worker])
     thread = Thread.new { supervisor.run_with_signals }
 
-    eventually(timeout: 5) { supervisor.instance_variable_get(:@signal_writer) }
-    supervisor.send(:enqueue_signal, "Q")
-    thread.join(10)
+    reader = nil
+    writer = nil
+    begin
+      eventually(timeout: 5) do
+        reader = supervisor.instance_variable_get(:@signal_reader)
+        writer = supervisor.instance_variable_get(:@signal_writer)
+        reader && writer
+      end
+      supervisor.send(:enqueue_signal, "Q")
+      expect(thread.join(10)).not_to be_nil
+    ensure
+      supervisor.stop
+      thread.join(5)
+    end
 
     expect(supervisor.instance_variable_get(:@immediate)).to be(true)
+    expect(reader).to be_closed
+    expect(writer).to be_closed
     expect(supervisor.instance_variable_get(:@signal_reader)).to be_nil
     expect(supervisor.instance_variable_get(:@signal_writer)).to be_nil
   end

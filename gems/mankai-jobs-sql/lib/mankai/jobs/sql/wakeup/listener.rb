@@ -168,6 +168,8 @@ module Mankai
           # @since 0.2.0
           def listening
             was_lost = @mutex.synchronize do
+              return if @stopping
+
               previously_lost = @lost
               @lost = false
               @healthy = true
@@ -185,6 +187,8 @@ module Mankai
           # @since 0.2.0
           def lost(error)
             was_healthy, should_report = @mutex.synchronize do
+              return if @stopping
+
               previously_healthy = @healthy
               previously_lost = @lost
               @healthy = false

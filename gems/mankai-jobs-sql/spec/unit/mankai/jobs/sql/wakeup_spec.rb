@@ -286,6 +286,22 @@ RSpec.describe Mankai::Jobs::SQL::Wakeup do
 
       expect(recorded).to eq(%i[wakeup_lost wakeup_restored])
     end
+
+    it "stops promptly during a long reconnect backoff and ignores listening after stop" do
+      @listener = listener_class.new(
+        connect: -> { raise Sequel::DatabaseConnectionError, "refused" },
+        process_id: 1, events: recorder, min_backoff: 30
+      ).start(->(_) {})
+      eventually(timeout: 2) { events.any? }
+
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      @listener.stop
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
+
+      @listener.send(:listening)
+      expect(@listener.healthy?).to be(false)
+      @listener = nil
+    end
   end
 
   describe "Hub across fork", if: Process.respond_to?(:fork) do
