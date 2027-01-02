@@ -691,13 +691,19 @@ RSpec.describe Mankai::Jobs::SQL::Store do
       expect(s.store.push_recurring(s.builder.call("jobs.ephemeral", {k: 1}).value!,
         task_key: "hourly", run_at: run_at)).to be(false)
 
+      # apply_retention skips pruning when all retentions are nil, and respects the max retention window.
+      s.store.admin.apply_retention({"*" => nil})
+      expect(DB[tables[:recurring_runs]].where(task_key: "hourly").count).to eq(1)
+      s.store.admin.apply_retention({"*" => 60})
+      expect(DB[tables[:recurring_runs]].where(task_key: "hourly").count).to eq(1)
+
       # Pruning older than (run_at + 10) cleans up both orphaned and job_id: NULL rows.
       s.store.admin.clear_finished(older_than: run_at + 10)
       expect(DB[tables[:recurring_runs]].where(task_key: "hourly").count).to eq(0)
       expect(DB[tables[:recurring_runs]].where(task_key: "null_marker").count).to eq(0)
     end
 
-    it "honors declared queue order for ['urgent', '*'] and preserves global priority for ['*'] when another queue is paused" do
+    it "honors declared queue order for ['urgent', '*'] and prefix patterns, preserving global priority with paused queues" do
       enqueuer.call("jobs.echo", {n: 1}, queue: "default", priority: 1)
       enqueuer.call("jobs.echo", {n: 2}, queue: "urgent", priority: 10)
       enqueuer.call("jobs.echo", {n: 3}, queue: "alpha", priority: 5)
@@ -713,25 +719,56 @@ RSpec.describe Mankai::Jobs::SQL::Store do
 
       global = store.claim(["*"], 3, worker_id)
       expect(global.map { |r| [r.queue, r.priority] }).to eq([["z_high", 1], ["a_low", 10]])
+
+      enqueuer.call("jobs.echo", {n: 7}, queue: "mail_urgent", priority: 20)
+      enqueuer.call("jobs.echo", {n: 8}, queue: "mail_a", priority: 10)
+      enqueuer.call("jobs.echo", {n: 9}, queue: "mail_z", priority: 1)
+      enqueuer.call("jobs.echo", {n: 10}, queue: "mail_paused", priority: 0)
+      enqueuer.call("jobs.echo", {n: 11}, queue: "other", priority: 0)
+      store.admin.pause("mail_paused")
+
+      prefixed = store.claim(["mail_urgent", "mail*", "*"], 5, worker_id)
+      expect(prefixed.map { |r| [r.queue, r.priority] }).to eq(
+        [["mail_urgent", 20], ["mail_z", 1], ["mail_a", 10], ["other", 0]]
+      )
     end
 
-    it "keeps clear_queue, retry_failed, and discard_failed transactional and leaves claimed jobs untouched" do
+    it "locks rows inside transactions via skip_locked for clear_queue, retry_failed, and discard_failed" do
+      lock_calls = []
+      allow(store.database).to receive(:skip_locked).and_wrap_original do |orig, ds|
+        lock_calls << [ds.first_source_table, DB.in_transaction?]
+        orig.call(ds)
+      end
+
       enqueuer.call("jobs.echo", {n: 1}, queue: "work")
       enqueuer.call("jobs.echo", {n: 2}, queue: "work")
+      enqueuer.call("jobs.echo", {n: 3}, queue: "work")
       worker_id = store.processes.register(kind: :worker, name: "w", pid: 1, hostname: "h")
-      claimed = store.claim(["work"], 1, worker_id).first
+      claimed_a, claimed_b = store.claim(["work"], 2, worker_id)
 
+      lock_calls.clear
       expect(store.admin.clear_queue("work")).to eq(1)
+      expect(lock_calls).to include([tables[:ready], true])
       expect(count(:ready)).to eq(0)
-      expect(count(:claimed)).to eq(1)
-      expect(DB[tables[:records]].where(id: claimed.id).count).to eq(1)
+      expect(count(:claimed)).to eq(2)
+      expect(DB[tables[:records]].where(id: [claimed_a.id, claimed_b.id]).count).to eq(2)
 
       error = Mankai::Jobs::ErrorInfo.from_exception(RuntimeError.new("boom"))
-      store.finish(claimed, Mankai::Jobs::Outcome.failed(claimed.to_envelope, error),
-        process_id: worker_id, claim_id: claimed.claim_id)
-      expect(store.admin.retry_failed([claimed.id])).to eq(1)
-      expect(store.admin.retry_failed([claimed.id])).to eq(0)
-      expect(store.admin.discard_failed([claimed.id])).to eq(0)
+      store.finish(claimed_a, Mankai::Jobs::Outcome.failed(claimed_a.to_envelope, error),
+        process_id: worker_id, claim_id: claimed_a.claim_id)
+      store.finish(claimed_b, Mankai::Jobs::Outcome.failed(claimed_b.to_envelope, error),
+        process_id: worker_id, claim_id: claimed_b.claim_id)
+
+      lock_calls.clear
+      expect(store.admin.retry_failed([claimed_a.id])).to eq(1)
+      expect(lock_calls).to eq([[tables[:failed], true]])
+      expect(store.admin.retry_failed([claimed_a.id])).to eq(0)
+      expect(store.admin.discard_failed([claimed_a.id])).to eq(0)
+
+      lock_calls.clear
+      expect(store.admin.discard_failed([claimed_b.id])).to eq(1)
+      expect(lock_calls).to eq([[tables[:failed], true]])
+      expect(DB[tables[:records]].where(id: claimed_b.id).count).to eq(0)
       expect(count(:ready)).to eq(1)
     end
   end

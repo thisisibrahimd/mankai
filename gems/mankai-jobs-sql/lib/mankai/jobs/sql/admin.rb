@@ -223,17 +223,32 @@ module Mankai
         # @api private
         # @since 0.3.0
         def clear_queue_batch(queue, batch_size)
+          deleted, released = delete_ready_batch(queue, batch_size)
+          release_batch_concurrency(released)
+          deleted
+        end
+
+        # @api private
+        # @since 0.3.0
+        def delete_ready_batch(queue, batch_size)
           @database.transaction do
             ready_rows = locked_ready_batch(queue, batch_size)
-            next 0 if ready_rows.empty?
+            next [0, []] if ready_rows.empty?
 
             records = table(:records).where(id: ready_rows.map { |row| row[:job_id] }).all
               .map { |row| @database.record(row) }
             table(:ready).where(id: ready_rows.map { |row| row[:id] }).delete
-            deleted = table(:records).where(id: records.map(&:id)).delete
-            records.each { |record| @store.release_concurrency(record) } if deleted.positive?
-            deleted
+            count = table(:records).where(id: records.map(&:id)).delete
+            [count, count.positive? ? records : []]
           end
+        end
+
+        # @api private
+        # @since 0.3.0
+        def release_batch_concurrency(records)
+          records.select(&:concurrency_limited?)
+            .sort_by { |record| [record.concurrency_key, record.id] }
+            .each { |record| @store.release_concurrency(record) }
         end
 
         # @api private
@@ -360,7 +375,9 @@ module Mankai
           record_ids += table(:records).where(uuid: uuids).select_map(:id) if uuids.any?
           return [] if record_ids.empty?
 
-          @database.skip_locked(table(:failed).where(job_id: record_ids).select(:job_id)).select_map(:job_id)
+          @database.skip_locked(
+            table(:failed).where(job_id: record_ids).order(:job_id).select(:job_id)
+          ).select_map(:job_id)
         end
 
         # @api private
