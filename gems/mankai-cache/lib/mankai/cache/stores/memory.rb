@@ -34,6 +34,10 @@ module Mankai
         # @api public
         # @since 0.1.0
         def initialize(size: 32 * 1024 * 1024)
+          unless size.is_a?(Integer) && size.positive?
+            raise ArgumentError, "size must be a positive Integer, got #{size.inspect}"
+          end
+
           @size = size
           @entries = {}
           @bytes = 0
@@ -66,10 +70,15 @@ module Mankai
         def write(key, data, expires_at:)
           expires_at = encode_expiry(expires_at)
           @monitor.synchronize do
+            if cost(key, data) > size
+              remove(key)
+              next false
+            end
+
             put(key, data, expires_at)
             prune if @bytes > size
+            true
           end
-          true
         end
 
         # @api public
@@ -134,13 +143,14 @@ module Mankai
           item
         end
 
-        # Evicts the least recently used entries until three quarters of `size` are used.
+        # Evicts the least recently used entries until three quarters of `size` are used, keeping
+        # a single entry that fits within `size` intact.
         #
         # @api private
         # @since 0.1.0
         def prune
           target = size * 3 / 4
-          remove(@entries.first.first) while @bytes > target && @entries.any?
+          remove(@entries.first.first) while @bytes > target && (@entries.size > 1 || @bytes > size)
         end
 
         # @api private

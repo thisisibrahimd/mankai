@@ -1,0 +1,3 @@
+kind: Fixed
+body: Prevent Stores::Memory from wiping cached entries on oversized writes, validate positive Integer size, normalize/validate cache key encodings, and guard Serializers::JSON and Key against circular references and excessive nesting depth
+time: 2027-01-02T06:43:00.000000Z

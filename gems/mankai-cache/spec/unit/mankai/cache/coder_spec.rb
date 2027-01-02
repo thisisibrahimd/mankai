@@ -237,4 +237,26 @@ RSpec.describe Mankai::Cache::Coder do
         .to raise_error(Mankai::Cache::ConfigurationError, /compress_threshold/)
     end
   end
+
+  it "rejects circular references and excessive nesting depth in Serializers::JSON without SystemStackError" do
+    coder = described_class.new(serializer: :json)
+    cyclic_array = []
+    cyclic_array << cyclic_array
+    cyclic_hash = {}
+    cyclic_hash["self"] = cyclic_hash
+
+    expect { coder.dump(entry.with(value: cyclic_array)) }
+      .to raise_error(Mankai::Cache::SerializationError, /circular/)
+    expect { coder.dump(entry.with(value: cyclic_hash)) }
+      .to raise_error(Mankai::Cache::SerializationError, /circular/)
+
+    deep = 1
+    110.times { deep = [deep] }
+    expect { coder.dump(entry.with(value: deep)) }
+      .to raise_error(Mankai::Cache::SerializationError, /depth/)
+
+    shared = {"x" => 1}
+    loaded = coder.load(coder.dump(entry.with(value: [shared, shared])))
+    expect(loaded.value).to eq([{"x" => 1}, {"x" => 1}])
+  end
 end
