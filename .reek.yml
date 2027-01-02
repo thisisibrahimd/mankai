@@ -63,6 +63,8 @@ exclude_paths:
   - gems/mankai-jobs-sql/spec
   - gems/mankai-sockets/spec
   - gems/mankai-sockets-sql/spec
+  - gems/mankai-workflows/spec
+  - gems/mankai-workflows-sql/spec
   - tools/hardening/spec
   - tools/principles/spec
   - tools/quality/spec

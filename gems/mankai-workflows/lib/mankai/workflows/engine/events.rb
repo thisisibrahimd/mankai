@@ -1,0 +1,109 @@
+# frozen_string_literal: true
+
+module Mankai
+  module Workflows
+    module Engine
+      # Event type names recorded in a workflow run's append-only history.
+      #
+      # @api private
+      # @since 0.1.0
+      module Events
+        # @api private
+        # @since 0.1.0
+        WORKFLOW_STARTED = "WorkflowStarted"
+
+        # @api private
+        # @since 0.1.0
+        WORKFLOW_COMPLETED = "WorkflowCompleted"
+
+        # @api private
+        # @since 0.1.0
+        WORKFLOW_FAULTED = "WorkflowFaulted"
+
+        # @api private
+        # @since 0.1.0
+        WORKFLOW_CANCEL_REQUESTED = "WorkflowCancelRequested"
+
+        # @api private
+        # @since 0.1.0
+        WORKFLOW_CANCELLED = "WorkflowCancelled"
+
+        # @api private
+        # @since 0.1.0
+        WORKFLOW_TERMINATED = "WorkflowTerminated"
+
+        # @api private
+        # @since 0.1.0
+        ACTIVITY_SCHEDULED = "ActivityScheduled"
+
+        # @api private
+        # @since 0.1.0
+        ACTIVITY_COMPLETED = "ActivityCompleted"
+
+        # @api private
+        # @since 0.1.0
+        ACTIVITY_FAILED = "ActivityFailed"
+
+        # @api private
+        # @since 0.1.0
+        ACTIVITY_CANCELLED = "ActivityCancelled"
+
+        # @api private
+        # @since 0.1.0
+        TIMER_SCHEDULED = "TimerScheduled"
+
+        # @api private
+        # @since 0.1.0
+        TIMER_FIRED = "TimerFired"
+
+        # @api private
+        # @since 0.1.0
+        TIMER_CANCELLED = "TimerCancelled"
+
+        # @api private
+        # @since 0.1.0
+        SIGNAL_RECEIVED = "SignalReceived"
+
+        # @api private
+        # @since 0.1.0
+        SIGNAL_CONSUMED = "SignalConsumed"
+
+        # @api private
+        # @since 0.1.0
+        SIDE_EFFECT_RECORDED = "SideEffectRecorded"
+
+        # @api private
+        # @since 0.1.0
+        ALL = [
+          WORKFLOW_STARTED,
+          WORKFLOW_COMPLETED,
+          WORKFLOW_FAULTED,
+          WORKFLOW_CANCEL_REQUESTED,
+          WORKFLOW_CANCELLED,
+          WORKFLOW_TERMINATED,
+          ACTIVITY_SCHEDULED,
+          ACTIVITY_COMPLETED,
+          ACTIVITY_FAILED,
+          ACTIVITY_CANCELLED,
+          TIMER_SCHEDULED,
+          TIMER_FIRED,
+          TIMER_CANCELLED,
+          SIGNAL_RECEIVED,
+          SIGNAL_CONSUMED,
+          SIDE_EFFECT_RECORDED
+        ].freeze
+
+        # Event types that correspond directly to commands issued by workflow code in order.
+        #
+        # @api private
+        # @since 0.1.0
+        COMMAND_EVENTS = [
+          ACTIVITY_SCHEDULED,
+          TIMER_SCHEDULED,
+          SIGNAL_CONSUMED,
+          SIDE_EFFECT_RECORDED
+        ].freeze
+      end
+    end
+  end
+end

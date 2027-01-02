@@ -63,6 +63,27 @@ PATH
       websocket-driver (~> 0.9)
       zeitwerk (~> 2.6)
 
+PATH
+  remote: gems/mankai-workflows-sql
+  specs:
+    mankai-workflows-sql (0.1.0)
+      dry-monads (~> 1.6)
+      mankai-workflows (~> 0.1.0)
+      sequel (~> 5.70)
+      zeitwerk (~> 2.6)
+
+PATH
+  remote: gems/mankai-workflows
+  specs:
+    mankai-workflows (0.1.0)
+      dry-configurable (~> 1.2)
+      dry-monads (~> 1.6)
+      dry-schema (~> 1.13)
+      dry-system (~> 1.1)
+      mankai-id (~> 0.1)
+      mankai-jobs (~> 0.2)
+      zeitwerk (~> 2.6)
+
 GEM
   remote: https://rubygems.org/
   specs:
@@ -287,6 +308,8 @@ DEPENDENCIES
   mankai-jobs-sql!
   mankai-sockets!
   mankai-sockets-sql!
+  mankai-workflows!
+  mankai-workflows-sql!
   pg (>= 1.5)
   puma (>= 7.1)
   reek
@@ -334,6 +357,8 @@ CHECKSUMS
   mankai-jobs-sql (0.2.0)
   mankai-sockets (0.1.0)
   mankai-sockets-sql (0.1.0)
+  mankai-workflows (0.1.0)
+  mankai-workflows-sql (0.1.0)
   nio4r (2.7.5) sha256=6c90168e48fb5f8e768419c93abb94ba2b892a1d0602cb06eef16d8b7df1dca1
   parallel (2.3.0) sha256=f75a3e904101ce6a1ccb6b8dc800cbafd42166d83330192438dcf29395167a6f
   parser (3.3.14.0) sha256=62f8f76af7b919425ee2d811880e9dcb8011ab40bfd59970dfb583141697e58f

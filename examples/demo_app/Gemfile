@@ -49,6 +49,10 @@ gem "mankai-cache", path: "../../gems/mankai-cache"
 gem "mankai-sockets", path: "../../gems/mankai-sockets", group: [:default, :cli]
 gem "mankai-sockets-sql", path: "../../gems/mankai-sockets-sql", group: [:default, :cli]
 
+# Durable workflows, in the :cli group too so `hanami workflows ...` commands are available.
+gem "mankai-workflows", path: "../../gems/mankai-workflows", group: [:default, :cli]
+gem "mankai-workflows-sql", path: "../../gems/mankai-workflows-sql", group: [:default, :cli]
+
 group :test do
   # Database
   gem "database_cleaner-sequel"

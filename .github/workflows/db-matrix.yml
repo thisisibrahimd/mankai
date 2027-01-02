@@ -15,6 +15,8 @@ on:
       - gems/mankai-cache-sql/**
       - gems/mankai-sockets/**
       - gems/mankai-sockets-sql/**
+      - gems/mankai-workflows/**
+      - gems/mankai-workflows-sql/**
       - tools/hardening/**
       - '!gems/**/*.md'
       - '!gems/*/.changes/**'
@@ -70,7 +72,7 @@ jobs:
           bundler-cache: true
 
       - name: Run SQL suites on SQLite
-        run: make test/jobs-sql test/cache-sql test/sockets-sql test/hardening-sql
+        run: make test/jobs-sql test/cache-sql test/sockets-sql test/workflows-sql test/hardening-sql
 
   sql:
     name: ${{ matrix.name }}

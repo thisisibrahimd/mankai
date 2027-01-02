@@ -6,7 +6,7 @@ version.
 
 ## Ruby
 
-All seven gems require Ruby 3.3 or later. CI runs every test suite on Ruby 4.0 and 3.4.
+All nine gems require Ruby 3.3 or later. CI runs every test suite on Ruby 4.0, 3.4, and 3.3.
 
 ## Hanami
 
@@ -16,16 +16,16 @@ Some features need a later Hanami version. The following table lists them:
 
 | Feature | Hanami version |
 |---|---|
-| Providers, `Deps`, slices, and the `hanami jobs` and `hanami sockets` commands | 3.0 or later |
+| Providers, `Deps`, slices, and the `hanami jobs`, `hanami sockets`, and `hanami workflows` commands | 3.0 or later |
 | Code reloading in `hanami jobs start` workers | 3.1 or later |
-| The development error page that offers to install missing jobs tables | 3.1 or later |
+| The development error page that offers to install missing jobs or workflow tables | 3.1 or later |
 
 Mankai doesn't support Hanami 2. The gems don't depend on the `hanami` gem directly, so Bundler
 doesn't stop you from installing them on Hanami 2. Check your Hanami version yourself.
 
 ## Databases
 
-The SQL gems use Sequel through `hanami-db`. CI runs all three SQL gems' test suites against the
+The SQL gems use Sequel through `hanami-db`. CI runs all four SQL gems' test suites against the
 following databases:
 
 | Database | Tested versions | Notes |

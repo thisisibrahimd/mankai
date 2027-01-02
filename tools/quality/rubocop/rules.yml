@@ -62,6 +62,14 @@ RSpec/DescribeClass:
     - "gems/mankai-jobs/spec/unit/mankai/jobs/library_jobs_spec.rb"
     - "gems/mankai-jobs-sql/spec/unit/mankai/jobs/sql/timezone_spec.rb"
     - "gems/mankai-sockets/spec/unit/mankai/sockets/value_objects_spec.rb"
+    - "gems/mankai-workflows/spec/unit/mankai/workflows/activities_spec.rb"
+    - "gems/mankai-workflows/spec/unit/mankai/workflows/client_notifications_testing_spec.rb"
+    - "gems/mankai-workflows/spec/unit/mankai/workflows/definitions_spec.rb"
+    - "gems/mankai-workflows/spec/unit/mankai/workflows/execution_and_timers_spec.rb"
+    - "gems/mankai-workflows/spec/unit/mankai/workflows/lifecycle_spec.rb"
+    - "gems/mankai-workflows/spec/unit/mankai/workflows/review_regressions_spec.rb"
+    - "gems/mankai-workflows/spec/unit/mankai/workflows/signals_and_queries_spec.rb"
+    - "gems/mankai-workflows/spec/unit/mankai/workflows/values_and_ids_spec.rb"
 
 RSpec/SpecFilePathFormat:
   Exclude:

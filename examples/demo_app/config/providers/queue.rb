@@ -2,6 +2,7 @@
 
 require "mankai/jobs"
 require "mankai/jobs/sql"
+require "mankai/workflows"
 
 # Registers "queue.enqueuer", "queue.backend", "queue.runner", "queue.builder" and "queue.registry".
 # Jobs are resolved from the "jobs" namespace (app/jobs/), and from slices ("admin:jobs.import").
@@ -15,11 +16,12 @@ Hanami.app.register_provider(:queue, namespace: true, from: :mankai_jobs, source
         :memory
       else
         Mankai::Jobs::SQL.backend(
-          workers: [{queues: ["default", "mailers"], threads: 3, polling_interval: 0.1}],
-          dispatchers: [{polling_interval: 1}]
+          workers: [{queues: ["mankai-workflows", "default", "mailers"], threads: 3, polling_interval: 0.1}],
+          dispatchers: [{polling_interval: 0.2}]
         )
       end
     config.capture_locale = true
+    config.library_jobs = config.library_jobs.merge(Mankai::Workflows::LIBRARY_JOBS)
     config.recurring = Mankai::Jobs::Recurring.load_yaml(
       File.join(Hanami.app.root, "config/recurring.yml"), env: Hanami.env
     )
