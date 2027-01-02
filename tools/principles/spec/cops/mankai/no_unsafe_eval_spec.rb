@@ -16,6 +16,8 @@ RSpec.describe RuboCop::Cop::Mankai::NoUnsafeEval, :config do
     expect_no_offenses(<<~RUBY)
       klass.class_eval { attr_reader :name }
       obj.instance_eval { reset! }
+      obj.instance_eval(&block)
+      klass.class_eval(&block)
     RUBY
   end
 end
