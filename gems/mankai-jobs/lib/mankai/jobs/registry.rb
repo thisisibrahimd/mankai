@@ -94,7 +94,12 @@ module Mankai
         def slice(name)
           return @app unless name
 
-          @app.slices[name.to_sym]
+          found = @app.slices[name.to_sym]
+          raise UnknownJobError, "no slice #{name.inspect} for this job" unless found
+
+          found
+        rescue UnknownJobError
+          raise
         rescue StandardError => exception
           raise UnknownJobError, "no slice #{name.inspect} for this job (#{exception.class}: #{exception.message})"
         end
@@ -252,6 +257,9 @@ module Mankai
           end
 
           raise UnknownJobError, "#{job_key.inspect} (mapped to #{container_key.inspect}) is not registered"
+        rescue KeyError => exception
+          raise UnknownJobError,
+            "#{job_key.inspect} (mapped to #{container_key.inspect}) is not registered (#{exception.message})"
         end
       end
 

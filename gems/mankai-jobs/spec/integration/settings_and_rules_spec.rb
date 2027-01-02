@@ -82,8 +82,13 @@ RSpec.describe "settings, concurrency rules, backoff and recurring tasks" do
     end
 
     it "rejects non-Hash definitions and NUL or invalid UTF-8 keys, jobs, queues, and schedules" do
+      invalid_utf8 = "\xC3\x28".dup.force_encoding(Encoding::UTF_8)
       expect { described_class.build("bad") }.to raise_error(Mankai::Jobs::ConfigurationError)
       expect { described_class.build("a" => "not-a-hash") }.to raise_error(Mankai::Jobs::ConfigurationError)
+      expect { described_class.build(123 => {job: "jobs.a", schedule: "* * * * *"}) }
+        .to raise_error(Mankai::Jobs::ConfigurationError)
+      expect { described_class.build(invalid_utf8 => {job: "jobs.a", schedule: "* * * * *"}) }
+        .to raise_error(Mankai::Jobs::ConfigurationError)
       expect { described_class.build("bad\x00key" => {job: "jobs.a", schedule: "* * * * *"}) }
         .to raise_error(Mankai::Jobs::ConfigurationError)
       expect { described_class.build("a" => {job: "jobs.a\x00", schedule: "* * * * *"}) }

@@ -483,13 +483,15 @@ RSpec.describe Mankai::Jobs::Enqueuer do
         {wait: false},
         {queue: false},
         {queue: "q\x00x"},
+        {queue: invalid_utf8},
         {wait: Float::NAN},
         {wait: Float::INFINITY},
         {wait: -Float::INFINITY},
         {wait: Complex(1, 0)},
         {at: false, wait: 5},
         {priority: "5"},
-        {priority: Float::NAN}
+        {priority: Float::NAN},
+        {unknown: 1}
       ].each do |bad_opts|
         expect(enqueuer.call("jobs.welcome", {user_id: 1}, **bad_opts).failure.first).to eq(:invalid_options)
       end
@@ -498,25 +500,35 @@ RSpec.describe Mankai::Jobs::Enqueuer do
       expect(enqueuer.call_many({a: 1}).failure.first).to eq(:invalid_options)
       expect(enqueuer.call_many(["not-an-entry"]).failure.first).to eq(:invalid_options)
       expect(enqueuer.call_many([[]]).failure.first).to eq(:invalid_options)
+      expect(enqueuer.call_many([["jobs.welcome", {user_id: 1}, nil]]).failure.first).to eq(:invalid_options)
+      expect(enqueuer.call_many([["jobs.welcome", {user_id: 1}, {"wait" => 5}]]).failure.first).to eq(:invalid_options)
       expect(enqueuer.call_many([["jobs.welcome", {user_id: 1}, {}, :extra]]).failure.first).to eq(:invalid_options)
     end
 
-    it "returns Failure[:invalid_options] when dynamic queue, priority, unique, or concurrency callables raise" do
+    it "returns Failure[:invalid_options] when dynamic queue, priority, unique, or concurrency callables raise or return bad encodings" do
       bad_queue = Class.new(Mankai::Jobs::Job) { config.queue = ->(_) { raise "boom" } }
       bad_priority = Class.new(Mankai::Jobs::Job) { config.priority = ->(_) { raise "boom" } }
       bad_unique = Class.new(Mankai::Jobs::Job) { config.unique = {by: ->(_) { raise "boom" }} }
       bad_concurrency = Class.new(Mankai::Jobs::Job) { config.concurrency = {limit: 1, key: ->(_) { raise "boom" }} }
+      utf16_concurrency = Class.new(Mankai::Jobs::Job) do
+        config.concurrency = {limit: 1, key: ->(_) { "acct".encode(Encoding::UTF_16BE) }}
+      end
+      nul_concurrency = Class.new(Mankai::Jobs::Job) do
+        config.concurrency = {limit: 1, key: ->(_) { "acct\x001" }}
+      end
 
       custom = build_custom_enqueuer(
         {
           "jobs.q" => bad_queue.new,
           "jobs.p" => bad_priority.new,
           "jobs.u" => bad_unique.new,
-          "jobs.c" => bad_concurrency.new
+          "jobs.c" => bad_concurrency.new,
+          "jobs.c16" => utf16_concurrency.new,
+          "jobs.cnul" => nul_concurrency.new
         }
       )
 
-      %w[jobs.q jobs.p jobs.u jobs.c].each do |key|
+      %w[jobs.q jobs.p jobs.u jobs.c jobs.c16 jobs.cnul].each do |key|
         result = custom.call(key)
         expect(result).to be_failure
         expect(result.failure.first).to eq(:invalid_options)

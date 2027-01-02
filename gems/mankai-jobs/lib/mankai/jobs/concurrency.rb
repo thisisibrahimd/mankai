@@ -93,12 +93,26 @@ module Mankai
               end
             end
 
+          suffix_text = validate_suffix!(suffix)
           Lock.new(
-            key: [request.job_key, suffix].compact.join("/"),
+            key: [request.job_key, suffix_text].compact.join("/"),
             limit: limit,
             duration: duration,
             on_conflict: on_conflict
           )
+        end
+
+        private
+
+        # @api private
+        # @since 0.3.0
+        def validate_suffix!(suffix)
+          return nil if suffix.nil?
+
+          text = suffix.to_s
+          return text if Registry.valid_key?(text)
+
+          raise ConfigurationError, "concurrency key must be valid UTF-8 without NUL bytes, got #{suffix.inspect}"
         end
       end
 

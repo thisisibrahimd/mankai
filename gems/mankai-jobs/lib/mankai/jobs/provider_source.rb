@@ -40,7 +40,7 @@ module Mankai
       # @api private
       # @since 0.1.0
       BUILT_IN_BACKENDS = {
-        memory: ->(**) { Backends::Memory.factory },
+        memory: -> { Backends::Memory.factory },
         inline: ->(**options) { Backends::Inline.factory(**options) },
         async: ->(**options) { Backends::Async.factory(**options) }
       }.freeze
@@ -236,7 +236,8 @@ module Mankai
       # @since 0.3.0
       def validate_jobs_namespace!
         namespace = config.jobs_namespace
-        unless namespace.is_a?(String) && !namespace.empty? && Registry.valid_key?(namespace)
+        unless namespace.is_a?(String) && Registry.valid_key?(namespace) &&
+               !namespace.strip.empty? && !namespace.split(".").empty?
           raise ConfigurationError,
             "jobs_namespace must be a non-empty valid UTF-8 String, got #{namespace.inspect}"
         end
@@ -251,9 +252,28 @@ module Mankai
       # @since 0.3.0
       def validate_collections!
         assert_type!(config.backend_options, Hash, :backend_options)
-        assert_type!(config.middleware, Array, :middleware)
-        assert_type!(config.enqueue_middleware, Array, :enqueue_middleware)
+        validate_middleware_list!(config.middleware, :middleware)
+        validate_middleware_list!(config.enqueue_middleware, :enqueue_middleware)
+        validate_serializers!
+      end
+
+      # @api private
+      # @since 0.3.0
+      def validate_middleware_list!(list, name)
+        assert_type!(list, Array, name)
+        return if list.all? { |entry| entry.respond_to?(:call) }
+
+        raise ConfigurationError, "#{name} entries must respond to #call"
+      end
+
+      # @api private
+      # @since 0.3.0
+      def validate_serializers!
         assert_type!(config.serializers, Array, :serializers)
+        required = %i[key match? dump load]
+        return if config.serializers.all? { |entry| required.all? { |method_name| entry.respond_to?(method_name) } }
+
+        raise ConfigurationError, "serializers entries must respond to :key, :match?, :dump, and :load"
       end
 
       # @api private
@@ -275,7 +295,7 @@ module Mankai
         end
 
         prefix = config.queue_prefix
-        return if prefix.nil? || (prefix.is_a?(String) && !prefix.empty? && Registry.valid_key?(prefix))
+        return if prefix.nil? || (prefix.is_a?(String) && Registry.valid_key?(prefix) && !prefix.strip.empty?)
 
         raise ConfigurationError, "queue_prefix must be nil or a non-empty valid UTF-8 String, got #{prefix.inspect}"
       end
@@ -286,9 +306,19 @@ module Mankai
         assert_callable!(config.clock, :clock, allow_nil: false)
         assert_callable!(config.retry_policy, :retry_policy, allow_nil: true)
         assert_callable!(config.error_reporter, :error_reporter, allow_nil: true)
+        validate_registry!
         %i[logger_key notifications_key i18n_key].each do |name|
           validate_container_key!(config.public_send(name), name)
         end
+      end
+
+      # @api private
+      # @since 0.3.0
+      def validate_registry!
+        registry = config.registry
+        return if registry.nil? || (registry.respond_to?(:fetch) && registry.respond_to?(:key?))
+
+        raise ConfigurationError, "registry must be nil or respond to #fetch and #key?, got #{registry.inspect}"
       end
 
       # @api private
@@ -304,7 +334,8 @@ module Mankai
       # @since 0.3.0
       def validate_container_key!(key, name)
         return if key.nil?
-        if (key.is_a?(String) || key.is_a?(Symbol)) && Registry.valid_key?(key.to_s) && !key.to_s.split(".").empty?
+        if (key.is_a?(String) || key.is_a?(Symbol)) && Registry.valid_key?(key.to_s) &&
+           !key.to_s.strip.empty? && !key.to_s.split(".").empty?
           return
         end
 
@@ -317,7 +348,7 @@ module Mankai
         return nil unless key && (key.is_a?(String) || key.is_a?(Symbol))
 
         text = key.to_s
-        return nil unless Registry.valid_key?(text) && !text.split(".").empty?
+        return nil unless Registry.valid_key?(text) && !text.strip.empty? && !text.split(".").empty?
 
         target.key?(key) ? target[key] : nil
       end
@@ -338,6 +369,8 @@ module Mankai
       # @since 0.1.0
       def jobs_serializer
         @jobs_serializer ||= Serializer.new(config.serializers)
+      rescue SerializationError => exception
+        raise ConfigurationError, "invalid serializers: #{exception.message}"
       end
 
       # @api private

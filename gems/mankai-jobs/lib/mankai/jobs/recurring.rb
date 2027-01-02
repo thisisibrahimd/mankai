@@ -100,8 +100,10 @@ module Mankai
       # @api private
       # @since 0.3.0
       def validate_task_key(key, errors)
-        key_str = key.to_s
-        return key_str if !key_str.strip.empty? && Registry.valid_key?(key_str)
+        if key.is_a?(String) || key.is_a?(Symbol)
+          key_str = key.to_s
+          return key_str if Registry.valid_key?(key_str) && !key_str.strip.empty?
+        end
 
         errors << "#{key.inspect}: task key must be a non-empty valid UTF-8 String without NUL bytes"
         nil
