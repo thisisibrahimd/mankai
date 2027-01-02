@@ -29,7 +29,11 @@ module Mankai
         # @api private
         # @since 0.1.0
         def normalize(retention)
-          retention.to_h { |queue, value| [queue.to_s, states(queue, value)] }
+          unless retention.is_a?(Hash)
+            raise ConfigurationError, "retention must be a Hash, got #{retention.class}"
+          end
+
+          retention.to_h { |queue, value| [validate_queue(queue), states(queue, value)] }
         end
 
         # Whether a retention would delete anything.
@@ -52,23 +56,62 @@ module Mankai
         # @api private
         # @since 0.2.0
         def from_hash(queue, value)
-          value = value.transform_keys { |state| state.to_s.to_sym }
-          unknown = value.keys - STATES
+          symbolized = value.transform_keys { |state| validate_state_key(queue, state) }
+          unknown = symbolized.keys - STATES
           if unknown.any?
             raise ConfigurationError,
               "unknown retention states #{unknown.inspect} for #{queue.inspect}; use #{STATES.inspect}"
           end
 
-          STATES.to_h { |state| [state, seconds(queue, value[state], state)] }
+          STATES.to_h { |state| [state, seconds(queue, symbolized[state], state)] }
+        end
+
+        # @api private
+        # @since 0.3.0
+        def validate_queue(queue)
+          unless queue.is_a?(String) || queue.is_a?(Symbol)
+            raise ConfigurationError, "retention queue key must be a String or Symbol, got #{queue.inspect}"
+          end
+
+          name = queue.to_s
+          if !name.empty? && name.valid_encoding? &&
+             (name.encoding == Encoding::UTF_8 || name.encoding == Encoding::US_ASCII) &&
+             !name.include?("\x00")
+            return name
+          end
+
+          raise ConfigurationError,
+            "retention queue key must be a non-empty valid UTF-8 string without NUL bytes, got #{queue.inspect}"
+        end
+
+        # @api private
+        # @since 0.3.0
+        def validate_state_key(queue, state)
+          if state.is_a?(String) || state.is_a?(Symbol)
+            name = state.to_s
+            if name.valid_encoding? && (name.encoding == Encoding::UTF_8 || name.encoding == Encoding::US_ASCII)
+              return name.to_sym
+            end
+          end
+
+          raise ConfigurationError,
+            "unknown retention state #{state.inspect} for #{queue.inspect}; use #{STATES.inspect}"
         end
 
         # @api private
         # @since 0.2.0
         def seconds(queue, seconds, state = nil)
-          return seconds if seconds.nil? || (seconds.is_a?(Numeric) && seconds.positive?)
+          return seconds if seconds.nil? || finite_positive?(seconds)
 
           raise ConfigurationError, "#{[state, "retention"].compact.join(" ")} for #{queue.inspect} must be a " \
                                     "positive number of seconds, or nil to keep forever"
+        end
+
+        # @api private
+        # @since 0.3.0
+        def finite_positive?(value)
+          value.is_a?(Numeric) && !value.is_a?(Complex) &&
+            value.respond_to?(:to_f) && value.to_f.finite? && value.positive?
         end
       end
     end
