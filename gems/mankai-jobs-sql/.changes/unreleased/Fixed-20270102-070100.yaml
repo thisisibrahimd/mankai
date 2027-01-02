@@ -1,0 +1,3 @@
+kind: Fixed
+body: Accept empty hooks hash in Options.call, reject non-Hash worker/dispatcher entries such as [nil], and validate table_prefix encodings, hook/retention keys, and finite real durations with ConfigurationError.
+time: 2027-01-02T07:01:00.000000Z

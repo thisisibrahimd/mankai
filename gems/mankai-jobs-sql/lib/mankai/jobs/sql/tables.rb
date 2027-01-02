@@ -54,13 +54,23 @@ module Mankai
           @names
         end
 
+        # @api private
+        # @since 0.3.0
+        def self.valid_prefix?(prefix)
+          return false unless prefix.is_a?(String) || prefix.is_a?(Symbol)
+
+          value = prefix.to_s
+          value.valid_encoding? &&
+            (value.encoding == Encoding::UTF_8 || value.encoding == Encoding::US_ASCII) &&
+            PREFIX_PATTERN.match?(value)
+        end
+
         private
 
         # @api private
         # @since 0.2.0
         def validate_prefix!(prefix)
-          value = prefix.to_s
-          return value if PREFIX_PATTERN.match?(value)
+          return prefix.to_s if self.class.valid_prefix?(prefix)
 
           raise ConfigurationError,
             "invalid table_prefix #{prefix.inspect}; must match #{PREFIX_PATTERN.inspect}"

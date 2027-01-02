@@ -104,7 +104,7 @@ module Mankai
           optional(:hung_grace)
           optional(:on_hung).filled(:symbol, included_in?: ON_HUNG)
           optional(:wakeup).filled(:symbol, included_in?: WAKEUPS)
-          optional(:hooks).filled(:hash)
+          optional(:hooks).value(:hash)
         end
 
         module_function
@@ -115,15 +115,45 @@ module Mankai
         # @api private
         # @since 0.1.0
         def call(options)
-          options = coerce_numbers(options)
-          result = Schema.call(options)
+          unless options.is_a?(Hash)
+            raise ConfigurationError, "mankai-jobs-sql options must be a Hash, got #{options.class}"
+          end
+
+          validate_table_prefix!(options)
+          coerced = coerce_numbers(options)
+          result = Schema.call(coerced)
           raise ConfigurationError, "invalid mankai-jobs-sql options: #{result.errors.to_h}" if result.failure?
 
           values = DEFAULTS.merge(result.to_h)
-          Runtime::RunMonitor.validate!(hung_after: values[:hung_after], hung_grace: values[:hung_grace])
+          validate_hung_options!(values)
           values[:hooks] = normalize_hooks(values[:hooks])
           values[:retention] = Retention.normalize(values[:retention])
           with_process_defaults(values)
+        end
+
+        # @api private
+        # @since 0.3.0
+        def validate_table_prefix!(options)
+          return unless options.key?(:table_prefix)
+
+          prefix = options[:table_prefix]
+          return if prefix.is_a?(String) && Tables.valid_prefix?(prefix)
+
+          raise ConfigurationError,
+            "invalid table_prefix #{prefix.inspect}; must match #{Tables::PREFIX_PATTERN.inspect}"
+        end
+
+        # @api private
+        # @since 0.3.0
+        def validate_hung_options!(values)
+          unless values[:hung_after].nil? || Retention.finite_positive?(values[:hung_after])
+            raise ConfigurationError, "hung_after must be a finite positive number of seconds, or nil"
+          end
+          unless Retention.finite_positive?(values[:hung_grace])
+            raise ConfigurationError, "hung_grace must be a finite positive number of seconds"
+          end
+
+          Runtime::RunMonitor.validate!(hung_after: values[:hung_after], hung_grace: values[:hung_grace])
         end
 
         # @api private
@@ -131,8 +161,22 @@ module Mankai
         def with_process_defaults(values)
           values.merge(
             workers: values[:workers].map { |worker| with_fallback(WORKER_DEFAULTS.merge(worker)) },
-            dispatchers: values[:dispatchers].map { |dispatcher| DISPATCHER_DEFAULTS.merge(dispatcher) }
+            dispatchers: values[:dispatchers].map do |dispatcher|
+              validate_dispatcher(DISPATCHER_DEFAULTS.merge(dispatcher))
+            end
           )
+        end
+
+        # @api private
+        # @since 0.3.0
+        def validate_dispatcher(dispatcher)
+          unless Retention.finite_positive?(dispatcher[:polling_interval])
+            raise ConfigurationError,
+              "dispatcher polling_interval must be a finite positive number, " \
+              "got #{dispatcher[:polling_interval].inspect}"
+          end
+
+          dispatcher
         end
 
         # {worker_start: callable or [callables]} -> {worker_start: [callables]}
@@ -140,17 +184,31 @@ module Mankai
         # @api private
         # @since 0.1.0
         def normalize_hooks(hooks)
-          unknown = hooks.keys.map(&:to_sym) - HOOKS
+          symbolized = hooks.transform_keys { |key| validate_hook_key(key) }
+          unknown = symbolized.keys - HOOKS
           raise ConfigurationError, "unknown hooks #{unknown.inspect}; use #{HOOKS.inspect}" if unknown.any?
 
-          hooks.to_h do |name, callables|
-            callables = Array(callables)
-            raise ConfigurationError, "hook #{name} must be callable" unless callables.all? { |callable|
-              callable.respond_to?(:call)
-            }
+          symbolized.to_h do |name, callables|
+            list = callables.is_a?(Array) ? callables : [callables]
+            unless list.all? { |callable| callable.respond_to?(:call) }
+              raise ConfigurationError, "hook #{name} must be callable"
+            end
 
-            [name.to_sym, callables]
+            [name, list]
           end
+        end
+
+        # @api private
+        # @since 0.3.0
+        def validate_hook_key(key)
+          if key.is_a?(String) || key.is_a?(Symbol)
+            name = key.to_s
+            if name.valid_encoding? && (name.encoding == Encoding::UTF_8 || name.encoding == Encoding::US_ASCII)
+              return name.to_sym
+            end
+          end
+
+          raise ConfigurationError, "unknown hook #{key.inspect}; use #{HOOKS.inspect}"
         end
 
         # A worker whose wake-ups work polls every fallback_polling_interval, so that interval can't be
@@ -161,7 +219,15 @@ module Mankai
         # @since 0.2.0
         def with_fallback(worker)
           polling, fallback = worker.values_at(:polling_interval, :fallback_polling_interval)
+          unless Retention.finite_positive?(polling)
+            raise ConfigurationError,
+              "worker polling_interval must be a finite positive number, got #{polling.inspect}"
+          end
           return worker.merge(fallback_polling_interval: [FALLBACK_POLLING_INTERVAL, polling].max) if fallback.nil?
+          unless Retention.finite_positive?(fallback)
+            raise ConfigurationError,
+              "worker fallback_polling_interval must be a finite positive number, got #{fallback.inspect}"
+          end
           return worker if fallback >= polling
 
           raise ConfigurationError,
@@ -178,15 +244,21 @@ module Mankai
           %i[workers dispatchers].each do |kind|
             next unless options[kind].is_a?(Array)
 
-            options[kind] = options[kind].map do |process|
-              process = process.to_h.transform_keys(&:to_sym)
-              %i[polling_interval fallback_polling_interval].each do |key|
-                process[key] = process[key].to_f if process[key].is_a?(Integer)
-              end
-              process
-            end
+            options[kind] = options[kind].map { |process| coerce_process_numbers(process) }
           end
           options
+        end
+
+        # @api private
+        # @since 0.3.0
+        def coerce_process_numbers(process)
+          return process unless process.is_a?(Hash)
+
+          normalized = process.transform_keys { |key| key.is_a?(String) ? key.to_sym : key }
+          %i[polling_interval fallback_polling_interval].each do |key|
+            normalized[key] = normalized[key].to_f if normalized[key].is_a?(Integer)
+          end
+          normalized
         end
       end
     end
