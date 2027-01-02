@@ -324,4 +324,87 @@ RSpec.describe Mankai::Sockets::Session do
     release << true
     pool&.shutdown(2)
   end
+
+  it "completes hub, session, and socket teardown in finish even when a channel disappears" do
+    channels = SocketsSpecHelpers::Fakes::Channels.new(channel)
+    live = described_class.new(
+      id: "session-finish", socket: socket, mailbox: SocketsSpecHelpers::Fakes::Mailbox.new,
+      request: Rack::Request.new({}), authentication: authentication,
+      channels: channels, hub: hub, sessions: sessions,
+      limits: limits, instrumenter: instrumenter, clock: clock
+    )
+
+    live.text_received(JSON.generate(type: "hello"))
+    live.text_received(JSON.generate(type: "subscribe", id: "s1", channel: "chat", params: {room: 1}))
+    expect(sessions.instance_variable_get(:@items)).to have_key("session-finish")
+    expect(hub.added.size).to eq(1)
+
+    allow(channels).to receive(:fetch).with("chat").and_return(Dry::Monads::Failure(:unknown_channel))
+    expect { live.close_requested(Mankai::Sockets::CloseCode::GOING_AWAY) }.not_to raise_error
+
+    expect(hub.removed).to include(live)
+    expect(sessions.instance_variable_get(:@items)).not_to have_key("session-finish")
+    expect(socket.closed?).to be(true)
+    expect(instrumenter.events.map(&:first)).to include(:disconnect)
+  end
+
+  it "does not send pings during :awaiting_hello even when hello_timeout exceeds heartbeat_interval" do
+    slow_hello_limits = Mankai::Sockets::Limits.new(
+      max_frame_size: 65_536, max_payload_size: 60_000, max_subscriptions: 2,
+      max_buffered_bytes: 1_048_576, max_connections_per_identity: 1,
+      hello_timeout: 30, heartbeat_interval: 5
+    )
+    connecting = described_class.new(
+      id: "session-awaiting", socket: socket, mailbox: SocketsSpecHelpers::Fakes::Mailbox.new,
+      request: Rack::Request.new({}), authentication: authentication,
+      channels: SocketsSpecHelpers::Fakes::Channels.new(channel), hub: hub, sessions: sessions,
+      limits: slow_hello_limits, instrumenter: instrumenter, clock: clock
+    )
+
+    clock.advance(15)
+    connecting.clock_ticked(clock.call)
+
+    expect(socket.frames).to be_empty
+    expect(socket.pings).to eq(0)
+    expect(socket.closed?).to be(false)
+
+    clock.advance(15)
+    connecting.clock_ticked(clock.call)
+    expect(socket.closes.last.code).to eq(Mankai::Sockets::CloseCode::HELLO_TIMEOUT.code)
+  end
+
+  it "reports KeyError raised by channel#unsubscribe and still instruments :unsubscribe" do
+    failing_channel = Class.new(Mankai::Sockets::Channel) do
+      params { required(:room).filled(:integer) }
+
+      def subscribe(subscription)
+        Success(streams: [Mankai::Sockets::Stream.of("chat", subscription.params[:room])])
+      end
+
+      def unsubscribe(_subscription)
+        raise KeyError, "missing room key"
+      end
+    end.new
+
+    live = described_class.new(
+      id: "session-unsub", socket: socket, mailbox: SocketsSpecHelpers::Fakes::Mailbox.new,
+      request: Rack::Request.new({}), authentication: authentication,
+      channels: SocketsSpecHelpers::Fakes::Channels.new(failing_channel), hub: hub, sessions: sessions,
+      limits: limits, instrumenter: instrumenter, clock: clock
+    )
+
+    live.text_received(JSON.generate(type: "hello"))
+    live.text_received(JSON.generate(type: "subscribe", id: "s1", channel: "chat", params: {room: 1}))
+    live.text_received(JSON.generate(type: "unsubscribe", id: "s1"))
+
+    error_event = instrumenter.events.find { |name, _| name == :error }
+    expect(error_event).not_to be_nil
+    expect(error_event.last[:exception]).to be_a(KeyError)
+    expect(instrumenter.events.map(&:first)).to include(:unsubscribe)
+
+    # Unknown subscription id is a no-op with no error and no :unsubscribe event.
+    before_count = instrumenter.events.size
+    live.text_received(JSON.generate(type: "unsubscribe", id: "nonexistent"))
+    expect(instrumenter.events.size).to eq(before_count)
+  end
 end

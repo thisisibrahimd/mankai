@@ -293,14 +293,13 @@ module Mankai
       # @api private
       # @since 0.1.0
       def unsubscribe(frame)
-        subscription = @subscriptions.fetch(frame.id)
-        drop_subscription(frame.id)
-        @channels.fetch(subscription.channel).value!.unsubscribe(subscription)
+        return unless @subscriptions.key?(frame.id)
+
+        subscription = drop_subscription(frame.id)
+        return unless subscription
+
+        unsubscribe_channel(subscription)
         @instrumenter.instrument(:unsubscribe, session_id: @id, subscription_id: frame.id)
-      rescue KeyError
-        nil
-      rescue StandardError => exception
-        report(exception)
       end
 
       # @api private
@@ -354,8 +353,9 @@ module Mankai
       # @api private
       # @since 0.1.0
       def tick(now)
-        if @state == :awaiting_hello && now - @created_at >= @limits.hello_timeout
-          return finish(CloseCode::HELLO_TIMEOUT)
+        if @state == :awaiting_hello
+          finish(CloseCode::HELLO_TIMEOUT) if now - @created_at >= @limits.hello_timeout
+          return
         end
         return finish(CloseCode::IDLE) if now - @last_seen_at >= 2 * @limits.heartbeat_interval
         return if now - @last_ping_at < @limits.heartbeat_interval
@@ -370,16 +370,32 @@ module Mankai
       def finish(close_code)
         @state = :closed
         @subscriptions.each { |subscription| unsubscribe_channel(subscription) }
-        @hub.remove(self)
-        @sessions.remove(self)
-        @socket.close(close_code) unless @socket.closed?
+      ensure
+        cleanup_session(close_code)
+      end
+
+      # @api private
+      # @since 0.2.0
+      def cleanup_session(close_code)
+        begin
+          @hub.remove(self)
+        ensure
+          begin
+            @sessions.remove(self)
+          ensure
+            @socket.close(close_code) unless @socket.closed?
+          end
+        end
         @instrumenter.instrument(:disconnect, session_id: @id, identity_key: @identity&.key,
           code: close_code.code)
       end
 
       # @api private
       # @since 0.1.0
-      def unsubscribe_channel(subscription, channel = @channels.fetch(subscription.channel).value!)
+      def unsubscribe_channel(subscription, channel = nil)
+        channel ||= @channels.fetch(subscription.channel).value_or(nil)
+        return unless channel
+
         channel.unsubscribe(subscription)
       rescue StandardError => exception
         report(exception)
