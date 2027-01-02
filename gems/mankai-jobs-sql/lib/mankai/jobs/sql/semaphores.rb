@@ -26,7 +26,7 @@ module Mankai
         # @api private
         # @since 0.1.0
         def acquire(key:, limit:, duration:)
-          now = @clock.call
+          now = utc_now
           expires_at = now + duration
 
           unless (row = dataset.where(key: key).for_update.first)
@@ -43,7 +43,7 @@ module Mankai
         # @api private
         # @since 0.1.0
         def release(id:, limit:, duration:)
-          now = @clock.call
+          now = utc_now
           dataset.where(id: id).where(Sequel[:value] < limit)
             .update(value: Sequel[:value] + 1, expires_at: now + duration, updated_at: now)
         end
@@ -53,7 +53,7 @@ module Mankai
         # @api private
         # @since 0.1.0
         def delete_expired(batch_size: 500)
-          now = @clock.call
+          now = utc_now
           total = 0
           loop do
             ids = dataset.where(Sequel[:expires_at] < now).limit(batch_size).select_map(:id)
@@ -65,6 +65,16 @@ module Mankai
         end
 
         private
+
+        # @api private
+        # @since 0.3.0
+        def utc_now
+          current = @clock.call
+          return current.getutc if current.is_a?(Time)
+          return current.to_time.getutc if current.respond_to?(:to_time)
+
+          current
+        end
 
         # @api private
         # @since 0.1.0

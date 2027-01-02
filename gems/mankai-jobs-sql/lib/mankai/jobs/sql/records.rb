@@ -42,8 +42,8 @@ module Mankai
             queue: envelope.queue,
             priority: envelope.priority,
             attempts: envelope.attempts,
-            scheduled_at: envelope.scheduled_at,
-            enqueued_at: envelope.enqueued_at,
+            scheduled_at: utc(envelope.scheduled_at),
+            enqueued_at: utc(envelope.enqueued_at),
             concurrency_key: concurrency&.key,
             concurrency_limit: concurrency&.limit,
             concurrency_duration: concurrency&.duration&.ceil,
@@ -52,6 +52,16 @@ module Mankai
             created_at: now,
             updated_at: now
           }.merge(newer_columns(envelope))
+        end
+
+        # @api private
+        # @since 0.3.0
+        def utc(value)
+          return nil if value.nil?
+          return value.getutc if value.is_a?(Time)
+          return value.to_time.getutc if value.respond_to?(:to_time)
+
+          value
         end
 
         # Columns added by the add_mankai_jobs_controls migration, only when a job uses them, so

@@ -123,6 +123,7 @@ module Mankai
         # @api private
         # @since 0.1.0
         def push_recurring(envelope, task_key:, run_at:)
+          run_at = @database.to_utc(run_at)
           transaction do
             job_ids, = write([envelope])
             table(:recurring_runs).insert(task_key: task_key, run_at: run_at, job_id: job_ids.first, created_at: now)
@@ -520,10 +521,30 @@ module Mankai
             duplicates = insert_unique(unique)
 
             stored = envelopes.map(&:id) - duplicates.keys
-            records = stored.empty? ? [] : records(table(:records).where(uuid: stored))
+            records = stored.empty? ? [] : records_for_write(stored, envelopes)
             dispatch(records, now: current)
             by_uuid = records.to_h { |record| [record.uuid, record.id] }
             [envelopes.map { |envelope| by_uuid[envelope.id] }, duplicates]
+          end
+        end
+
+        # Builds records for newly written envelopes, keeping their in-memory UTC timestamps so a
+        # host DST spring-forward gap cannot shift scheduled_at on round-trip through an
+        # unconfigured Sequel connection.
+        #
+        # @api private
+        # @since 0.3.0
+        def records_for_write(stored, envelopes)
+          by_id = envelopes.to_h { |envelope| [envelope.id, envelope] }
+          table(:records).where(uuid: stored).all.map do |row|
+            envelope = by_id[row[:uuid]]
+            if envelope
+              row = row.merge(
+                scheduled_at: @database.to_utc(envelope.scheduled_at),
+                enqueued_at: @database.to_utc(envelope.enqueued_at)
+              )
+            end
+            Record.new(row)
           end
         end
 
@@ -587,11 +608,12 @@ module Mankai
         # @api private
         # @since 0.1.0
         def schedule_retry(record, outcome, now)
+          retry_at = @database.to_utc(outcome.retry_at)
           table(:records).where(id: record.id).update(
-            attempts: Sequel[:attempts] + (outcome.counts_attempt? ? 1 : 0), scheduled_at: outcome.retry_at,
+            attempts: Sequel[:attempts] + (outcome.counts_attempt? ? 1 : 0), scheduled_at: retry_at,
             semaphore_id: nil, updated_at: now, **metadata_update(outcome)
           )
-          table(:scheduled).insert(record.execution_row(now).merge(scheduled_at: outcome.retry_at))
+          table(:scheduled).insert(record.execution_row(now).merge(scheduled_at: retry_at))
         end
 
         # @api private

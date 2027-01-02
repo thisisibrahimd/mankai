@@ -35,6 +35,12 @@ module Mankai
         # @api private
         # @since 0.3.0
         TIMESTAMP_COLUMNS = %i[scheduled_at enqueued_at finished_at].freeze
+        private_constant :TIMESTAMP_COLUMNS
+
+        # @api private
+        # @since 0.3.0
+        ROW_TIMESTAMP_COLUMNS = %i[scheduled_at enqueued_at finished_at created_at updated_at].freeze
+        private_constant :ROW_TIMESTAMP_COLUMNS
 
         # @api private
         # @since 0.1.0
@@ -59,15 +65,29 @@ module Mankai
         # @api private
         # @since 0.1.0
         def now
-          current = clock.call
-          current.respond_to?(:getutc) ? current.getutc : current
+          to_utc(clock.call)
+        end
+
+        # Normalizes an outbound Ruby timestamp to UTC before writing or comparing in SQL.
+        #
+        # @param value [Time, DateTime, nil]
+        # @return [Time, nil]
+        #
+        # @api private
+        # @since 0.3.0
+        def to_utc(value)
+          return nil if value.nil?
+          return value.getutc if value.is_a?(Time)
+          return value.to_time.getutc if value.respond_to?(:to_time)
+
+          value
         end
 
         # Normalizes a timestamp read from the database to UTC, compensating when Sequel has no
         # database timezone configured (where UTC wall-clock values are stored without an offset
         # and read back tagged with the host's local timezone).
         #
-        # @param value [Time, String, nil]
+        # @param value [Time, DateTime, String, nil]
         # @return [Time, nil]
         #
         # @api private
@@ -79,7 +99,24 @@ module Mankai
           return parse_unconfigured_timestamp(value) if unconfigured && value.is_a?(String)
 
           time = value.is_a?(String) ? db.to_application_timestamp(value) : value
+          return time.to_time.getutc if defined?(::DateTime) && time.is_a?(::DateTime)
+
           time.is_a?(Time) ? coerce_utc(time, unconfigured) : time
+        end
+
+        # Normalizes all timestamp columns on a raw jobs_records row hash to UTC.
+        #
+        # @param row [Hash]
+        # @return [Hash]
+        #
+        # @api private
+        # @since 0.3.0
+        def normalize_row(row)
+          normalized = row.dup
+          ROW_TIMESTAMP_COLUMNS.each do |column|
+            normalized[column] = normalize_time(normalized[column]) if normalized.key?(column)
+          end
+          normalized
         end
 
         # Builds a Record with timestamps normalized to UTC.
@@ -128,15 +165,23 @@ module Mankai
         # @api private
         # @since 0.3.0
         def unconfigured_timezone?
-          db.timezone.nil? && Sequel.database_timezone.nil?
+          db.timezone.nil? && !(db.respond_to?(:use_timestamp_timezones?) && db.use_timestamp_timezones?)
         end
 
         # @api private
         # @since 0.3.0
         def coerce_utc(time, unconfigured)
-          return time.getutc if !unconfigured || time.utc?
+          return time.getutc unless unconfigured
 
-          Time.utc(time.year, time.month, time.day, time.hour, time.min, time.sec, time.subsec)
+          wall =
+            if time.utc?
+              return time unless Sequel.application_timezone == :utc
+
+              time.getlocal
+            else
+              time
+            end
+          Time.utc(wall.year, wall.month, wall.day, wall.hour, wall.min, wall.sec + wall.subsec)
         end
 
         # @api private

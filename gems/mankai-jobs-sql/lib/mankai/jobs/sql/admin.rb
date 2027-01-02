@@ -54,7 +54,7 @@ module Mankai
           table(:failed).join(records, id: :job_id)
             .select_all(records).select_append(Sequel[failed][:error])
             .reverse(Sequel[failed][:id]).limit(limit).all
-            .map { |row| row.merge(error: JSON.parse(row[:error])) }
+            .map { |row| @database.normalize_row(row).merge(error: JSON.parse(row[:error])) }
         end
 
         # Dispatches failed jobs again (as if newly enqueued, keeping their attempt count).
@@ -95,9 +95,10 @@ module Mankai
         # @api private
         # @since 0.1.0
         def clear_finished(older_than:, queue: nil, excluding_queues: [], batch_size: 500)
+          cutoff = @database.to_utc(older_than)
           # Frees the keys of rows whose unique period ended, so the scope below can delete them.
           @store.release_unique_keys(batch_size: batch_size)
-          total = delete_finished(older_than, queues: {queue: queue, excluding_queues: excluding_queues},
+          total = delete_finished(cutoff, queues: {queue: queue, excluding_queues: excluding_queues},
             batch_size: batch_size)
           prune_recurring_runs
           total
@@ -113,7 +114,8 @@ module Mankai
         # @api private
         # @since 0.2.0
         def clear_failed(older_than:, queue: nil, excluding_queues: [], batch_size: 500)
-          total = delete_failed(older_than, queues: {queue: queue, excluding_queues: excluding_queues},
+          cutoff = @database.to_utc(older_than)
+          total = delete_failed(cutoff, queues: {queue: queue, excluding_queues: excluding_queues},
             batch_size: batch_size)
           prune_recurring_runs
           total

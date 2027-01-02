@@ -85,7 +85,7 @@ module Mankai
           return db if memory_sqlite?(db)
 
           copy = Sequel.connect(**quiet_options(db), keep_reference: false)
-          copy.timezone = db.timezone || Sequel.database_timezone || :utc
+          copy.timezone = db.timezone || :utc
           copy
         end
 
@@ -158,7 +158,7 @@ module Mankai
         # @api private
         # @since 0.3.0
         def warn_about_timezone(db, logger)
-          return unless db.timezone.nil? && Sequel.database_timezone.nil?
+          return unless db.timezone.nil?
 
           Jobs::Logging.warn(
             logger,
