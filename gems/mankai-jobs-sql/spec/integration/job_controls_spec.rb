@@ -493,15 +493,27 @@ RSpec.describe "SQL job controls: unique, snooze, output, preserve, retention, t
     end
 
     def run_transactional(stack)
-      process_id = stack.store.processes.register(kind: :worker, name: "tx-#{rand(1 << 30)}", pid: Process.pid,
+      store = stack.store
+      process_id = store.processes.register(kind: :worker, name: "tx-#{rand(1 << 30)}", pid: Process.pid,
         hostname: "test")
-      stack.store.claim(["*"], 10, process_id).map do |record|
+      store.claim(["*"], 10, process_id).map do |record|
         envelope = record.to_envelope
         expect(stack.runner.transactional?(envelope)).to be(true)
-        outcome, finished = stack.store.finish_within_transaction(record) { stack.runner.call(envelope) }
-        stack.store.finish(record, outcome) unless finished
-        [outcome.status, finished]
+        outcome, finished = store.finish_within_transaction(record) { stack.runner.call(envelope) }
+        store.finish(record, outcome) if outcome && !finished && !outcome.succeeded?
+        [outcome&.status, finished]
       end
+    end
+
+    def with_booted_worker(stack)
+      worker = Mankai::Jobs::SQL::Processes::Worker.new(
+        store: stack.store, logger: null_logger, polling_interval: 1, queues: ["*"], threads: 1,
+        runner: stack.runner, transaction_store: stack.store
+      )
+      worker.send(:boot)
+      yield worker
+    ensure
+      worker&.send(:shutdown)
     end
 
     it "commits the job's writes and its completion together" do
@@ -525,10 +537,245 @@ RSpec.describe "SQL job controls: unique, snooze, output, preserve, retention, t
 
     it "rolls back the job's writes when its claim was taken away" do
       stack = build_stack({"jobs.w" => widget_job.new})
-      stack.enqueuer.call("jobs.w", {name: "a", steal: true})
+      id = stack.enqueuer.call("jobs.w", {name: "a", steal: true}).value!.id
 
       expect(run_transactional(stack)).to eq([[:succeeded, false]])
       expect(DB[:jobs_spec_widgets].count).to eq(0)
+      expect(record_for(id)[:outcome]).to be_nil
+      expect(stack.store.admin.counts[:finished]).to eq(0)
+    end
+
+    it "skips execution in finish_within_transaction when claim was already stolen by another worker" do
+      stack = build_stack({"jobs.w" => widget_job.new})
+      id = stack.enqueuer.call("jobs.w", {name: "live"}).value!.id
+
+      worker_a = stack.store.processes.register(kind: :worker, name: "wa", pid: Process.pid, hostname: "test")
+      worker_b = stack.store.processes.register(kind: :worker, name: "wb", pid: Process.pid, hostname: "test")
+      record_a = stack.store.claim(["*"], 1, worker_a).first
+      stack.store.release_claims(worker_a)
+      record_b = stack.store.claim(["*"], 1, worker_b).first
+
+      executed = false
+      outcome, finished = stack.store.finish_within_transaction(record_a) do
+        executed = true
+        stack.runner.call(record_a.to_envelope)
+      end
+
+      expect(outcome).to be_nil
+      expect(finished).to be(false)
+      expect(executed).to be(false)
+      expect(DB[:jobs_spec_widgets].count).to eq(0)
+      expect(record_for(id)[:outcome]).to be_nil
+      expect(DB[tables[:claimed]].first).to include(id: record_b.claim_id, process_id: worker_b)
+
+      live_outcome, live_finished = stack.store.finish_within_transaction(record_b) do
+        stack.runner.call(record_b.to_envelope)
+      end
+      expect(live_outcome.status).to eq(:succeeded)
+      expect(live_finished).to be(true)
+      expect(DB[:jobs_spec_widgets].select_map(:name)).to eq(["live"])
+      expect(record_for(id)[:outcome]).to eq("succeeded")
+    end
+
+    it "rolls back writes on concurrent mid-transaction claim theft across connections" do
+      skip "SQLite serializes writers at BEGIN IMMEDIATE" if DB.database_type == :sqlite
+
+      stack = build_stack({"jobs.w" => widget_job.new})
+      id = stack.enqueuer.call("jobs.w", {name: "live"}).value!.id
+
+      worker_a = stack.store.processes.register(kind: :worker, name: "wa", pid: Process.pid, hostname: "test")
+      worker_b = stack.store.processes.register(kind: :worker, name: "wb", pid: Process.pid, hostname: "test")
+      record_a = stack.store.claim(["*"], 1, worker_a).first
+
+      entered = Queue.new
+      proceed = Queue.new
+      stale_result = Queue.new
+
+      thread = Thread.new do
+        result = stack.store.finish_within_transaction(record_a) do
+          DB[:jobs_spec_widgets].insert(name: "stale")
+          entered << true
+          proceed.pop
+          Mankai::Jobs::Outcome.succeeded(nil)
+        end
+        stale_result << result
+      end
+
+      entered.pop
+      stack.store.release_claims(worker_a)
+      record_b = stack.store.claim(["*"], 1, worker_b).first
+      proceed << true
+      thread.join(5)
+
+      outcome, finished = stale_result.pop
+      expect(outcome.status).to eq(:succeeded)
+      expect(finished).to be(false)
+      expect(DB[:jobs_spec_widgets].count).to eq(0)
+      expect(record_for(id)[:outcome]).to be_nil
+      expect(DB[tables[:claimed]].first).to include(id: record_b.claim_id, process_id: worker_b)
+
+      _, live_finished = stack.store.finish_within_transaction(record_b) do
+        stack.runner.call(record_b.to_envelope)
+      end
+      expect(live_finished).to be(true)
+      expect(DB[:jobs_spec_widgets].select_map(:name)).to eq(["live"])
+      expect(record_for(id)[:outcome]).to eq("succeeded")
+    end
+
+    describe "Worker#perform transactional safety" do
+      let(:outcome_job) do
+        job do
+          config.transactional = true
+          config.max_attempts = 3
+          config.backoff = 30
+          config.jitter = 0
+          define_method(:call) do |action:|
+            DB[:jobs_spec_widgets].insert(name: action)
+            case action
+            when "fail" then Failure(:bad)
+            when "retry" then Failure(:transient)
+            when "snooze" then snooze(60)
+            when "discard" then discard(:unneeded)
+            else Success()
+            end
+          end
+        end
+      end
+
+      let(:one_shot_fail_job) do
+        job do
+          config.transactional = true
+          config.max_attempts = 1
+          define_method(:call) do |**|
+            DB[:jobs_spec_widgets].insert(name: "fail")
+            Failure(:bad)
+          end
+        end
+      end
+
+      it "never marks a transactional job succeeded when its claim was stolen before perform" do
+        stack = build_stack({"jobs.w" => widget_job.new})
+        id = stack.enqueuer.call("jobs.w", {name: "from_live"}).value!.id
+
+        with_booted_worker(stack) do |worker_a|
+          with_booted_worker(stack) do |worker_b|
+            record_a = stack.store.claim(["*"], 1, worker_a.id).first
+            stack.store.release_claims(worker_a.id)
+            record_b = stack.store.claim(["*"], 1, worker_b.id).first
+
+            worker_a.send(:perform, record_a)
+            expect(DB[:jobs_spec_widgets].count).to eq(0)
+            expect(record_for(id)[:outcome]).to be_nil
+            expect(stack.store.admin.counts).to include(claimed: 1, finished: 0, failed: 0)
+            expect(DB[tables[:claimed]].first).to include(id: record_b.claim_id, process_id: worker_b.id)
+
+            worker_b.send(:perform, record_b)
+            expect(DB[:jobs_spec_widgets].select_map(:name)).to eq(["from_live"])
+            expect(record_for(id)[:outcome]).to eq("succeeded")
+            expect(stack.store.admin.counts).to include(claimed: 0, finished: 1)
+          end
+        end
+      end
+
+      it "never falls through to store.finish when a succeeded transaction rolls back on claim loss" do
+        stack = build_stack({"jobs.w" => widget_job.new})
+        id = stack.enqueuer.call("jobs.w", {name: "rolled_back", steal: true}).value!.id
+
+        with_booted_worker(stack) do |worker|
+          record = stack.store.claim(["*"], 1, worker.id).first
+          worker.send(:perform, record)
+
+          expect(DB[:jobs_spec_widgets].count).to eq(0)
+          expect(record_for(id)[:outcome]).to be_nil
+          expect(stack.store.admin.counts[:finished]).to eq(0)
+        end
+      end
+
+      it "rolls back writes and records fail, retry, snooze, and discard while still owning the claim" do
+        stack = build_stack({"jobs.o" => outcome_job.new, "jobs.f" => one_shot_fail_job.new})
+
+        with_booted_worker(stack) do |worker|
+          fail_id = stack.enqueuer.call("jobs.f", {}).value!.id
+          worker.send(:perform, stack.store.claim(["*"], 1, worker.id).first)
+          expect(DB[:jobs_spec_widgets].count).to eq(0)
+          expect(stack.backend.job(fail_id)).to include(state: :failed, attempts: 1)
+
+          retry_id = stack.enqueuer.call("jobs.o", {action: "retry"}).value!.id
+          worker.send(:perform, stack.store.claim(["*"], 1, worker.id).first)
+          expect(DB[:jobs_spec_widgets].count).to eq(0)
+          expect(stack.backend.job(retry_id)).to include(state: :scheduled, attempts: 1)
+
+          snooze_id = stack.enqueuer.call("jobs.o", {action: "snooze"}).value!.id
+          worker.send(:perform, stack.store.claim(["*"], 1, worker.id).first)
+          expect(DB[:jobs_spec_widgets].count).to eq(0)
+          expect(stack.backend.job(snooze_id)).to include(state: :scheduled, attempts: 0)
+          expect(record_for(snooze_id)[:scheduled_at]).to eq(stack.clock.now + 60)
+
+          discard_id = stack.enqueuer.call("jobs.o", {action: "discard"}).value!.id
+          worker.send(:perform, stack.store.claim(["*"], 1, worker.id).first)
+          expect(DB[:jobs_spec_widgets].count).to eq(0)
+          expect(stack.backend.job(discard_id)).to include(state: :discarded)
+          expect(count(:claimed)).to eq(0)
+        end
+      end
+
+      it "does not steal a live claim when a failing transactional job loses ownership before store.finish" do
+        stack = build_stack({"jobs.f" => one_shot_fail_job.new})
+        id = stack.enqueuer.call("jobs.f", {}).value!.id
+
+        with_booted_worker(stack) do |worker_a|
+          with_booted_worker(stack) do |worker_b|
+            record_a = stack.store.claim(["*"], 1, worker_a.id).first
+            record_b = nil
+
+            allow(stack.store).to receive(:finish_within_transaction).and_wrap_original do |original, *args, **kw, &blk|
+              result = original.call(*args, **kw, &blk)
+              stack.store.release_claims(worker_a.id)
+              record_b = stack.store.claim(["*"], 1, worker_b.id).first
+              result
+            end
+
+            worker_a.send(:perform, record_a)
+            expect(DB[:jobs_spec_widgets].count).to eq(0)
+            expect(count(:failed)).to eq(0)
+            expect(record_for(id)[:outcome]).to be_nil
+            expect(DB[tables[:claimed]].first).to include(id: record_b.claim_id, process_id: worker_b.id)
+          end
+        end
+      end
+    end
+
+    it "does not release unique locks when stale finish or finish_within_transaction is rejected" do
+      unique_tx = job do
+        config.transactional = true
+        config.unique = {by: :id}
+        define_method(:call) do |id:|
+          DB[:jobs_spec_widgets].insert(name: "w-#{id}")
+          Success()
+        end
+      end
+      stack = build_stack({"jobs.u" => unique_tx.new})
+      first = stack.enqueuer.call("jobs.u", {id: 1}).value!
+
+      worker_a = stack.store.processes.register(kind: :worker, name: "wa", pid: Process.pid, hostname: "test")
+      worker_b = stack.store.processes.register(kind: :worker, name: "wb", pid: Process.pid, hostname: "test")
+      record_a = stack.store.claim(["*"], 1, worker_a).first
+      stack.store.release_claims(worker_a)
+      record_b = stack.store.claim(["*"], 1, worker_b).first
+
+      expect(stack.store.finish(record_a, Mankai::Jobs::Outcome.succeeded(nil))).to be(false)
+      expect(record_for(first.id)[:unique_key]).not_to be_nil
+      expect(stack.enqueuer.call("jobs.u", {id: 1})).to eq(Dry::Monads::Failure[:duplicate, first.id])
+
+      outcome, finished = stack.store.finish_within_transaction(record_a) { stack.runner.call(record_a.to_envelope) }
+      expect([outcome, finished]).to eq([nil, false])
+      expect(record_for(first.id)[:unique_key]).not_to be_nil
+      expect(stack.enqueuer.call("jobs.u", {id: 1})).to eq(Dry::Monads::Failure[:duplicate, first.id])
+
+      _, live_finished = stack.store.finish_within_transaction(record_b) { stack.runner.call(record_b.to_envelope) }
+      expect(live_finished).to be(true)
+      expect(record_for(first.id)[:unique_key]).to be_nil
+      expect(stack.enqueuer.call("jobs.u", {id: 1})).to be_success
     end
 
     it "is used by worker processes" do

@@ -78,4 +78,37 @@ RSpec.describe "SQL concurrency controls" do
     expect(work_off(stack).map(&:status)).to eq([:retry])
     expect(stack.store.admin.counts).to include(ready: 1, scheduled: 1, blocked: 0)
   end
+
+  it "does not release a semaphore or unblock waiting jobs when a stale finish is rejected" do
+    single_slot = Class.new(Mankai::Jobs::Job) do
+      config.concurrency = {limit: 1, key: :account_id, duration: 60}
+      config.transactional = true
+      def call(account_id:, n:)
+        Success([account_id, n])
+      end
+    end
+    stack = build_stack({"jobs.slot" => single_slot.new})
+    2.times { |n| stack.enqueuer.call("jobs.slot", {account_id: 1, n: n}) }
+
+    expect(stack.store.admin.counts).to include(ready: 1, blocked: 1)
+    expect(DB[tables[:semaphores]].where(key: "jobs.slot/1").get(:value)).to eq(0)
+
+    worker_a = stack.store.processes.register(kind: :worker, name: "wa", pid: 1, hostname: "h")
+    worker_b = stack.store.processes.register(kind: :worker, name: "wb", pid: 2, hostname: "h")
+    record_a = stack.store.claim(["*"], 1, worker_a).first
+    stack.store.release_claims(worker_a)
+    record_b = stack.store.claim(["*"], 1, worker_b).first
+
+    expect(stack.store.finish(record_a, Mankai::Jobs::Outcome.succeeded(nil))).to be(false)
+    expect(DB[tables[:semaphores]].where(key: "jobs.slot/1").get(:value)).to eq(0)
+    expect(stack.store.admin.counts).to include(claimed: 1, blocked: 1, ready: 0, finished: 0)
+
+    outcome, finished = stack.store.finish_within_transaction(record_a) { stack.runner.call(record_a.to_envelope) }
+    expect([outcome, finished]).to eq([nil, false])
+    expect(DB[tables[:semaphores]].where(key: "jobs.slot/1").get(:value)).to eq(0)
+    expect(stack.store.admin.counts).to include(claimed: 1, blocked: 1, ready: 0, finished: 0)
+
+    expect(stack.store.finish(record_b, Mankai::Jobs::Outcome.succeeded(nil))).to be(true)
+    expect(stack.store.admin.counts).to include(claimed: 0, blocked: 0, ready: 1, finished: 1)
+  end
 end

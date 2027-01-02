@@ -28,12 +28,20 @@ module Mankai
           define_method(column) { @row[column] }
         end
 
+        # @api private
+        # @since 0.3.0
+        attr_reader :claim_id, :process_id
+
         # @param row [Hash] as read from the records table
+        # @param claim_id [Integer, nil] id of the jobs_claimed row when returned by Store#claim
+        # @param process_id [Integer, nil] owner process id when returned by Store#claim
         #
         # @api private
         # @since 0.1.0
-        def initialize(row)
+        def initialize(row, claim_id: nil, process_id: nil)
           @row = row.dup.freeze
+          @claim_id = claim_id
+          @process_id = process_id
           freeze
         end
 

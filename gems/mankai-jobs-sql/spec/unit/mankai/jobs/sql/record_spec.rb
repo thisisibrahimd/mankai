@@ -51,4 +51,14 @@ RSpec.describe Mankai::Jobs::SQL::Record do
     source[:queue] = "mutated"
     expect(frozen_record.queue).to eq("default")
   end
+
+  it "defaults claim_id and process_id to nil and stores explicit immutable claim metadata" do
+    expect(record).to have_attributes(claim_id: nil, process_id: nil)
+
+    source = row.dup
+    claimed = described_class.new(source, claim_id: 42, process_id: 9)
+    expect(claimed).to have_attributes(claim_id: 42, process_id: 9)
+    expect(claimed).to be_frozen
+    expect(source).not_to be_frozen
+  end
 end
