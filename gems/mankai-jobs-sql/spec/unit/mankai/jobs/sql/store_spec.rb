@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "dry/monitor"
+
 RSpec.describe Mankai::Jobs::SQL::Store do
   let(:performed) { Queue.new }
 
@@ -559,6 +561,104 @@ RSpec.describe Mankai::Jobs::SQL::Store do
 
       expect(store.admin.clear_finished(older_than: stack.clock.now + 1, batch_size: 1)).to eq(2)
       expect(count(:records)).to eq(1)
+    end
+  end
+
+  describe "#finish JSON encoding resilience" do
+    it "records failures with binary or invalid-UTF-8 exception messages without crashing" do
+      enqueuer.call("jobs.echo", {n: 1})
+      worker_id = store.processes.register(kind: :worker, name: "w", pid: 1, hostname: "h")
+      record = store.claim(["*"], 1, worker_id).first
+
+      error = Mankai::Jobs::ErrorInfo.new(
+        class_name: "RuntimeError",
+        message: "bad \xFF\xFE bytes".b,
+        backtrace: ["line \xFF".dup.force_encoding(Encoding::UTF_8)]
+      )
+      outcome = Mankai::Jobs::Outcome.failed(record.to_envelope, error)
+
+      expect(store.finish(record, outcome, process_id: worker_id, claim_id: record.claim_id)).to be(true)
+      expect(count(:claimed)).to eq(0)
+      expect(count(:failed)).to eq(1)
+      stored = JSON.parse(DB[tables[:failed]].first[:error])
+      expect(stored["message"]).to include("bad ")
+    end
+
+    it "finishes succeeded jobs cleanly and emits output_dropped when output is not JSON-encodable" do
+      notifications = Dry::Monitor::Notifications.new(:test)
+      notifications.register_event(:"mankai.jobs.sql.output_dropped")
+      dropped = []
+      notifications.subscribe(:"mankai.jobs.sql.output_dropped") { |event| dropped << event.payload }
+      observed = build_stack({"jobs.echo" => echo_job.new}, instrumenter: Mankai::Jobs::Instrumenter.new(notifications))
+
+      observed.enqueuer.call("jobs.echo", {n: 2})
+      worker_id = observed.store.processes.register(kind: :worker, name: "w", pid: 1, hostname: "h")
+      record = observed.store.claim(["*"], 1, worker_id).first
+
+      outcome = Mankai::Jobs::Outcome.succeeded(record.to_envelope, output: {"raw" => "\xFF\xFE".b})
+
+      expect(observed.store.finish(record, outcome, process_id: worker_id, claim_id: record.claim_id)).to be(true)
+      expect(count(:claimed)).to eq(0)
+      row = DB[tables[:records]].where(id: record.id).first
+      expect(row[:outcome]).to eq("succeeded")
+      expect(row[:output]).to be_nil
+      expect(dropped.last).to include(job: "jobs.echo", id: record.uuid, bytes: nil)
+    end
+
+    it "drops cyclic and invalid-UTF-8 custom #to_json outputs without aborting #finish" do
+      notifications = Dry::Monitor::Notifications.new(:test)
+      notifications.register_event(:"mankai.jobs.sql.output_dropped")
+      dropped = []
+      notifications.subscribe(:"mankai.jobs.sql.output_dropped") { |event| dropped << event.payload }
+      observed = build_stack({"jobs.echo" => echo_job.new}, instrumenter: Mankai::Jobs::Instrumenter.new(notifications))
+
+      worker_id = observed.store.processes.register(kind: :worker, name: "w", pid: 1, hostname: "h")
+
+      cyclic = {}
+      cyclic["self"] = cyclic
+      observed.enqueuer.call("jobs.echo", {n: 4})
+      first_record = observed.store.claim(["*"], 1, worker_id).first
+      expect(
+        observed.store.finish(
+          first_record,
+          Mankai::Jobs::Outcome.succeeded(first_record.to_envelope, output: cyclic),
+          process_id: worker_id, claim_id: first_record.claim_id
+        )
+      ).to be(true)
+
+      bad_obj = Object.new
+      bad_obj.define_singleton_method(:to_json) { |*| "\"\xFF\xFE\"".b }
+      observed.enqueuer.call("jobs.echo", {n: 5})
+      second_record = observed.store.claim(["*"], 1, worker_id).first
+      expect(
+        observed.store.finish(
+          second_record,
+          Mankai::Jobs::Outcome.succeeded(second_record.to_envelope, output: {"x" => bad_obj}),
+          process_id: worker_id, claim_id: second_record.claim_id
+        )
+      ).to be(true)
+
+      expect(count(:claimed)).to eq(0)
+      expect(dropped.size).to eq(2)
+      expect(dropped.map { |entry| entry[:bytes] }).to eq([nil, nil])
+    end
+
+    it "schedules retries cleanly when metadata contains binary or invalid-UTF-8 values" do
+      enqueuer.call("jobs.echo", {n: 3})
+      worker_id = store.processes.register(kind: :worker, name: "w", pid: 1, hostname: "h")
+      record = store.claim(["*"], 1, worker_id).first
+
+      outcome = Mankai::Jobs::Outcome.retry(
+        record.to_envelope, nil,
+        at: stack.clock.now + 60,
+        metadata: {"cursor" => "\xFFbad".b}
+      )
+
+      expect(store.finish(record, outcome, process_id: worker_id, claim_id: record.claim_id)).to be(true)
+      expect(count(:claimed)).to eq(0)
+      expect(count(:scheduled)).to eq(1)
+      stored_meta = JSON.parse(DB[tables[:records]].where(id: record.id).first[:metadata])
+      expect(stored_meta["cursor"]).to include("bad")
     end
   end
 end
