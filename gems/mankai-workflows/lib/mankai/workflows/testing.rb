@@ -19,12 +19,13 @@ module Mankai
       # @param history [String, Hash, Array<HistoryEvent, Hash>]
       # @param workflow [Class<Workflow>, Workflow]
       # @param guard_calls [Boolean]
+      # @param search_attributes [Hash{Symbol, String => Symbol}]
       # @return [Dry::Monads::Result]
       #
       # @api public
       # @since 0.1.0
-      def self.replay(history, workflow, guard_calls: false)
-        Replay.call(history, workflow, guard_calls: guard_calls)
+      def self.replay(history, workflow, guard_calls: false, search_attributes: {})
+        Replay.call(history, workflow, guard_calls: guard_calls, search_attributes: search_attributes)
       end
     end
   end

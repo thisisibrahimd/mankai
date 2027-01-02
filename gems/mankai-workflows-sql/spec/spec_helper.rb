@@ -16,7 +16,7 @@ Dir[SPEC_ROOT.join("support", "**", "*.rb")].sort.each { |file| require file }
 RSpec.configure do |config|
   config.before do
     tables = Mankai::Workflows::SQL::Tables.new
-    %i[timers activities events open_runs runs].each do |name|
+    %i[search updates timers activities events open_runs runs].each do |name|
       DB[tables[name]].delete
     end
   end

@@ -37,6 +37,12 @@ module Mankai
       # @since 0.1.0
       SIGNAL_ID_COLUMN_LENGTH = 3 + Mankai::ID::MAX_DELIMITER_LENGTH + Mankai::ID::ULID::LENGTH
 
+      # Maximum allowed length for a caller-supplied or generated update id.
+      #
+      # @api public
+      # @since 0.1.0
+      MAX_UPDATE_ID_LENGTH = 255
+
       # @return [String]
       #
       # @api public
@@ -61,6 +67,12 @@ module Mankai
       # @since 0.1.0
       attr_reader :signal_type
 
+      # @return [Mankai::ID::IdType]
+      #
+      # @api public
+      # @since 0.1.0
+      attr_reader :update_type
+
       # @param delimiter [String] delimiter between prefix and ULID (0..8 chars, no whitespace/control)
       # @raise [Mankai::Workflows::ConfigurationError] when delimiter is invalid
       #
@@ -70,6 +82,7 @@ module Mankai
         @run_type = Mankai::ID::IdType.new(prefix: "run", delimiter: delimiter)
         @workflow_type = Mankai::ID::IdType.new(prefix: "wf", delimiter: delimiter)
         @signal_type = Mankai::ID::IdType.new(prefix: "sig", delimiter: delimiter)
+        @update_type = Mankai::ID::IdType.new(prefix: "upd", delimiter: delimiter)
         @delimiter = @run_type.delimiter
         @monotonic_mutex = Mutex.new
         @monotonic_pid = Process.pid
@@ -116,6 +129,16 @@ module Mankai
         @signal_type.generate(time: time, random: random)
       end
 
+      # @param time [Time, nil]
+      # @param random [#bytes, #rand, nil]
+      # @return [String]
+      #
+      # @api public
+      # @since 0.1.0
+      def generate_update_id(time: nil, random: nil)
+        @update_type.generate(time: time, random: random)
+      end
+
       # Generates a deterministic, unprefixed lowercase ULID from the run's clock and RNG.
       #
       # @param time [Time]
@@ -142,6 +165,22 @@ module Mankai
         return Failure(:invalid_workflow_id) if workflow_id.include?("\x00")
 
         Success(String.new(workflow_id, encoding: Encoding::UTF_8).freeze)
+      end
+
+      # Validates a caller-supplied update id.
+      #
+      # @param update_id [Object]
+      # @return [Dry::Monads::Result] Success(frozen UTF-8 String) or Failure(:invalid_update_id)
+      #
+      # @api public
+      # @since 0.1.0
+      def validate_update_id(update_id)
+        return Failure(:invalid_update_id) unless update_id.is_a?(String)
+        return Failure(:invalid_update_id) unless utf8_compatible?(update_id)
+        return Failure(:invalid_update_id) if update_id.empty? || update_id.length > MAX_UPDATE_ID_LENGTH
+        return Failure(:invalid_update_id) if update_id.include?("\x00")
+
+        Success(String.new(update_id, encoding: Encoding::UTF_8).freeze)
       end
 
       # Validates a run id string before querying storage.

@@ -62,6 +62,43 @@ module Mankai
         @client.query(workflow_id, name, *args, **kwargs)
       end
 
+      # @param name [Symbol, String]
+      # @param data [Object]
+      # @param update_id [String, nil]
+      # @param wait [Numeric, nil]
+      # @return [Dry::Monads::Result]
+      #
+      # @api public
+      # @since 0.1.0
+      def update(name, data: {}, update_id: nil, wait: nil)
+        @client.update(workflow_id, name, data: data, update_id: update_id, wait: wait)
+      end
+
+      # @param update_id [String]
+      # @return [Dry::Monads::Result]
+      #
+      # @api public
+      # @since 0.1.0
+      def fetch_update(update_id)
+        @client.fetch_update(update_id)
+      end
+
+      # @return [Dry::Monads::Result]
+      #
+      # @api public
+      # @since 0.1.0
+      def suspend
+        @client.suspend(workflow_id)
+      end
+
+      # @return [Dry::Monads::Result]
+      #
+      # @api public
+      # @since 0.1.0
+      def resume
+        @client.resume(workflow_id)
+      end
+
       # @param reason [String, nil]
       # @return [Dry::Monads::Result]
       #

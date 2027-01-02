@@ -12,6 +12,12 @@ module Mankai
     # @api public
     # @since 0.1.0
     module Store
+      # Sentinel distinguishing omitted optional fields from explicit `nil`.
+      #
+      # @api private
+      # @since 0.1.0
+      UNSET = Object.new.freeze
+
       # Raised inside {#transaction} to trigger a clean rollback without propagating an error.
       #
       # @api public
@@ -35,14 +41,62 @@ module Mankai
         :scheduled_at,
         :started_at,
         :last_error,
-        :closed_at
+        :closed_at,
+        :token_digest,
+        :heartbeat_at,
+        :heartbeat_details,
+        :cancel_requested
       )
+
+      # @api public
+      # @since 0.1.0
+      class ActivityRecord
+        # @api public
+        # @since 0.1.0
+        def initialize(
+          run_id:,
+          seq:,
+          key:,
+          queue:,
+          status:,
+          attempt:,
+          retry_policy:,
+          timeouts:,
+          first_scheduled_at:,
+          scheduled_at:,
+          started_at: nil,
+          last_error: nil,
+          closed_at: nil,
+          token_digest: nil,
+          heartbeat_at: nil,
+          heartbeat_details: nil,
+          cancel_requested: false
+        )
+          super
+        end
+      end
 
       # Immutable record describing a durable timer row.
       #
       # @api public
       # @since 0.1.0
       TimerRecord = Data.define(:run_id, :seq, :fire_at, :status)
+
+      # Immutable record describing a durable workflow update row.
+      #
+      # @api public
+      # @since 0.1.0
+      UpdateRecord = Data.define(
+        :run_id,
+        :update_id,
+        :name,
+        :status,
+        :request_digest,
+        :data,
+        :reply,
+        :created_at,
+        :updated_at
+      )
 
       # Methods required on any custom store adapter.
       #
@@ -56,23 +110,38 @@ module Mankai
         find_run
         find_latest_run
         find_open_run
+        find_open_children
         list_runs
         load_events
         append_events
         update_run
+        continue_run_as_new
+        set_suspended
+        suspended?
         create_activity
         find_activity
+        find_activity_by_token_digest
         claim_activity_attempt
+        hold_activity_attempt
+        release_held_activities
+        set_activity_completion_token
+        record_activity_heartbeat
         complete_activity_attempt
         reschedule_activity_attempt
         fail_activity_attempt
         cancel_pending_activities
+        cancel_activity_attempt
         open_activities?
         create_timer
         find_timer
         fire_timer
         cancel_timer
         cancel_active_timers
+        create_or_find_update
+        find_update
+        complete_update
+        upsert_search_attributes
+        load_search_attributes
         delete_expired_closed_runs
       ].freeze
 

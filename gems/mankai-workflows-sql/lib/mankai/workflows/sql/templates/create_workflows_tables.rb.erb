@@ -17,8 +17,14 @@
       String :input, text: true
       String :result, text: true
       String :error, text: true
+      String :memo, text: true
       String :parent_run_id, size: <%= Mankai::Workflows::IDs::RUN_ID_COLUMN_LENGTH %>
+      String :parent_workflow_id, size: <%= Mankai::Workflows::IDs::MAX_WORKFLOW_ID_LENGTH %>
+      Integer :parent_seq
+      String :parent_close_policy, size: 32
+      Integer :child_depth, null: false, default: 0
       String :continued_from_run_id, size: <%= Mankai::Workflows::IDs::RUN_ID_COLUMN_LENGTH %>
+      Integer :continuation_count, null: false, default: 0
       Integer :history_length, null: false, default: 0
       Time :execution_deadline
       Time :started_at, null: false
@@ -28,11 +34,13 @@
       index [:workflow_id, :run_id]
       index [:type, :status, :run_id]
       index [:status, :closed_at, :run_id]
+      index [:parent_run_id, :status]
     end
 
     create_table?(:<%= t[:open_runs] %>) do
       String :workflow_id, size: <%= Mankai::Workflows::IDs::MAX_WORKFLOW_ID_LENGTH %>, primary_key: true
       String :run_id, size: <%= Mankai::Workflows::IDs::RUN_ID_COLUMN_LENGTH %>, null: false
+      TrueClass :suspended, null: false, default: false
 
       index :run_id, unique: true
     end
@@ -61,9 +69,14 @@
       Time :started_at
       String :last_error, text: true
       Time :closed_at
+      String :token_digest, size: 64
+      Time :heartbeat_at
+      String :heartbeat_details, text: true
+      TrueClass :cancel_requested, null: false, default: false
 
       primary_key [:run_id, :seq]
       index [:run_id, :status]
+      index :token_digest, unique: true
     end
 
     create_table?(:<%= t[:timers] %>) do
@@ -76,21 +89,55 @@
       index [:run_id, :status]
     end
 
+    create_table?(:<%= t[:updates] %>) do
+      String :run_id, size: <%= Mankai::Workflows::IDs::RUN_ID_COLUMN_LENGTH %>, null: false
+      String :update_id, size: <%= Mankai::Workflows::IDs::MAX_UPDATE_ID_LENGTH %>, null: false
+      String :name, size: 255, null: false
+      String :status, size: 32, null: false
+      String :request_digest, size: 64, null: false
+      String :data, text: true
+      String :reply, text: true
+      Time :created_at, null: false
+      Time :updated_at, null: false
+
+      primary_key [:run_id, :update_id]
+      index :update_id
+    end
+
+    create_table?(:<%= t[:search] %>) do
+      String :run_id, size: <%= Mankai::Workflows::IDs::RUN_ID_COLUMN_LENGTH %>, null: false
+      String :name, size: <%= Mankai::Workflows::SearchAttributes::MAX_NAME_LENGTH %>, null: false
+      String :attr_type, size: 16, null: false
+      String :string_value, size: <%= Mankai::Workflows::SearchAttributes::MAX_STRING_BYTES %>
+      Bignum :integer_value
+      Time :time_value
+      TrueClass :boolean_value
+
+      primary_key [:run_id, :name]
+      index [:name, :string_value, :run_id]
+      index [:name, :integer_value, :run_id]
+      index [:name, :time_value, :run_id]
+      index [:name, :boolean_value, :run_id]
+    end
+
     if database_type == :mysql && respond_to?(:supports_timestamp_usecs?) && supports_timestamp_usecs?
       {
         <%= t[:runs] %>: [[:execution_deadline, true], [:started_at, false], [:closed_at, true], [:updated_at, false]],
         <%= t[:events] %>: [[:recorded_at, false]],
         <%= t[:activities] %>: [
-          [:first_scheduled_at, false], [:scheduled_at, false], [:started_at, true], [:closed_at, true]
+          [:first_scheduled_at, false], [:scheduled_at, false], [:started_at, true],
+          [:closed_at, true], [:heartbeat_at, true]
         ],
-        <%= t[:timers] %>: [[:fire_at, false]]
+        <%= t[:timers] %>: [[:fire_at, false]],
+        <%= t[:updates] %>: [[:created_at, false], [:updated_at, false]],
+        <%= t[:search] %>: [[:time_value, true]]
       }.each do |table, columns|
-        cols = schema(table).to_h
+        cols = schema(table, reload: true).to_h
         alter_table(table) do
           columns.each do |name, nullable|
             next unless cols[name] && cols[name][:db_type] == "datetime"
 
-            set_column_type name, "datetime(6)", null: nullable
+            set_column_type name, :"datetime(6)", null: nullable
           end
         end
       end
@@ -98,6 +145,8 @@
   end
 
   down do
+    drop_table?(:<%= t[:search] %>)
+    drop_table?(:<%= t[:updates] %>)
     drop_table?(:<%= t[:timers] %>)
     drop_table?(:<%= t[:activities] %>)
     drop_table?(:<%= t[:events] %>)

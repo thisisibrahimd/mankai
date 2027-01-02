@@ -12,6 +12,10 @@ module Mankai
     # business logic to `Dry::Operation` in Hanami apps). Subclasses declare optional settings
     # (`queue`, `retry_policy`, `timeouts`, `transactional`, `timeout`) and implement `#call(**)`.
     #
+    # Long-running activities can report progress with {#heartbeat}, resume from previous
+    # attempts with {#heartbeat_details}, inspect metadata via {#activity_info}, or hand out a
+    # one-time completion token with {#async_completion!}.
+    #
     # @api public
     # @since 0.1.0
     class Activity
@@ -74,6 +78,50 @@ module Mankai
       # @since 0.1.0
       def call(**)
         raise NotImplementedError, "#{self.class} must implement #call"
+      end
+
+      # Reports liveness and optional size-capped JSON progress details to the workflow store,
+      # throttled monotonically. Raises {CancelledError} when the workflow or scope is cancelled.
+      #
+      # @param details [Object]
+      # @return [nil]
+      # @raise [Mankai::Workflows::CancelledError]
+      #
+      # @api public
+      # @since 0.1.0
+      def heartbeat(details = Store::UNSET)
+        ActivityContext.current!.heartbeat(details)
+      end
+
+      # Returns the last heartbeat details reported by a previous (or current) attempt.
+      #
+      # @return [Object]
+      #
+      # @api public
+      # @since 0.1.0
+      def heartbeat_details
+        ActivityContext.current!.heartbeat_details
+      end
+
+      # Returns immutable metadata about the running activity attempt.
+      #
+      # @return [ActivityContext::Info]
+      #
+      # @api public
+      # @since 0.1.0
+      def activity_info
+        ActivityContext.current!.info
+      end
+
+      # Opts this activity attempt into external async completion and returns a one-time
+      # 256-bit completion token for `Client#complete_activity` / `Client#fail_activity`.
+      #
+      # @return [String]
+      #
+      # @api public
+      # @since 0.1.0
+      def async_completion!
+        ActivityContext.current!.async_completion!
       end
     end
   end

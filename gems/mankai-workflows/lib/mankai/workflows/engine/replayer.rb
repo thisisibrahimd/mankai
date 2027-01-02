@@ -5,8 +5,8 @@ require "dry/monads"
 module Mankai
   module Workflows
     module Engine
-      # Replays a workflow's history in an isolated per-task `workflow.dup` inside a non-blocking
-      # Fiber protected by {FiberScheduler} and optional {CallGuard}.
+      # Replays a workflow's history in an isolated per-task `workflow.dup` inside non-blocking
+      # Fibers protected by {FiberScheduler} and optional {CallGuard}.
       #
       # @api private
       # @since 0.1.0
@@ -17,20 +17,49 @@ module Mankai
         #
         # @api private
         # @since 0.1.0
-        ReplayOutcome = Data.define(:commands, :waiting, :workflow_instance)
+        ReplayOutcome = Data.define(:commands, :waiting, :workflow_instance, :context) do
+          # @api private
+          # @since 0.1.0
+          def initialize(commands:, waiting:, workflow_instance:, context: nil)
+            super
+          end
+        end
 
         # @param ids [IDs]
         # @param guard_calls [Boolean] enable thread-scoped TracePoint call guard
         # @param allowlist [Array<String>] extra allow-listed paths for {CallGuard}
         # @param logger [Object, nil]
+        # @param max_concurrent_futures [Integer]
+        # @param max_child_depth [Integer]
+        # @param continue_as_new_threshold [Integer]
+        # @param search_declarations [Hash{String => Symbol}]
+        # @param clock [#call]
+        # @param activity_interceptors [Array<#call>]
         #
         # @api private
         # @since 0.1.0
-        def initialize(ids: IDs.new, guard_calls: false, allowlist: [], logger: nil)
+        def initialize(
+          ids: IDs.new,
+          guard_calls: false,
+          allowlist: [],
+          logger: nil,
+          max_concurrent_futures: Context::DEFAULT_MAX_CONCURRENT_FUTURES,
+          max_child_depth: Context::DEFAULT_MAX_CHILD_DEPTH,
+          continue_as_new_threshold: Context::DEFAULT_CONTINUE_AS_NEW_THRESHOLD,
+          search_declarations: {},
+          clock: -> { Time.now.utc },
+          activity_interceptors: []
+        )
           @ids = ids
           @guard_calls = guard_calls
           @allowlist = allowlist.dup.freeze
           @logger = logger
+          @max_concurrent_futures = max_concurrent_futures
+          @max_child_depth = max_child_depth
+          @continue_as_new_threshold = continue_as_new_threshold
+          @search_declarations = search_declarations || {}
+          @clock = clock
+          @activity_interceptors = activity_interceptors.dup.freeze
         end
 
         # Replays `history` against a duped copy of `workflow` and returns the new commands
@@ -62,7 +91,14 @@ module Mankai
             registry: registry,
             ids: @ids,
             call_guard: call_guard,
-            read_only: read_only
+            read_only: read_only,
+            workflow_instance: instance,
+            max_concurrent_futures: @max_concurrent_futures,
+            max_child_depth: @max_child_depth,
+            continue_as_new_threshold: @continue_as_new_threshold,
+            search_declarations: @search_declarations,
+            clock: @clock,
+            activity_interceptors: @activity_interceptors
           )
 
           run_in_fiber(
@@ -77,7 +113,8 @@ module Mankai
           ReplayOutcome.new(
             commands: context.new_commands.dup.freeze,
             waiting: context.waiting?,
-            workflow_instance: instance
+            workflow_instance: instance,
+            context: context
           )
         end
 
@@ -99,11 +136,43 @@ module Mankai
           return Failure(:unknown_query) unless handler
 
           outcome = call(workflow: workflow, run: run, history: history, registry: nil, read_only: true)
-          raw = invoke_query_handler(outcome.workflow_instance, handler, args, kwargs)
+          raw = Context.with_current(outcome.context) do
+            invoke_query_handler(outcome.workflow_instance, handler, args, kwargs)
+          end
           validated = Values.validate_and_normalize(raw, label: "query #{query_name}")
           return Failure[:invalid_query_result, validated.failure] if validated.failure?
 
           Success(validated.value!)
+        end
+
+        # Replays committed history in read-only mode and runs a declared update's optional
+        # validator against the isolated workflow instance without recording any events.
+        #
+        # @param workflow [Workflow]
+        # @param run [RunDescription]
+        # @param history [Array<HistoryEvent>]
+        # @param update_name [Symbol, String]
+        # @param data [Hash]
+        # @return [Dry::Monads::Result] Success(:ok) or Failure[:rejected, reason]
+        #
+        # @api private
+        # @since 0.1.0
+        def validate_update(workflow:, run:, history:, update_name:, data:)
+          definition = workflow.class.update_definition(update_name)
+          return Failure(:unknown_update) unless definition
+          return Success(:ok) unless definition.validator
+
+          outcome = call(workflow: workflow, run: run, history: history, registry: nil, read_only: true)
+          raw = Context.with_current(outcome.context) do
+            invoke_validator(outcome.workflow_instance, definition.validator, data)
+          end
+          return Failure[:rejected, raw.failure] if raw.is_a?(Dry::Monads::Result) && raw.failure?
+
+          Success(:ok)
+        rescue NonDeterminismError, IllegalCallError
+          raise
+        rescue StandardError => exception
+          Failure[:rejected, exception.message]
         end
 
         private
@@ -112,13 +181,13 @@ module Mankai
         # @since 0.1.0
         def run_in_fiber(instance:, input:, context:, workflow_name:, call_guard:, read_only:)
           scheduler = FiberScheduler.new(workflow_name: workflow_name)
-          fiber = build_workflow_fiber(instance: instance, input: input, context: context, read_only: read_only)
+          root_fiber = build_workflow_fiber(instance: instance, input: input, context: context, read_only: read_only)
 
           with_fiber_scheduler(scheduler) do
             if call_guard
-              call_guard.guard { fiber.resume }
+              call_guard.guard { context.drive_scheduler!(root_fiber) }
             else
-              fiber.resume
+              context.drive_scheduler!(root_fiber)
             end
           end
         end
@@ -139,10 +208,15 @@ module Mankai
           raw_result = invoke_run(instance, input)
           context.assert_replay_complete!
           record_completion(context, raw_result) unless read_only
-        rescue NonDeterminismError, IllegalCallError
-          raise
+          context.mark_root_done!
+        rescue NonDeterminismError, IllegalCallError => exception
+          context.record_fatal_error!(exception)
+        rescue Context::ContinueAsNewSignal => exception
+          context.append_command(Commands::ContinueAsNew.new(input: exception.input)) unless read_only
+          context.mark_root_done!
         rescue StandardError => exception
           record_workflow_exception(context, exception) unless read_only
+          context.mark_root_done!
         end
 
         # @api private
@@ -167,6 +241,8 @@ module Mankai
               Commands::FailWorkflow.new(problem: exception.problem, close_reason: exception.close_reason)
             when CancelledError
               Commands::CancelWorkflow.new(reason: exception.reason)
+            when TimeoutError
+              Commands::FailWorkflow.new(problem: exception.problem, close_reason: "faulted")
             when ActivityFailedError
               problem = exception.problem || Problem.activity(detail: exception.message)
               Commands::FailWorkflow.new(problem: problem, close_reason: "faulted")
@@ -198,6 +274,25 @@ module Mankai
           else
             instance.instance_exec(*args, **kwargs, &handler)
           end
+        end
+
+        # @api private
+        # @since 0.1.0
+        def invoke_validator(instance, validator, data)
+          if validator.arity.zero?
+            instance.instance_exec(&validator)
+          elsif data.is_a?(Hash) && validator_accepts_kwargs?(validator)
+            instance.instance_exec(**symbolize_top_level_keys(data), &validator)
+          else
+            instance.instance_exec(Values.deep_dup(data), &validator)
+          end
+        end
+
+        # @api private
+        # @since 0.1.0
+        def validator_accepts_kwargs?(validator)
+          kw_kinds = %i[key keyreq keyrest]
+          validator.parameters.any? { |kind, _| kw_kinds.include?(kind) }
         end
 
         # @api private

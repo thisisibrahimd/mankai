@@ -7,7 +7,12 @@ require "mankai/workflows/sql"
 Hanami.app.register_provider(:workflows, from: :mankai_workflows) do
   configure do |config|
     config.workflows = {
-      "onboarding" => "workflows.onboarding"
+      "onboarding" => "workflows.onboarding",
+      "welcome_campaign" => "workflows.welcome_campaign",
+      "audit_greeting" => "workflows.audit_greeting"
+    }
+    config.search_attributes = {
+      "campaign" => :string
     }
   end
 end

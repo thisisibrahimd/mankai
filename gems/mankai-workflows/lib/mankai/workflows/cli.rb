@@ -148,17 +148,21 @@ module Mankai
 
         option :backend, default: "sql", desc: "Store backend to install"
         option :table_prefix, desc: "Table name prefix (SQL store)"
+        option :upgrade, type: :boolean, default: false,
+          desc: "Install the additive Phase 2 composition upgrade migration"
 
         # @api private
         # @since 0.1.0
-        def call(backend:, table_prefix: nil, **)
+        def call(backend:, table_prefix: nil, upgrade: false, **)
           installer = CLI.installers.fetch(backend.to_sym) do
             output.puts "Backend #{backend} needs no installation (installers: #{CLI.installers.keys.join(", ")})"
             return
           end
 
-          installer.call(root: app.root, out: output, **{table_prefix: table_prefix}.compact)
-          print_setup_snippets
+          opts = {table_prefix: table_prefix}.compact
+          opts[:upgrade] = true if upgrade
+          installer.call(root: app.root, out: output, **opts)
+          print_setup_snippets unless upgrade
         end
 
         private
@@ -356,6 +360,48 @@ module Mankai
 
       # @api private
       # @since 0.1.0
+      class Suspend < Hanami::CLI::Commands::App::Command
+        include ProviderOption
+        include Output
+
+        desc "Suspend an open workflow run"
+
+        argument :workflow_id, required: true, desc: "Workflow id"
+
+        # @api private
+        # @since 0.1.0
+        def call(workflow_id:, provider: "workflows", **)
+          client = resolve_client(provider)
+          result = client.suspend(workflow_id)
+          return output.puts("Error: #{result.failure.inspect}") if result.failure?
+
+          output.puts "Suspended #{workflow_id} (#{result.value!.run_id})"
+        end
+      end
+
+      # @api private
+      # @since 0.1.0
+      class Resume < Hanami::CLI::Commands::App::Command
+        include ProviderOption
+        include Output
+
+        desc "Resume a suspended workflow run"
+
+        argument :workflow_id, required: true, desc: "Workflow id"
+
+        # @api private
+        # @since 0.1.0
+        def call(workflow_id:, provider: "workflows", **)
+          client = resolve_client(provider)
+          result = client.resume(workflow_id)
+          return output.puts("Error: #{result.failure.inspect}") if result.failure?
+
+          output.puts "Resumed #{workflow_id} (#{result.value!.run_id})"
+        end
+      end
+
+      # @api private
+      # @since 0.1.0
       class Retry < Hanami::CLI::Commands::App::Command
         include ProviderOption
         include Output
@@ -389,5 +435,7 @@ Hanami::CLI.register "workflows" do |prefix|
   prefix.register "export", Mankai::Workflows::CLI::Export
   prefix.register "cancel", Mankai::Workflows::CLI::Cancel
   prefix.register "terminate", Mankai::Workflows::CLI::Terminate
+  prefix.register "suspend", Mankai::Workflows::CLI::Suspend
+  prefix.register "resume", Mankai::Workflows::CLI::Resume
   prefix.register "retry", Mankai::Workflows::CLI::Retry
 end

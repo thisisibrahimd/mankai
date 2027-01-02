@@ -13,12 +13,13 @@ module Mankai
         #
         # @param workflow [Class<Workflow>, Workflow]
         # @param guard_calls [Boolean]
+        # @param search_attributes [Hash{Symbol, String => Symbol}]
         # @return [ReplayMatcher]
         #
         # @api public
         # @since 0.1.0
-        def be_replayable_by(workflow, guard_calls: false)
-          ReplayMatcher.new(workflow, guard_calls: guard_calls)
+        def be_replayable_by(workflow, guard_calls: false, search_attributes: {})
+          ReplayMatcher.new(workflow, guard_calls: guard_calls, search_attributes: search_attributes)
         end
 
         # Minitest assertion verifying that `history` replays cleanly against `workflow`.
@@ -27,12 +28,13 @@ module Mankai
         # @param workflow [Class<Workflow>, Workflow]
         # @param message [String, nil]
         # @param guard_calls [Boolean]
+        # @param search_attributes [Hash{Symbol, String => Symbol}]
         # @return [true]
         #
         # @api public
         # @since 0.1.0
-        def assert_replayable_by(history, workflow, message = nil, guard_calls: false)
-          result = Replay.call(history, workflow, guard_calls: guard_calls)
+        def assert_replayable_by(history, workflow, message = nil, guard_calls: false, search_attributes: {})
+          result = Replay.call(history, workflow, guard_calls: guard_calls, search_attributes: search_attributes)
           return true if result.success?
 
           text = message || "Expected history to be replayable by #{workflow}, but failed: #{result.failure}"
@@ -48,16 +50,19 @@ module Mankai
         class ReplayMatcher
           # @api private
           # @since 0.1.0
-          def initialize(workflow, guard_calls: false)
+          def initialize(workflow, guard_calls: false, search_attributes: {})
             @workflow = workflow
             @guard_calls = guard_calls
+            @search_attributes = search_attributes
             @result = nil
           end
 
           # @api private
           # @since 0.1.0
           def matches?(history)
-            @result = Replay.call(history, @workflow, guard_calls: @guard_calls)
+            @result = Replay.call(
+              history, @workflow, guard_calls: @guard_calls, search_attributes: @search_attributes
+            )
             @result.success?
           end
 

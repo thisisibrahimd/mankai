@@ -66,5 +66,33 @@ module Mankai
         super(reason ? "Workflow cancelled: #{reason}" : "Workflow cancelled")
       end
     end
+
+    # Raised inside a workflow when a `with_timeout` block exceeds its deadline.
+    #
+    # @api public
+    # @since 0.1.0
+    class TimeoutError < Error
+      # @return [Mankai::Workflows::Problem]
+      #
+      # @api public
+      # @since 0.1.0
+      attr_reader :problem
+
+      # @param message [String, nil]
+      # @param problem [Mankai::Workflows::Problem, nil]
+      #
+      # @api public
+      # @since 0.1.0
+      def initialize(message = nil, problem: nil)
+        @problem = problem || Problem.timeout(detail: message || "Workflow block timed out")
+        super(message || @problem.detail || @problem.title)
+      end
+    end
+
+    # Raised when a configured payload codec fails to encode or decode a stored payload.
+    #
+    # @api public
+    # @since 0.1.0
+    class CodecError < Error; end
   end
 end

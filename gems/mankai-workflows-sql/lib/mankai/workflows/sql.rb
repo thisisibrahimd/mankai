@@ -36,12 +36,13 @@ module Mankai
       #
       # @param db [Sequel::Database]
       # @param table_prefix [String]
+      # @param codec [#encode, #decode, nil] optional payload codec
       # @return [Store]
       #
       # @api public
       # @since 0.1.0
-      def self.store(db:, table_prefix: Tables::DEFAULT_PREFIX)
-        Store.new(db: db, table_prefix: table_prefix)
+      def self.store(db:, table_prefix: Tables::DEFAULT_PREFIX, codec: nil)
+        Store.new(db: db, table_prefix: table_prefix, codec: codec)
       end
     end
 

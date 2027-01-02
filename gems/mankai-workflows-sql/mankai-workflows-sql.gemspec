@@ -14,9 +14,9 @@ Gem::Specification.new do |spec|
 
   spec.summary       = "SQL database store for mankai-workflows"
   spec.description   = <<~TEXT
-    Stores durable workflow runs, open runs, event history, activities, and timers in your SQL
-    database (PostgreSQL, MySQL 8+, MariaDB, SQLite), sharing mankai-jobs-sql's transaction
-    database for atomic commits.
+    Stores durable workflow runs, open runs, event history, activities, timers, updates, and
+    typed search attributes in your SQL database (PostgreSQL, MySQL 8+, MariaDB, SQLite),
+    sharing mankai-jobs-sql's transaction database for atomic commits.
   TEXT
   spec.files         = Dir["CHANGELOG.md", "LICENSE", "README.md", "mankai-workflows-sql.gemspec", "lib/**/*"]
   spec.require_paths = ["lib"]

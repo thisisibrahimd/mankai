@@ -165,6 +165,8 @@ module Mankai
         # @api private
         # @since 0.1.0
         def from_h(hash)
+          return hash if hash.is_a?(self)
+
           kwargs = extract_hash_options(hash)
           normalize_deserialized_options!(kwargs)
           new(**kwargs)
