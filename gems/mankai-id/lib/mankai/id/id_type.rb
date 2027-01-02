@@ -70,8 +70,8 @@ module Mankai
 
         ulid = str[-ULID::LENGTH..]
         head = str[0, str.length - ULID::LENGTH]
-        return Failure(:wrong_prefix) unless head.start_with?(prefix)
-        return Failure(:wrong_delimiter) unless head == "#{prefix}#{delimiter}"
+        failure = head_failure(head)
+        return failure if failure
 
         ULID.parse(ulid).fmap { |value| Id.new(prefix: prefix, delimiter: delimiter, ulid: value) }
       end
@@ -125,6 +125,18 @@ module Mankai
       # @since 0.1.0
       def inspect
         "#<#{self.class} prefix=#{prefix.inspect} delimiter=#{delimiter.inspect}>"
+      end
+
+      private
+
+      # @api private
+      # @since 0.1.0
+      def head_failure(head)
+        return nil if head == "#{prefix}#{delimiter}"
+        return Failure(:wrong_prefix) unless head.start_with?(prefix)
+        return Failure(:wrong_prefix) if head.getbyte(prefix.bytesize)&.between?(97, 122)
+
+        Failure(:wrong_delimiter)
       end
     end
   end

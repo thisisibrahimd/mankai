@@ -225,7 +225,7 @@ raising an error. The following table lists the failure reasons and the methods 
 | `:not_lowercase` | A ULID contains an uppercase letter. | `ULID.parse`, `IdType#parse`, `Mankai::ID.parse` |
 | `:invalid_character` | A ULID contains a character outside `ALPHABET`, or `ULID.parse` or `ULID.normalize` gets a value that isn't a `String`. | Every parsing method |
 | `:overflow` | A ULID's first character is greater than `7`, so its value doesn't fit in 128 bits. | Every parsing method |
-| `:wrong_prefix` | The characters before the ULID don't start with the type's prefix. | `IdType#parse` |
+| `:wrong_prefix` | The prefix before the ULID doesn't match the type's prefix. | `IdType#parse` |
 | `:wrong_delimiter` | The characters before the ULID aren't the prefix followed by the delimiter. | `IdType#parse`, `Mankai::ID.parse` |
 | `:missing_prefix` | Nothing precedes the delimiter. | `Mankai::ID.parse` |
 | `:invalid_prefix` | The prefix doesn't match `PREFIX_FORMAT`. | `Mankai::ID.parse` |

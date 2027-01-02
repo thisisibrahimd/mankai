@@ -145,10 +145,48 @@ RSpec.describe Mankai::ID::IdType do
 
     it "fails for another type's prefix" do
       expect(type.parse("job_#{valid}").failure).to eq(:wrong_prefix)
+      expect(type.parse("runner_#{valid}").failure).to eq(:wrong_prefix)
+      expect(type.parse("runner-#{valid}").failure).to eq(:wrong_prefix)
+      expect(type.parse("_#{valid}").failure).to eq(:wrong_prefix)
+      expect(type.parse(valid).failure).to eq(:wrong_prefix)
+    end
+
+    it "fails with :wrong_prefix for longer prefixes when delimiter is empty" do
+      no_delim = described_class.new(prefix: "run", delimiter: "")
+
+      expect(no_delim.parse("run#{valid}")).to be_success
+      expect(no_delim.parse("runner#{valid}").failure).to eq(:wrong_prefix)
+      expect(no_delim.parse("job#{valid}").failure).to eq(:wrong_prefix)
+      expect(no_delim.parse("run_#{valid}").failure).to eq(:wrong_delimiter)
     end
 
     it "fails for the wrong delimiter" do
       expect(type.parse("run-#{valid}").failure).to eq(:wrong_delimiter)
+      expect(type.parse("run#{valid}").failure).to eq(:wrong_delimiter)
+      expect(type.parse("run__#{valid}").failure).to eq(:wrong_delimiter)
+      expect(type.parse("run-_#{valid}").failure).to eq(:wrong_delimiter)
+    end
+
+    it "classifies prefix vs delimiter failures across multi-char, UTF-8, and letter delimiters" do
+      dashed = described_class.new(prefix: "run", delimiter: "--")
+      expect(dashed.parse("runner--#{valid}").failure).to eq(:wrong_prefix)
+      expect(dashed.parse("run---#{valid}").failure).to eq(:wrong_delimiter)
+      expect(dashed.parse("run-#{valid}").failure).to eq(:wrong_delimiter)
+
+      arrow = described_class.new(prefix: "run", delimiter: "→")
+      expect(arrow.parse("runner→#{valid}").failure).to eq(:wrong_prefix)
+      expect(arrow.parse("run→→#{valid}").failure).to eq(:wrong_delimiter)
+      expect(arrow.parse("run-#{valid}").failure).to eq(:wrong_delimiter)
+
+      letter = described_class.new(prefix: "run", delimiter: "x")
+      expect(letter.parse("runnerx#{valid}").failure).to eq(:wrong_prefix)
+      expect(letter.parse("run-x#{valid}").failure).to eq(:wrong_delimiter)
+      expect(letter.parse("run_#{valid}").failure).to eq(:wrong_delimiter)
+      expect(letter.parse("run#{valid}").failure).to eq(:wrong_delimiter)
+
+      same_end = described_class.new(prefix: "box", delimiter: "x")
+      expect(same_end.parse("box#{valid}").failure).to eq(:wrong_delimiter)
+      expect(same_end.parse("boxerx#{valid}").failure).to eq(:wrong_prefix)
     end
 
     it "returns the ULID parsing failure for an invalid ULID part" do

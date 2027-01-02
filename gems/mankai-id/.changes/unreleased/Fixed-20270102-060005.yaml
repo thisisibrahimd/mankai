@@ -1,0 +1,3 @@
+kind: Fixed
+body: Classify longer prefixes starting with `IdType#prefix` as `:wrong_prefix` instead of `:wrong_delimiter` in `Mankai::ID::IdType#parse` and ensure `Mankai::ID.parse` returns frozen copies isolated from caller mutation.
+time: 2027-01-02T06:00:05.000000000Z
