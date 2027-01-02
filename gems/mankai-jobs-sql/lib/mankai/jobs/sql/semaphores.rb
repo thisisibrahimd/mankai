@@ -28,8 +28,9 @@ module Mankai
         def acquire(key:, limit:, duration:)
           now = utc_now
           expires_at = now + duration
+          row = fetch_active_row(key, now)
 
-          unless (row = dataset.where(key: key).for_update.first)
+          unless row
             create(key: key, value: limit, expires_at: expires_at, created_at: now, updated_at: now)
             row = dataset.where(key: key).for_update.first
           end
@@ -53,18 +54,56 @@ module Mankai
         # @api private
         # @since 0.1.0
         def delete_expired(batch_size: 500)
-          now = utc_now
-          total = 0
-          loop do
-            ids = dataset.where(Sequel[:expires_at] < now).limit(batch_size).select_map(:id)
-            break if ids.empty?
+          prune_expired(batch_size: batch_size).first
+        end
 
-            total += dataset.where(id: ids).delete
-          end
-          total
+        # Deletes expired semaphores and returns the distinct concurrency keys affected.
+        #
+        # @return [Array<String>]
+        #
+        # @api private
+        # @since 0.3.0
+        def delete_expired_keys(batch_size: 500)
+          prune_expired(batch_size: batch_size).last
         end
 
         private
+
+        # @api private
+        # @since 0.3.0
+        def fetch_active_row(key, now)
+          row = dataset.where(key: key).for_update.first
+          return nil unless row
+
+          deleted = dataset.where(id: row[:id]).where(Sequel[:expires_at] < now).delete
+          deleted.positive? ? nil : row
+        end
+
+        # @api private
+        # @since 0.3.0
+        def prune_expired(batch_size: 500)
+          now = utc_now
+          total = 0
+          keys = []
+          last_id = 0
+          loop do
+            rows = expired_batch(last_id, now, batch_size)
+            break if rows.empty?
+
+            last_id = rows.last[:id]
+            deleted = dataset.where(id: rows.map { |row| row[:id] }).where(Sequel[:expires_at] < now).delete
+            total += deleted
+            keys.concat(rows.map { |row| row[:key] }) if deleted.positive?
+          end
+          [total, keys.uniq]
+        end
+
+        # @api private
+        # @since 0.3.0
+        def expired_batch(last_id, now, batch_size)
+          dataset.where(Sequel[:id] > last_id).where(Sequel[:expires_at] < now)
+            .order(:id).limit(batch_size).select(:id, :key).all
+        end
 
         # @api private
         # @since 0.3.0

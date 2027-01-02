@@ -1,0 +1,3 @@
+kind: Fixed
+body: Bound prune_recurring_runs by cutoff including NULL job_id markers and skip NULL markers on unique duplicates, fix ready_datasets queue/priority ordering, reclaim expired semaphores in acquire with TOCTOU-safe delete_expired and full-slot concurrency_maintenance unblocking, and make Admin clear_queue/retry_failed/discard_failed transactional with row locks.
+time: 2027-01-02T07:10:00.000000Z
