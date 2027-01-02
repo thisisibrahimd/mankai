@@ -165,10 +165,16 @@ Inject `Deps["workflows"]` into actions, operations, or jobs:
 ```ruby
 handle = workflows.start("onboarding", id: "user-42", name: "Ada", email: "ada@example.com").value!
 workflows.signal("user-42", :email_verified, {by: "link"})
+workflows.update("user-42", :add_note, data: {text: "VIP"}, wait: 10)
+workflows.fetch_update("upd_01...")
 workflows.query("user-42", :stage)         # => Success("verified")
 workflows.describe("user-42")              # => Success(#<Mankai::Workflows::RunDescription ...>)
 workflows.history("user-42")               # => Success([#<Mankai::Workflows::HistoryEvent ...>, ...])
-workflows.list(type: "onboarding", limit: 25)
+workflows.list(type: "onboarding", where: {"tier" => "pro"}, limit: 25)
+workflows.suspend("user-42")
+workflows.resume("user-42")
+workflows.complete_activity(token, {"paid" => true})
+workflows.fail_activity(token, Mankai::Workflows::Problem.runtime(detail: "Declined"))
 workflows.cancel("user-42", reason: "user requested cancellation")
 workflows.terminate("user-42", reason: "operator intervention")
 workflows.retry("user-42")
@@ -189,11 +195,22 @@ Every `ProviderSource` setting and its default:
 | `queue_provider` | `"queue"` | Name of the `mankai-jobs` provider (`"queue.backend"`, `"queue.enqueuer"`, `"queue.registry"`). |
 | `store` | `nil` | Optional custom store object implementing the store contract (`Mankai::Workflows::Store::REQUIRED_METHODS`). |
 | `table_prefix` | `"workflow_"` | Table name prefix passed to `mankai-workflows-sql` when using the SQL backend. |
-| `id_delimiter` | `"_"` | Delimiter separating ID prefixes (`run`, `wf`, `sig`) from ULIDs (0 to 8 chars). |
+| `id_delimiter` | `"_"` | Delimiter separating ID prefixes (`run`, `wf`, `sig`, `upd`) from ULIDs (0 to 8 chars). |
 | `guard_calls` | `nil` (`true` in Hanami `development`/`test`, `false` otherwise) | Enables the thread-scoped `TracePoint` illegal-call guard during replay. |
 | `retention` | `2_592_000` (30 days) | Retention period in seconds for closed runs deleted by `mankai.workflows.cleanup`. |
 | `history_warn_events` | `10_000` | Event count threshold that publishes `mankai.workflows.history.large`. |
 | `history_max_events` | `50_000` | Hard event count ceiling above which a run faults with `history_too_large`. |
+| `codec` | `Mankai::Workflows::Codec::IDENTITY` | Stateless, thread-safe payload codec (`#encode` / `#decode`) applied to stored payloads. |
+| `search_attributes` | `{}` | Declared typed search attributes (`{name => :string \| :integer \| :time \| :boolean}`). |
+| `client_interceptors` | `[]` | Ordered stateless interceptors (`call(ctx) { \|c\| ... }`) around client calls. |
+| `workflow_interceptors` | `[]` | Ordered stateless interceptors around workflow task executions. |
+| `activity_interceptors` | `[]` | Ordered stateless interceptors around activity attempt executions. |
+| `max_concurrent_futures` | `100` | Maximum concurrent in-flight `async` futures per workflow run. |
+| `max_child_depth` | `16` | Maximum nested child workflow depth. |
+| `max_continuations` | `1_000` | Maximum chained `continue_as_new` runs per workflow ID. |
+| `max_carried_signals` | `1_000` | Maximum unconsumed signals carried across a `continue_as_new` transition. |
+| `continue_as_new_threshold` | `5_000` | History event count threshold where `info.continue_as_new_suggested` turns `true`. |
+| `max_update_wait` | `60.0` | Maximum wait budget in seconds for synchronous `Client#update` polling. |
 | `app_container` | `nil` | Parent container when registering in a slice that shares the app's jobs provider. |
 | `logger_key` | `"logger"` | Container key for an optional structured or stdlib logger. |
 | `notifications_key` | `"notifications"` | Container key for an optional `dry-monitor` notifications bus. |
@@ -201,7 +218,7 @@ Every `ProviderSource` setting and its default:
 
 ## Notifications
 
-When `notifications` is registered in the container, `prepare` registers all 16 events up front
+When `notifications` is registered in the container, `prepare` registers all 19 events up front
 so subscribers can attach before `start`. Payloads contain only operational metadata (never raw
 workflow inputs, activity payloads, signal data, or secrets), and durations are measured with
 `Process::CLOCK_MONOTONIC`:
@@ -212,18 +229,21 @@ workflow inputs, activity payloads, signal data, or secrets), and durations are 
 | `mankai.workflows.workflow.completed` | After a workflow run completes cleanly. |
 | `mankai.workflows.workflow.faulted` | After a workflow run faults. |
 | `mankai.workflows.workflow.cancelled` | After a workflow run closes as cancelled or terminated. |
+| `mankai.workflows.workflow.suspended` | After an open run is suspended. |
+| `mankai.workflows.workflow.resumed` | After a suspended run is resumed. |
 | `mankai.workflows.workflow.status_changed` | When a run transitions between statuses. |
 | `mankai.workflows.activity.scheduled` | When a workflow schedules an activity task. |
 | `mankai.workflows.activity.started` | When an activity worker claims an attempt. |
 | `mankai.workflows.activity.retried` | When a failed activity attempt schedules a retry. |
 | `mankai.workflows.activity.completed` | After an activity attempt succeeds. |
 | `mankai.workflows.activity.faulted` | After an activity exhausts retries or fails permanently. |
-| `mankai.workflows.activity.timed_out` | When an activity exceeds its schedule-to-start, start-to-close, or schedule-to-close timeout. |
-| `mankai.workflows.activity.cancelled` | When a pending activity is cancelled with its run. |
+| `mankai.workflows.activity.timed_out` | When an activity exceeds its schedule-to-start, start-to-close, schedule-to-close, or heartbeat timeout. |
+| `mankai.workflows.activity.cancelled` | When a pending or running activity is cancelled. |
 | `mankai.workflows.signal.received` | After a signal commits to an open run. |
 | `mankai.workflows.timer.fired` | After a durable timer fires and wakes its workflow. |
 | `mankai.workflows.non_determinism` | When replay detects a command mismatch against recorded history. |
 | `mankai.workflows.history.large` | Once per run when event count exceeds `history_warn_events`. |
+| `mankai.workflows.custom` | After commit when workflow code calls `notify(name, payload)` (never on replay). |
 
 ## Testing
 
@@ -252,11 +272,13 @@ Minitest users can include `Mankai::Workflows::Testing::Matchers` for `assert_re
 
 | Command | Description |
 |---|---|
-| `hanami workflows install` | Writes an editable, idempotent SQL migration and prints setup snippets without modifying `config/`. |
+| `hanami workflows install` | Writes an editable, idempotent SQL migration (`--upgrade` for the Phase 2 upgrade migration) and prints setup snippets without modifying `config/`. |
 | `hanami workflows list` | Lists runs newest-first (`--type`, `--status`, `--limit`, `--after`). |
 | `hanami workflows show WORKFLOW_ID` | Prints JSON details for the latest run of `WORKFLOW_ID`. |
 | `hanami workflows history WORKFLOW_ID` | Prints history events (`--run-id` optional). |
 | `hanami workflows export WORKFLOW_ID` | Exports history JSON in the `Testing.replay` format. |
+| `hanami workflows suspend WORKFLOW_ID` | Suspends an open workflow run. |
+| `hanami workflows resume WORKFLOW_ID` | Resumes a suspended workflow run and releases held activities. |
 | `hanami workflows cancel WORKFLOW_ID` | Requests graceful cancellation (`--reason` optional). |
 | `hanami workflows terminate WORKFLOW_ID` | Immediately terminates an open run (`--reason` optional). |
 | `hanami workflows retry WORKFLOW_ID` | Starts a new run for a closed workflow ID (`--input` accepts a strict JSON object). |

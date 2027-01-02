@@ -3,7 +3,7 @@
 module Mankai
   module Workflows
     module SQL
-      # Validates `table_prefix` and resolves the five workflow SQL table names.
+      # Validates `table_prefix` and resolves the seven workflow SQL table names.
       #
       # @api public
       # @since 0.1.0
@@ -15,17 +15,17 @@ module Mankai
         PREFIX_PATTERN = /\A[a-z_][a-z0-9_]*\z/
 
         # Default prefix yielding `workflow_runs`, `workflow_open_runs`, `workflow_events`,
-        # `workflow_activities`, and `workflow_timers`.
+        # `workflow_activities`, `workflow_timers`, `workflow_updates`, and `workflow_search`.
         #
         # @api public
         # @since 0.1.0
         DEFAULT_PREFIX = "workflow_"
 
-        # Suffixes of the five workflow tables.
+        # Suffixes of the seven workflow tables.
         #
         # @api private
         # @since 0.1.0
-        NAMES = %i[runs open_runs events activities timers].freeze
+        NAMES = %i[runs open_runs events activities timers updates search].freeze
 
         # @return [String]
         #

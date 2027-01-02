@@ -93,10 +93,11 @@ RSpec.describe "Client, Handle, Notifications, Logging, and Testing kit" do
   end
 
   describe "Notifications and Logging" do
-    it "registers all 16 events up front, publishes only after commit, never on replay, and redacts payloads" do
+    it "registers all 19 events up front, publishes only after commit, never on replay, and redacts payloads" do
       bus = Dry::Monitor::Notifications.new(:workflows_test)
       recorded = []
       instrumenter = Mankai::Workflows::Instrumenter.new(bus)
+      expect(Mankai::Workflows::Instrumenter::EVENTS.length).to eq(19)
       Mankai::Workflows::Instrumenter::EVENTS.each do |name|
         bus.subscribe(:"mankai.workflows.#{name}") { |evt| recorded << [evt.id, evt.payload] }
       end

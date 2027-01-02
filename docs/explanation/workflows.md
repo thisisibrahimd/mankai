@@ -59,3 +59,28 @@ guards in an `ensure` block:
 - **Thread-scoped `TracePoint` guard** (enabled by default in Hanami `development` and `test`):
   Flags direct calls to `Time.now`, `Random`, `SecureRandom`, `Kernel#rand`, and `Kernel#system`
   from workflow code without monkey-patching Ruby core classes.
+
+## Cooperative multi-Fiber scheduling
+
+When workflow code spawns concurrent branches with `async`, `with_timeout`, or `update` handlers,
+the engine runs each branch in a non-blocking `Fiber` driven by a deterministic scheduler. The
+scheduler drains its FIFO ready queue before waking the single blocked Fiber (or pending
+`UpdateAccepted` event) with the lowest recorded history sequence number (`seq`). Because wake order
+is derived strictly from committed history sequence numbers, every replay reproduces the exact same
+Fiber interleaving regardless of which external activity finished first.
+
+## Deadlock-free parent and child locking
+
+When a child workflow closes, the engine records the child's outcome into the parent run while
+holding the child's `workflow_open_runs` row lock first and acquiring the parent's lock second.
+When a parent closes and applies a `parent_close` policy (`:terminate` or `:request_cancel`), those
+actions run inside `store.after_commit` after the parent releases its row lock. This single lock
+direction prevents AB-BA deadlocks across PostgreSQL, MySQL, MariaDB, and SQLite.
+
+## Payload codecs and indexed search
+
+A configured `config.codec` encodes and decodes payload columns (`input`, `memo`, `result`,
+`error`, event data, update payloads, and heartbeat details) before persistence and after loading.
+Declared search attributes are stored separately in `workflow_search` as typed, plaintext indexed
+columns so `Client#list(where:)` can filter and range-scan runs with standard SQL indexes.
+

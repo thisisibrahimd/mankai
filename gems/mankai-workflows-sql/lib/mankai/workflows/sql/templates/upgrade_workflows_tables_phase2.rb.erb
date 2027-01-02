@@ -1,0 +1,121 @@
+# frozen_string_literal: true
+
+# Additive Phase 2 composition migration for mankai-workflows-sql. This migration is yours: adapt
+# it as needed, and add later schema changes as regular migrations.
+#
+# It is idempotent: tables, columns, and indexes that already exist are left alone, so running it
+# twice (or on top of a fresh Phase 2 install) does no harm.
+<%= migration_dsl %>.migration do
+  up do
+    run_cols = schema(:<%= t[:runs] %>, reload: true).to_h
+    alter_table(:<%= t[:runs] %>) do
+      add_column :memo, String, text: true unless run_cols.key?(:memo)
+      add_column :parent_workflow_id, String, size: <%= Mankai::Workflows::IDs::MAX_WORKFLOW_ID_LENGTH %> unless run_cols.key?(:parent_workflow_id)
+      add_column :parent_seq, Integer unless run_cols.key?(:parent_seq)
+      add_column :parent_close_policy, String, size: 32 unless run_cols.key?(:parent_close_policy)
+      add_column :child_depth, Integer, null: false, default: 0 unless run_cols.key?(:child_depth)
+      add_column :continuation_count, Integer, null: false, default: 0 unless run_cols.key?(:continuation_count)
+    end
+    unless indexes(:<%= t[:runs] %>).values.any? { |idx| idx[:columns] == [:parent_run_id, :status] }
+      alter_table(:<%= t[:runs] %>) { add_index [:parent_run_id, :status] }
+    end
+
+    open_cols = schema(:<%= t[:open_runs] %>, reload: true).to_h
+    unless open_cols.key?(:suspended)
+      alter_table(:<%= t[:open_runs] %>) { add_column :suspended, TrueClass, null: false, default: false }
+    end
+
+    act_cols = schema(:<%= t[:activities] %>, reload: true).to_h
+    alter_table(:<%= t[:activities] %>) do
+      add_column :token_digest, String, size: 64 unless act_cols.key?(:token_digest)
+      add_column :heartbeat_at, Time unless act_cols.key?(:heartbeat_at)
+      add_column :heartbeat_details, String, text: true unless act_cols.key?(:heartbeat_details)
+      add_column :cancel_requested, TrueClass, null: false, default: false unless act_cols.key?(:cancel_requested)
+    end
+    unless indexes(:<%= t[:activities] %>).values.any? { |idx| idx[:columns] == [:token_digest] }
+      alter_table(:<%= t[:activities] %>) { add_index :token_digest, unique: true }
+    end
+
+    create_table?(:<%= t[:updates] %>) do
+      String :run_id, size: <%= Mankai::Workflows::IDs::RUN_ID_COLUMN_LENGTH %>, null: false
+      String :update_id, size: <%= Mankai::Workflows::IDs::MAX_UPDATE_ID_LENGTH %>, null: false
+      String :name, size: 255, null: false
+      String :status, size: 32, null: false
+      String :request_digest, size: 64, null: false
+      String :data, text: true
+      String :reply, text: true
+      Time :created_at, null: false
+      Time :updated_at, null: false
+
+      primary_key [:run_id, :update_id]
+      index :update_id
+    end
+
+    create_table?(:<%= t[:search] %>) do
+      String :run_id, size: <%= Mankai::Workflows::IDs::RUN_ID_COLUMN_LENGTH %>, null: false
+      String :name, size: <%= Mankai::Workflows::SearchAttributes::MAX_NAME_LENGTH %>, null: false
+      String :attr_type, size: 16, null: false
+      String :string_value, size: <%= Mankai::Workflows::SearchAttributes::MAX_STRING_BYTES %>
+      Bignum :integer_value
+      Time :time_value
+      TrueClass :boolean_value
+
+      primary_key [:run_id, :name]
+      index [:name, :string_value, :run_id]
+      index [:name, :integer_value, :run_id]
+      index [:name, :time_value, :run_id]
+      index [:name, :boolean_value, :run_id]
+    end
+
+    if database_type == :mysql && respond_to?(:supports_timestamp_usecs?) && supports_timestamp_usecs?
+      {
+        <%= t[:activities] %>: [[:heartbeat_at, true]],
+        <%= t[:updates] %>: [[:created_at, false], [:updated_at, false]],
+        <%= t[:search] %>: [[:time_value, true]]
+      }.each do |table, columns|
+        cols = schema(table, reload: true).to_h
+        alter_table(table) do
+          columns.each do |name, nullable|
+            next unless cols[name] && cols[name][:db_type] == "datetime"
+
+            set_column_type name, :"datetime(6)", null: nullable
+          end
+        end
+      end
+    end
+  end
+
+  down do
+    drop_table?(:<%= t[:search] %>)
+    drop_table?(:<%= t[:updates] %>)
+
+    if table_exists?(:<%= t[:activities] %>)
+      act_idxs = indexes(:<%= t[:activities] %>).values.map { |idx| idx[:columns] }
+      alter_table(:<%= t[:activities] %>) { drop_index :token_digest } if act_idxs.include?([:token_digest])
+
+      act_cols = schema(:<%= t[:activities] %>, reload: true).map(&:first)
+      alter_table(:<%= t[:activities] %>) do
+        %i[cancel_requested heartbeat_details heartbeat_at token_digest].each do |col|
+          drop_column(col) if act_cols.include?(col)
+        end
+      end
+    end
+
+    if table_exists?(:<%= t[:open_runs] %>)
+      open_cols = schema(:<%= t[:open_runs] %>, reload: true).map(&:first)
+      alter_table(:<%= t[:open_runs] %>) { drop_column :suspended } if open_cols.include?(:suspended)
+    end
+
+    if table_exists?(:<%= t[:runs] %>)
+      run_idxs = indexes(:<%= t[:runs] %>).values.map { |idx| idx[:columns] }
+      alter_table(:<%= t[:runs] %>) { drop_index [:parent_run_id, :status] } if run_idxs.include?([:parent_run_id, :status])
+
+      run_cols = schema(:<%= t[:runs] %>, reload: true).map(&:first)
+      alter_table(:<%= t[:runs] %>) do
+        %i[continuation_count child_depth parent_close_policy parent_seq parent_workflow_id memo].each do |col|
+          drop_column(col) if run_cols.include?(col)
+        end
+      end
+    end
+  end
+end

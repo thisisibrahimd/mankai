@@ -6,7 +6,7 @@ module Mankai
     #
     # @api public
     # @since 0.1.0
-    Timeouts = Data.define(:schedule_to_start, :start_to_close, :schedule_to_close)
+    Timeouts = Data.define(:schedule_to_start, :start_to_close, :schedule_to_close, :heartbeat)
 
     # @api public
     # @since 0.1.0
@@ -19,11 +19,12 @@ module Mankai
 
       # @api public
       # @since 0.1.0
-      def initialize(schedule_to_start: nil, start_to_close: nil, schedule_to_close: nil)
+      def initialize(schedule_to_start: nil, start_to_close: nil, schedule_to_close: nil, heartbeat: nil)
         super(
           schedule_to_start: validate_timeout!(schedule_to_start, :schedule_to_start),
           start_to_close: validate_timeout!(start_to_close, :start_to_close),
-          schedule_to_close: validate_timeout!(schedule_to_close, :schedule_to_close)
+          schedule_to_close: validate_timeout!(schedule_to_close, :schedule_to_close),
+          heartbeat: validate_timeout!(heartbeat, :heartbeat)
         )
       end
 
@@ -32,7 +33,7 @@ module Mankai
       # @api public
       # @since 0.1.0
       def any?
-        !schedule_to_start.nil? || !start_to_close.nil? || !schedule_to_close.nil?
+        !schedule_to_start.nil? || !start_to_close.nil? || !schedule_to_close.nil? || !heartbeat.nil?
       end
 
       # @return [Hash{String => Float, nil}]
@@ -43,7 +44,8 @@ module Mankai
         {
           "schedule_to_start" => schedule_to_start,
           "start_to_close" => start_to_close,
-          "schedule_to_close" => schedule_to_close
+          "schedule_to_close" => schedule_to_close,
+          "heartbeat" => heartbeat
         }
       end
 
@@ -69,10 +71,15 @@ module Mankai
         # @api private
         # @since 0.1.0
         def from_h(hash)
+          return hash if hash.is_a?(self)
+
+          heartbeat_value = fetch_opt(hash, :heartbeat)
+          heartbeat_value = fetch_opt(hash, :heartbeat_timeout) if heartbeat_value.nil?
           new(
             schedule_to_start: fetch_opt(hash, :schedule_to_start),
             start_to_close: fetch_opt(hash, :start_to_close),
-            schedule_to_close: fetch_opt(hash, :schedule_to_close)
+            schedule_to_close: fetch_opt(hash, :schedule_to_close),
+            heartbeat: heartbeat_value
           )
         end
 

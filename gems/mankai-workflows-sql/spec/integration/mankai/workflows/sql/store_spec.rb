@@ -305,4 +305,88 @@ RSpec.describe Mankai::Workflows::SQL::Store do
       end
     end
   end
+
+  it "checks suspended atomically in hold_activity_attempt and fails accepted updates when closing a run" do
+    ids = Mankai::Workflows::IDs.new
+    now = Time.utc(2026, 7, 1, 12, 0, 0)
+    run = store.create_run(
+      workflow_id: "sql-p2-reg-1",
+      run_id: ids.generate_run_id(time: now),
+      type: "demo",
+      queue: Mankai::Workflows::DEFAULT_QUEUE,
+      input: {},
+      started_at: now
+    ).value!
+    store.create_activity(
+      run_id: run.run_id, seq: 2, key: "activities.work", queue: "default",
+      retry_policy: {}, timeouts: {}, scheduled_at: now
+    )
+
+    # Not suspended -> hold_activity_attempt must return false and leave activity scheduled
+    expect(store.hold_activity_attempt(run_id: run.run_id, seq: 2, attempt: 1)).to be(false)
+    expect(store.find_activity(run_id: run.run_id, seq: 2).status).to eq("scheduled")
+
+    # Accepted update fails promptly when run closes
+    status, _rec = store.create_or_find_update(
+      run_id: run.run_id, update_id: "sql-upd-1", name: "op",
+      request_digest: "a" * 64, data: {"x" => 1}, created_at: now + 1
+    )
+    expect(status).to eq(:created)
+
+    # Duplicate update inside an outer transaction returns :existing without aborting transaction
+    dup_status = nil
+    inside_tx_ok = false
+    DB.transaction do
+      dup_status, _dup_rec = store.create_or_find_update(
+        run_id: run.run_id, update_id: "sql-upd-1", name: "op",
+        request_digest: "a" * 64, data: {"x" => 1}, created_at: now + 1
+      )
+      inside_tx_ok = !store.find_open_run("sql-p2-reg-1").nil?
+    end
+    expect(dup_status).to eq(:existing)
+    expect(inside_tx_ok).to be(true)
+
+    # Appending an event with nil recorded_at normalizes updated_at cleanly
+    store.append_events(run.run_id, [{type: "MarkerRecorded", data: {"patch" => "v1"}, recorded_at: nil}])
+    expect(store.find_run(run.run_id).updated_at).to be_utc
+
+    store.update_run(
+      run.run_id,
+      status: Mankai::Workflows::Status::CANCELLED,
+      close_reason: "terminated",
+      closed_at: now + 5,
+      updated_at: now + 5
+    )
+    upd = store.find_update(update_id: "sql-upd-1")
+    expect(upd.status).to eq("faulted")
+    expect(upd.reply["detail"]).to include("closed before update completed")
+  end
+
+  it "returns :created exactly once when concurrent threads race on create_or_find_update" do
+    ids = Mankai::Workflows::IDs.new
+    now = Time.utc(2026, 7, 1, 12, 0, 0)
+    run = store.create_run(
+      workflow_id: "sql-upd-race",
+      run_id: ids.generate_run_id(time: now),
+      type: "demo",
+      queue: Mankai::Workflows::DEFAULT_QUEUE,
+      input: {},
+      started_at: now
+    ).value!
+
+    barrier = Queue.new
+    threads = Array.new(4) do
+      Thread.new do
+        barrier.pop
+        store.create_or_find_update(
+          run_id: run.run_id, update_id: "race-upd-1", name: "op",
+          request_digest: "b" * 64, data: {"k" => "v"}, created_at: now + 1
+        ).first
+      end
+    end
+    4.times { barrier << :go }
+    outcomes = threads.map(&:value)
+    expect(outcomes.count(:created)).to eq(1)
+    expect(outcomes.count(:existing)).to eq(3)
+  end
 end

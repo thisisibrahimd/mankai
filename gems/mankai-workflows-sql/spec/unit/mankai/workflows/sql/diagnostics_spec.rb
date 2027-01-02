@@ -57,5 +57,29 @@ RSpec.describe Mankai::Workflows::SQL::Diagnostics do
 
       expect { d.run_fix }.to raise_error(Mankai::Workflows::Error, /failed:\nboom/)
     end
+
+    it "diagnoses missing Phase 2 tables and columns and suggests install --upgrade" do
+      [
+        "SQLite3::SQLException: no such table: workflow_updates",
+        %(PG::UndefinedTable: ERROR:  relation "workflow_search" does not exist),
+        "SQLite3::SQLException: no such column: token_digest:\nSELECT * FROM `workflow_activities`",
+        %(PG::UndefinedColumn: ERROR:  column "suspended" does not exist\nLINE 1: SELECT "suspended" FROM "workflow_open_runs"),
+        "Mysql2::Error: Unknown column 'workflow_runs.memo' in 'field list'"
+      ].each do |message|
+        d = diagnostic(message)
+        expect(d).to be_applies
+        expect(d.title).to include("Phase 2")
+        expect(d.fix[:text]).to include("hanami workflows install --upgrade")
+        expect(d.fix[:text]).to include("hanami db migrate")
+      end
+    end
+
+    it "does not match missing Phase 2 column names on unrelated application tables" do
+      expect(diagnostic("SQLite3::SQLException: no such column: users.suspended")).not_to be_applies
+      expect(
+        diagnostic(%(PG::UndefinedColumn: ERROR:  column "memo" does not exist\nLINE 1: SELECT "memo" FROM "invoices"))
+      ).not_to be_applies
+      expect(diagnostic("Mysql2::Error: Unknown column 'orders.memo' in 'field list'")).not_to be_applies
+    end
   end
 end

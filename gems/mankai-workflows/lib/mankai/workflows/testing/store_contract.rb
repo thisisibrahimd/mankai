@@ -100,6 +100,88 @@ module Mankai
           refute_nil store.find_run(opened.run_id)
         end
 
+        # @api public
+        # @since 0.1.0
+        def test_suspension_flag
+          store = build_store
+          t0 = Time.utc(2026, 6, 1, 12, 0, 0)
+          create_contract_run(store, "mt-p2-susp", t0).value!
+
+          store.set_suspended(workflow_id: "mt-p2-susp", suspended: true, status: Status::SUSPENDED, updated_at: t0 + 1)
+          assert store.suspended?(workflow_id: "mt-p2-susp")
+          store.set_suspended(workflow_id: "mt-p2-susp", suspended: false, status: Status::RUNNING, updated_at: t0 + 2)
+          refute store.suspended?(workflow_id: "mt-p2-susp")
+        end
+
+        # @api public
+        # @since 0.1.0
+        def test_activity_heartbeats
+          store = build_store
+          t0 = Time.utc(2026, 6, 1, 12, 0, 0)
+          run = create_contract_run(store, "mt-p2-hb", t0).value!
+
+          store.create_activity(
+            run_id: run.run_id, seq: 2, key: "activities.work", queue: "default",
+            retry_policy: RetryPolicy.new.to_h, timeouts: Timeouts.new.to_h, scheduled_at: t0
+          )
+          store.claim_activity_attempt(run_id: run.run_id, seq: 2, attempt: 1, started_at: t0 + 1)
+          hb = store.record_activity_heartbeat(
+            run_id: run.run_id, seq: 2, attempt: 1, heartbeat_at: t0 + 2, details: {"step" => 1}
+          )
+          assert hb[:ok]
+        end
+
+        # @api public
+        # @since 0.1.0
+        def test_activity_completion_tokens
+          store = build_store
+          t0 = Time.utc(2026, 6, 1, 12, 0, 0)
+          run = create_contract_run(store, "mt-p2-tok", t0).value!
+
+          store.create_activity(
+            run_id: run.run_id, seq: 2, key: "activities.work", queue: "default",
+            retry_policy: RetryPolicy.new.to_h, timeouts: Timeouts.new.to_h, scheduled_at: t0
+          )
+          store.claim_activity_attempt(run_id: run.run_id, seq: 2, attempt: 1, started_at: t0 + 1)
+          digest = "b" * 64
+          assert store.set_activity_completion_token(run_id: run.run_id, seq: 2, attempt: 1, token_digest: digest)
+          found_run, _found_act = store.find_activity_by_token_digest(token_digest: digest)
+          assert_equal run.run_id, found_run.run_id
+        end
+
+        # @api public
+        # @since 0.1.0
+        def test_update_lifecycle
+          store = build_store
+          t0 = Time.utc(2026, 6, 1, 12, 0, 0)
+          run = create_contract_run(store, "mt-p2-upd", t0).value!
+
+          upd_id = IDs.new.generate_update_id(time: t0)
+          outcome, _rec = store.create_or_find_update(
+            run_id: run.run_id, update_id: upd_id, name: "ping",
+            request_digest: "c" * 64, data: {}, created_at: t0 + 3
+          )
+          assert_equal :created, outcome
+          refute_nil store.complete_update(
+            run_id: run.run_id, update_id: upd_id, status: "completed", reply: {"ok" => true}, updated_at: t0 + 4
+          )
+          assert_equal({"ok" => true}, store.find_update(update_id: upd_id).reply)
+        end
+
+        # @api public
+        # @since 0.1.0
+        def test_search_attribute_filtering
+          store = build_store
+          t0 = Time.utc(2026, 6, 1, 12, 0, 0)
+          run = create_contract_run(store, "mt-p2-sa", t0).value!
+
+          store.upsert_search_attributes(
+            run_id: run.run_id, attributes: {"flag" => {"type" => "boolean", "value" => false}}
+          )
+          filters = SearchAttributes.parse_filters({"flag" => false}, {"flag" => :boolean}).value!
+          assert_equal ["mt-p2-sa"], store.list_runs(filters: filters, limit: 10).items.map(&:workflow_id)
+        end
+
         private
 
         # @api private

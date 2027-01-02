@@ -24,21 +24,38 @@ module Mankai
       # @since 0.1.0
       MAX_DEPTH = 64
 
+      # Maximum allowed serialized JSON byte size for bounded payloads (memo, heartbeat details,
+      # custom notifications, update replies).
+      #
+      # @api public
+      # @since 0.1.0
+      MAX_PAYLOAD_BYTES = 65_536
+
       class << self
         # Validates a value for JSON safety and returns its JSON-round-tripped representation
         # (with string Hash keys and plain JSON primitives).
         #
         # @param value [Object]
         # @param label [String] argument/field name included in validation errors
+        # @param max_bytes [Integer, nil] optional maximum serialized UTF-8 JSON byte length
         # @return [Dry::Monads::Result] Success(normalized_value) or Failure(Problem)
         #
         # @api private
         # @since 0.1.0
-        def validate_and_normalize(value, label: "value")
+        def validate_and_normalize(value, label: "value", max_bytes: nil)
           error = check(value, depth: 0, ancestors: {}.compare_by_identity, path: label)
           return Failure(Problem.validation(detail: error)) if error
 
-          Success(round_trip_unchecked(value))
+          json = JSON.generate(value)
+          if max_bytes && json.bytesize > max_bytes
+            return Failure(
+              Problem.validation(
+                detail: "#{label} exceeds maximum size of #{max_bytes} bytes (got #{json.bytesize} bytes)"
+              )
+            )
+          end
+
+          Success(JSON.parse(json))
         rescue JSON::GeneratorError, JSON::ParserError, Encoding::UndefinedConversionError => exception
           Failure(Problem.validation(detail: "#{label}: #{exception.message}"))
         end
@@ -68,6 +85,35 @@ module Mankai
         def dump(value)
           JSON.generate(value)
         end
+
+        # Encodes a validated JSON-safe value to a canonical JSON string with sorted Hash keys so
+        # semantically identical Hashes produce identical digests regardless of insertion order.
+        #
+        # @param value [Object]
+        # @return [String]
+        #
+        # @api private
+        # @since 0.1.0
+        def canonical_dump(value)
+          JSON.generate(canonicalize(value))
+        end
+
+        # @api private
+        # @since 0.1.0
+        def canonicalize(value)
+          case value
+          when Hash
+            value.keys.map(&:to_s).sort.each_with_object({}) do |key, out|
+              raw = value.key?(key) ? value[key] : value[key.to_sym]
+              out[key] = canonicalize(raw)
+            end
+          when Array
+            value.map { |item| canonicalize(item) }
+          else
+            value
+          end
+        end
+        private :canonicalize
 
         # Parses a JSON string back into Ruby primitives.
         #
@@ -135,12 +181,6 @@ module Mankai
         end
 
         private
-
-        # @api private
-        # @since 0.1.0
-        def round_trip_unchecked(value)
-          JSON.parse(JSON.generate(value))
-        end
 
         # @api private
         # @since 0.1.0

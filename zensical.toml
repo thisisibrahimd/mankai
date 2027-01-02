@@ -41,8 +41,13 @@ nav = [
     { "Workflows" = [
       { "Define and start workflows" = "guides/workflows/define.md" },
       { "Write activities and retries" = "guides/workflows/activities.md" },
+      { "Run long-running and local activities" = "guides/workflows/long-running-and-local-activities.md" },
+      { "Run work concurrently and scope cancellation" = "guides/workflows/concurrency-and-scopes.md" },
+      { "Compose child workflows and handle updates" = "guides/workflows/children-and-updates.md" },
       { "Use signals and queries" = "guides/workflows/signals-and-queries.md" },
       { "Keep workflows deterministic" = "guides/workflows/determinism-and-versioning.md" },
+      { "Evolve workflows, sagas, and suspension" = "guides/workflows/evolution-sagas-and-suspension.md" },
+      { "Extend workflows and search attributes" = "guides/workflows/extensibility-and-search.md" },
       { "Test workflows and replay histories" = "guides/workflows/testing.md" },
       { "Operate and monitor workflows" = "guides/workflows/operations.md" },
     ] },

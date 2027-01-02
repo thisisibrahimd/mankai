@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "delegate"
 require "dry/monitor"
 require "dry/system"
 require_relative "spec_helper"
@@ -365,25 +366,189 @@ RSpec.describe "Mankai::Workflows & Mankai::Workflows::SQL Hardening Suite" do
               queue: "mankai-workflows", input: {}, started_at: base, execution_deadline: base + 3600
             )
             store.create_timer(run_id: run_id, seq: 1, fire_at: base + 60)
+            store.create_activity(
+              run_id: run_id, seq: 2, key: "activities.double", queue: "default",
+              retry_policy: {}, timeouts: {}, scheduled_at: base
+            )
+            store.claim_activity_attempt(run_id: run_id, seq: 2, attempt: 1, started_at: base + 1)
+            store.record_activity_heartbeat(
+              run_id: run_id, seq: 2, attempt: 1, heartbeat_at: base + 10, details: {"row" => 1}
+            )
+            upd_id = ids.generate_update_id(time: base + 15)
+            store.create_or_find_update(
+              run_id: run_id, update_id: upd_id, name: "ping",
+              request_digest: "e" * 64, data: {}, created_at: base + 15
+            )
+            store.upsert_search_attributes(
+              run_id: run_id,
+              attributes: {"due_at" => {"type" => "time", "value" => base + 30}}
+            )
 
             loaded = store.find_run(run_id)
             timer = store.find_timer(run_id: run_id, seq: 1)
+            act = store.find_activity(run_id: run_id, seq: 2)
+            upd = store.find_update(update_id: upd_id)
+            sa = store.load_search_attributes(run_id: run_id)
+
             expect(loaded.started_at.utc?).to be(true)
             expect((loaded.started_at - base).abs).to be < 1.0
             expect(timer.fire_at.utc?).to be(true)
             expect((timer.fire_at - (base + 60)).abs).to be < 1.0
+            expect(act.heartbeat_at.utc?).to be(true)
+            expect((act.heartbeat_at - (base + 10)).abs).to be < 1.0
+            expect(upd.created_at.utc?).to be(true)
+            expect((upd.created_at - (base + 15)).abs).to be < 1.0
+            expect(sa["due_at"].utc?).to be(true)
+            expect((sa["due_at"] - (base + 30)).abs).to be < 1.0
+
+            continued_id = ids.generate_run_id(time: base + 90)
+            continued = store.continue_run_as_new(
+              old_run_id: run_id,
+              workflow_id: loaded.workflow_id,
+              new_run_id: continued_id,
+              type: "tz_test",
+              queue: "mankai-workflows",
+              input: {},
+              started_at: base + 90
+            )
+            expect(continued.search_attributes["due_at"].utc?).to be(true)
+            expect((continued.search_attributes["due_at"] - (base + 30)).abs).to be < 1.0
 
             store.update_run(
-              run_id,
+              continued_id,
               status: "completed",
               close_reason: "completed",
               closed_at: base + 120,
               updated_at: base + 120
             )
-            expect(store.delete_expired_closed_runs(before: base + 100)).to eq(0)
-            expect(store.delete_expired_closed_runs(before: base + 180)).to eq(1)
+            expect(store.delete_expired_closed_runs(before: base + 80)).to eq(0)
+            expect(store.delete_expired_closed_runs(before: base + 180)).to eq(2)
           end
         end
+      end
+    end
+  end
+
+  describe "Layer 6: Phase 2 hardening (async tokens, search fuzzing, lock-free heartbeat, futures replay)" do
+    it "never raises on adversarial async completion tokens or search filters (SQL and Memory)", :sql do
+      Mankai::Hardening::SQLSandbox.with_database(schema: :workflows, tag: "wf_p2_fuzz") do |sandbox|
+        [Mankai::Workflows::Stores::Memory.new, Mankai::Workflows::SQL::Store.new(db: sandbox.db)].each do |store|
+          env = Mankai::Workflows::Testing::Environment.new(
+            workflows: {"order" => stateful_workflow},
+            activities: {"activities.double" => double_activity},
+            store: store,
+            search_attributes: {"tenant" => :string, "active" => :boolean, "score" => :integer}
+          )
+
+          hostile_tokens = [
+            *inputs.wrong_types,
+            *inputs.invalid_encoding_strings,
+            "", " ", "a" * 42, "a" * 129, "a" * 43 + "\x00", "' OR 1=1 --"
+          ]
+          hostile_tokens.each do |tok|
+            expect(env.client.complete_activity(tok, {"ok" => true})).to eq(Dry::Monads::Failure(:invalid_token))
+            expect(env.client.fail_activity(tok, "boom")).to eq(Dry::Monads::Failure(:invalid_token))
+          end
+
+          hostile_filters = [
+            "not-a-hash", 123, [],
+            {"undeclared" => "x"},
+            {"tenant" => 123},
+            {"tenant" => "a\x00b"},
+            {"active" => "true"},
+            {"active" => 1..2},
+            {"score" => "NaN"}
+          ]
+          hostile_filters.each do |where|
+            expect(env.client.list(where: where)).to be_failure
+          end
+
+          # SQL injection string in declared string filter is safely bound, returning empty page without error
+          safe_res = env.client.list(where: {"tenant" => "'; DROP TABLE workflow_runs; --"})
+          expect(safe_res).to be_success
+          expect(safe_res.value!.items).to eq([])
+        end
+      end
+    end
+
+    it "never holds ActivityContext mutex across heartbeat store I/O" do
+      called = false
+      mutex_owned = false
+      hb_act = Class.new(Mankai::Workflows::Activity) do
+        def call
+          heartbeat({"row" => 10})
+          "ok"
+        end
+      end
+      wf = Class.new(Mankai::Workflows::Workflow) do
+        def run
+          activity!("activities.hb")
+        end
+      end
+
+      base_store = Mankai::Workflows::Stores::Memory.new
+      probe_store = Class.new(SimpleDelegator) do
+        define_method(:record_activity_heartbeat) do |**kwargs|
+          called = true
+          ctx = Mankai::Workflows::ActivityContext.current!
+          mutex_owned = true if ctx.instance_variable_get(:@mutex).owned?
+          __getobj__.record_activity_heartbeat(**kwargs)
+        end
+      end.new(base_store)
+
+      env = Mankai::Workflows::Testing::Environment.new(
+        workflows: {"hb" => wf},
+        activities: {"activities.hb" => hb_act},
+        store: probe_store
+      )
+      env.start("hb", id: "hb-probe-1").value!
+      expect(called).to be(true)
+      expect(mutex_owned).to be(false)
+      expect(env.describe("hb-probe-1").value!.result).to eq("ok")
+    end
+
+    it "replays concurrent futures deterministically across seeded random interleavings" do
+      fan_wf = Class.new(Mankai::Workflows::Workflow) do
+        def run
+          f1 = async { activity!("activities.double", amount: 1) }
+          f2 = async { activity!("activities.double", amount: 2) }
+          f3 = async { activity!("activities.double", amount: 3) }
+          {"vals" => wait_all(f1, f2, f3)}
+        end
+      end
+
+      rng = inputs.prng(0xF070)
+      15.times do |i|
+        store = Mankai::Workflows::Stores::Memory.new
+        queue = []
+        dispatcher = Mankai::Workflows::Engine::Dispatcher.new(
+          enqueuer: lambda do |job_key, args, **|
+            queue << [job_key.to_s, args]
+            Dry::Monads::Success(true)
+          end
+        )
+        registry = Mankai::Workflows::Registry.new(
+          workflows: {"fan" => "workflows.fan"},
+          container: {"workflows.fan" => fan_wf.new, "activities.double" => double_activity.new}
+        )
+        executor = Mankai::Workflows::Engine::Executor.new(store: store, registry: registry, dispatcher: dispatcher)
+        client = Mankai::Workflows::Client.new(executor: executor)
+        client.start("fan", id: "hard-fan-#{i}").value!
+
+        until queue.empty?
+          job_key, args = queue.delete_at(rng.rand(queue.length))
+          if job_key == "mankai.workflows.task"
+            executor.run_workflow_task(workflow_id: args[:workflow_id], run_id: args[:run_id])
+          elsif job_key == "mankai.workflows.activity_task"
+            executor.execute_activity_attempt(
+              workflow_id: args[:workflow_id], run_id: args[:run_id],
+              seq: args[:seq], attempt: args[:attempt], input: args[:input] || {}
+            )
+          end
+        end
+
+        expect(client.describe("hard-fan-#{i}").value!.result).to eq({"vals" => [2, 4, 6]})
+        expect(Mankai::Workflows::Testing.replay(client.history("hard-fan-#{i}").value!, fan_wf)).to be_success
       end
     end
   end

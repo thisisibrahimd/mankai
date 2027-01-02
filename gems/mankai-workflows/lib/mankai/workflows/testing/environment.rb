@@ -44,9 +44,22 @@ module Mankai
         # @param notifications [Object, nil] optional dry-monitor notifications bus
         # @param logger [Object, nil]
         # @param store [Object, nil] custom store adapter (defaults to {Stores::Memory})
+        # @param codec [#encode, #decode] payload codec (defaults to {Codec::IDENTITY})
+        # @param search_attributes [Hash] declared search attribute types
+        # @param client_interceptors [Array<#call>]
+        # @param workflow_interceptors [Array<#call>]
+        # @param activity_interceptors [Array<#call>]
         # @param id_delimiter [String]
         # @param history_warn_events [Integer]
         # @param history_max_events [Integer]
+        # @param max_concurrent_futures [Integer]
+        # @param max_child_depth [Integer]
+        # @param max_continuations [Integer]
+        # @param max_carried_signals [Integer]
+        # @param continue_as_new_threshold [Integer]
+        # @param max_update_wait [Numeric]
+        # @param monotonic_clock [#call, nil]
+        # @param sleeper [#call, nil]
         # @param random [Random]
         #
         # @api public
@@ -59,25 +72,26 @@ module Mankai
           notifications: nil,
           logger: nil,
           store: nil,
+          codec: Codec::IDENTITY,
+          search_attributes: {},
+          client_interceptors: [],
+          workflow_interceptors: [],
+          activity_interceptors: [],
           id_delimiter: IDs::DEFAULT_DELIMITER,
           history_warn_events: Engine::Executor::DEFAULT_HISTORY_WARN_EVENTS,
           history_max_events: Engine::Executor::DEFAULT_HISTORY_MAX_EVENTS,
+          max_concurrent_futures: Engine::Context::DEFAULT_MAX_CONCURRENT_FUTURES,
+          max_child_depth: Engine::Context::DEFAULT_MAX_CHILD_DEPTH,
+          max_continuations: Engine::Executor::DEFAULT_MAX_CONTINUATIONS,
+          max_carried_signals: Engine::Executor::DEFAULT_MAX_CARRIED_SIGNALS,
+          continue_as_new_threshold: Engine::Context::DEFAULT_CONTINUE_AS_NEW_THRESHOLD,
+          max_update_wait: Engine::Executor::DEFAULT_MAX_UPDATE_WAIT,
+          monotonic_clock: nil,
+          sleeper: nil,
           random: Random.new(1)
         )
-          @clock_time = start_time.getutc
-          @pending_jobs = []
-          @enqueued_history = []
-          @job_seq = 0
-          @container = {}
-          @workflow_map = {}
-
-          register_initial_components(workflows, activities)
-
-          @store = store || Stores::Memory.new
-          @ids = IDs.new(delimiter: id_delimiter)
-          @instrumenter = notifications ? Instrumenter.new(notifications) : Instrumenter::NULL
-          @registry = Registry.new(workflows: @workflow_map, container: @container, validate_keys: true)
-          @dispatcher = Engine::Dispatcher.new(enqueuer: method(:enqueue_job))
+          init_harness_state(start_time, workflows, activities)
+          init_infrastructure(store: store, codec: codec, id_delimiter: id_delimiter, notifications: notifications)
           @executor = Engine::Executor.new(
             store: @store,
             registry: @registry,
@@ -86,9 +100,21 @@ module Mankai
             instrumenter: @instrumenter,
             logger: logger,
             clock: -> { @clock_time },
+            monotonic_clock: monotonic_clock || -> { @monotonic_time },
+            sleeper: sleeper || method(:default_sleeper),
             guard_calls: guard_calls,
             history_warn_events: history_warn_events,
             history_max_events: history_max_events,
+            max_concurrent_futures: max_concurrent_futures,
+            max_child_depth: max_child_depth,
+            max_continuations: max_continuations,
+            max_carried_signals: max_carried_signals,
+            continue_as_new_threshold: continue_as_new_threshold,
+            max_update_wait: max_update_wait,
+            search_attributes: search_attributes,
+            client_interceptors: client_interceptors,
+            workflow_interceptors: workflow_interceptors,
+            activity_interceptors: activity_interceptors,
             random: random
           )
           @client = Client.new(executor: @executor)
@@ -200,6 +226,72 @@ module Mankai
           @client.query(workflow_id, name, *args, **kwargs)
         end
 
+        # Sends a validated synchronous update to an open workflow.
+        #
+        # @return [Dry::Monads::Result]
+        #
+        # @api public
+        # @since 0.1.0
+        def update(workflow_id, name, data: {}, update_id: nil, wait: nil)
+          @client.update(workflow_id, name, data: data, update_id: update_id, wait: wait)
+        end
+
+        # Fetches an accepted update's stored outcome by `update_id`.
+        #
+        # @return [Dry::Monads::Result]
+        #
+        # @api public
+        # @since 0.1.0
+        def fetch_update(update_id)
+          @client.fetch_update(update_id)
+        end
+
+        # Suspends an open workflow run.
+        #
+        # @return [Dry::Monads::Result]
+        #
+        # @api public
+        # @since 0.1.0
+        def suspend(workflow_id)
+          @client.suspend(workflow_id)
+        end
+
+        # Resumes a suspended workflow run and drains due tasks inline.
+        #
+        # @return [Dry::Monads::Result]
+        #
+        # @api public
+        # @since 0.1.0
+        def resume(workflow_id)
+          result = @client.resume(workflow_id)
+          drain! if result.success?
+          result
+        end
+
+        # Completes an async activity externally and drains due tasks inline.
+        #
+        # @return [Dry::Monads::Result]
+        #
+        # @api public
+        # @since 0.1.0
+        def complete_activity(token, result = nil)
+          res = @client.complete_activity(token, result)
+          drain! if res.success?
+          res
+        end
+
+        # Fails an async activity externally and drains due tasks inline.
+        #
+        # @return [Dry::Monads::Result]
+        #
+        # @api public
+        # @since 0.1.0
+        def fail_activity(token, problem)
+          res = @client.fail_activity(token, problem)
+          drain! if res.success?
+          res
+        end
+
         # Requests cancellation and drains due tasks inline.
         #
         # @return [Dry::Monads::Result]
@@ -240,6 +332,16 @@ module Mankai
         # @since 0.1.0
         def history(workflow_id, run_id: nil)
           @client.history(workflow_id, run_id: run_id)
+        end
+
+        # Lists workflow runs with optional `type`, `status`, and `where:` filters.
+        #
+        # @return [Dry::Monads::Result]
+        #
+        # @api public
+        # @since 0.1.0
+        def list(**options)
+          @client.list(**options)
         end
 
         # Advances the virtual clock by `seconds`, firing all due timers, retries, and watchdogs in
@@ -390,6 +492,36 @@ module Mankai
               attempt: args[:attempt]
             )
           end
+        end
+
+        # @api private
+        # @since 0.1.0
+        def init_harness_state(start_time, workflows, activities)
+          @clock_time = start_time.getutc
+          @monotonic_time = 0.0
+          @pending_jobs = []
+          @enqueued_history = []
+          @job_seq = 0
+          @container = {}
+          @workflow_map = {}
+          register_initial_components(workflows, activities)
+        end
+
+        # @api private
+        # @since 0.1.0
+        def init_infrastructure(store:, codec:, id_delimiter:, notifications:)
+          @store = store || Stores::Memory.new(codec: Codec.validate!(codec))
+          @ids = IDs.new(delimiter: id_delimiter)
+          @instrumenter = notifications ? Instrumenter.new(notifications) : Instrumenter::NULL
+          @registry = Registry.new(workflows: @workflow_map, container: @container, validate_keys: true)
+          @dispatcher = Engine::Dispatcher.new(enqueuer: method(:enqueue_job))
+        end
+
+        # @api private
+        # @since 0.1.0
+        def default_sleeper(seconds)
+          drain!
+          @monotonic_time += seconds.to_f
         end
       end
     end

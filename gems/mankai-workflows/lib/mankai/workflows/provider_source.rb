@@ -118,6 +118,72 @@ module Mankai
       # @since 0.1.0
       setting :clock, default: -> { Time.now.utc }
 
+      # Stateless, thread-safe payload codec (`#encode` / `#decode`) applied to stored payloads.
+      #
+      # @api public
+      # @since 0.1.0
+      setting :codec, default: Codec::IDENTITY
+
+      # Declared typed search attributes (`{name => :string | :integer | :boolean | :time}`).
+      #
+      # @api public
+      # @since 0.1.0
+      setting :search_attributes, default: {}
+
+      # Ordered stateless interceptors wrapping {Client} operations.
+      #
+      # @api public
+      # @since 0.1.0
+      setting :client_interceptors, default: []
+
+      # Ordered stateless interceptors wrapping workflow tasks.
+      #
+      # @api public
+      # @since 0.1.0
+      setting :workflow_interceptors, default: []
+
+      # Ordered stateless interceptors wrapping activity attempts.
+      #
+      # @api public
+      # @since 0.1.0
+      setting :activity_interceptors, default: []
+
+      # Maximum number of concurrent in-flight `async` futures per workflow run.
+      #
+      # @api public
+      # @since 0.1.0
+      setting :max_concurrent_futures, default: Engine::Context::DEFAULT_MAX_CONCURRENT_FUTURES
+
+      # Maximum nesting depth of child workflows.
+      #
+      # @api public
+      # @since 0.1.0
+      setting :max_child_depth, default: Engine::Context::DEFAULT_MAX_CHILD_DEPTH
+
+      # Maximum chained continue-as-new runs per workflow id.
+      #
+      # @api public
+      # @since 0.1.0
+      setting :max_continuations, default: Engine::Executor::DEFAULT_MAX_CONTINUATIONS
+
+      # Maximum unconsumed signals carried across a continue-as-new transition.
+      #
+      # @api public
+      # @since 0.1.0
+      setting :max_carried_signals, default: Engine::Executor::DEFAULT_MAX_CARRIED_SIGNALS
+
+      # History event count threshold where `info.continue_as_new_suggested` turns `true`.
+      #
+      # @api public
+      # @since 0.1.0
+      setting :continue_as_new_threshold, default: Engine::Context::DEFAULT_CONTINUE_AS_NEW_THRESHOLD
+
+      # Maximum wait budget in seconds for synchronous {Client#update} polling.
+      #
+      # @api public
+      # @since 0.1.0
+      setting :max_update_wait, default: Engine::Executor::DEFAULT_MAX_UPDATE_WAIT
+
       # Registers all `mankai.workflows.*` events on `notifications` up front when present,
       # without caching a null instrumenter if `notifications` registers later.
       #
@@ -141,7 +207,8 @@ module Mankai
         registry = build_registry
         jobs_backend, jobs_enqueuer, jobs_registry = resolve_jobs_collaborators!
         verify_library_jobs!(jobs_registry)
-        store = build_store!(jobs_backend)
+        codec = Codec.validate!(config.codec)
+        store = build_store!(jobs_backend, codec: codec)
         instrumenter = @instrumenter || build_instrumenter
         executor = build_executor(store: store, registry: registry, enqueuer: jobs_enqueuer, ids: ids,
           instrumenter: instrumenter)
@@ -177,11 +244,34 @@ module Mankai
         validate_non_empty_string!(config.queue_provider, :queue_provider)
         validate_task_priority!
         validate_history_limits!
+        validate_composition_limits!
         validate_retention!
         validate_guard_calls!
         validate_clock!
+        validate_extensibility!
         validate_optional_key!(config.logger_key, :logger_key)
         validate_optional_key!(config.notifications_key, :notifications_key)
+      end
+
+      # @api private
+      # @since 0.1.0
+      def validate_composition_limits!
+        validate_positive_integer!(config.max_concurrent_futures, :max_concurrent_futures)
+        validate_positive_integer!(config.max_child_depth, :max_child_depth)
+        validate_positive_integer!(config.max_continuations, :max_continuations)
+        validate_positive_integer!(config.max_carried_signals, :max_carried_signals)
+        validate_positive_integer!(config.continue_as_new_threshold, :continue_as_new_threshold)
+        validate_positive_number!(config.max_update_wait, :max_update_wait)
+      end
+
+      # @api private
+      # @since 0.1.0
+      def validate_extensibility!
+        Codec.validate!(config.codec)
+        SearchAttributes.validate_declarations!(config.search_attributes)
+        InterceptorContext.validate_chain!(config.client_interceptors, name: :client_interceptors)
+        InterceptorContext.validate_chain!(config.workflow_interceptors, name: :workflow_interceptors)
+        InterceptorContext.validate_chain!(config.activity_interceptors, name: :activity_interceptors)
       end
 
       # @api private
@@ -208,10 +298,15 @@ module Mankai
       # @api private
       # @since 0.1.0
       def validate_retention!
-        value = config.retention
+        validate_positive_number!(config.retention, :retention)
+      end
+
+      # @api private
+      # @since 0.1.0
+      def validate_positive_number!(value, name)
         return if (value.is_a?(Integer) || value.is_a?(Float)) && value.finite? && value.positive?
 
-        raise ConfigurationError, "config.retention must be a finite positive number of seconds, got #{value.inspect}"
+        raise ConfigurationError, "config.#{name} must be a finite positive number of seconds, got #{value.inspect}"
       end
 
       # @api private
@@ -351,10 +446,10 @@ module Mankai
 
       # @api private
       # @since 0.1.0
-      def build_store!(jobs_backend)
+      def build_store!(jobs_backend, codec:)
         return validate_custom_store!(config.store) unless config.store.nil?
-        return Stores::Memory.new if jobs_backend.is_a?(Mankai::Jobs::Backends::Memory)
-        return build_sql_store!(jobs_backend) if jobs_backend.respond_to?(:transaction_database)
+        return Stores::Memory.new(codec: codec) if jobs_backend.is_a?(Mankai::Jobs::Backends::Memory)
+        return build_sql_store!(jobs_backend, codec: codec) if jobs_backend.respond_to?(:transaction_database)
 
         raise ConfigurationError,
           "Unsupported jobs backend #{jobs_backend.class} for mankai-workflows. " \
@@ -375,7 +470,7 @@ module Mankai
 
       # @api private
       # @since 0.1.0
-      def build_sql_store!(jobs_backend)
+      def build_sql_store!(jobs_backend, codec:)
         verify_sql_backend_modes!(jobs_backend)
         unless defined?(Mankai::Workflows::SQL::Store)
           raise ConfigurationError,
@@ -385,7 +480,8 @@ module Mankai
 
         Mankai::Workflows::SQL::Store.new(
           db: jobs_backend.transaction_database,
-          table_prefix: config.table_prefix
+          table_prefix: config.table_prefix,
+          codec: codec
         )
       end
 
@@ -416,13 +512,47 @@ module Mankai
           ids: ids,
           instrumenter: instrumenter,
           logger: resolve_optional(config.logger_key),
+          **executor_config_options
+        )
+      end
+
+      # @api private
+      # @since 0.1.0
+      def executor_config_options
+        {
           clock: config.clock,
           guard_calls: resolve_guard_calls,
           default_queue: config.queue,
           task_priority: config.task_priority,
+          **executor_limits_options,
+          **executor_extensibility_options
+        }
+      end
+
+      # @api private
+      # @since 0.1.0
+      def executor_limits_options
+        {
           history_warn_events: config.history_warn_events,
-          history_max_events: config.history_max_events
-        )
+          history_max_events: config.history_max_events,
+          max_concurrent_futures: config.max_concurrent_futures,
+          max_child_depth: config.max_child_depth,
+          max_continuations: config.max_continuations,
+          max_carried_signals: config.max_carried_signals,
+          continue_as_new_threshold: config.continue_as_new_threshold,
+          max_update_wait: config.max_update_wait
+        }
+      end
+
+      # @api private
+      # @since 0.1.0
+      def executor_extensibility_options
+        {
+          search_attributes: config.search_attributes,
+          client_interceptors: config.client_interceptors,
+          workflow_interceptors: config.workflow_interceptors,
+          activity_interceptors: config.activity_interceptors
+        }
       end
 
       # @api private

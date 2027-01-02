@@ -4,7 +4,7 @@ module Mankai
   module Workflows
     # Publishes workflow lifecycle notifications on a `dry-monitor` notifications bus.
     #
-    # All 16 events are registered up front so apps can subscribe after `prepare` and before
+    # All 19 events are registered up front so apps can subscribe after `prepare` and before
     # `start`. When no notifications bus is configured, {NULL} skips payload construction
     # completely. Payloads never include raw workflow inputs, activity inputs/results, signal data,
     # or secrets.
@@ -25,6 +25,8 @@ module Mankai
         workflow.completed
         workflow.faulted
         workflow.cancelled
+        workflow.suspended
+        workflow.resumed
         workflow.status_changed
         activity.scheduled
         activity.started
@@ -37,6 +39,7 @@ module Mankai
         timer.fired
         non_determinism
         history.large
+        custom
       ].freeze
 
       # @return [Object, nil]

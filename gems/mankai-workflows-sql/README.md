@@ -31,6 +31,15 @@ bundle exec hanami workflows install
 bundle exec hanami db migrate
 ```
 
+If you are upgrading an existing Phase 1 schema to add Phase 2 composition tables and columns
+(updates, search attributes, memo, child links, suspension, heartbeats, and async completion
+tokens), generate the additive upgrade migration:
+
+```bash
+bundle exec hanami workflows install --upgrade
+bundle exec hanami db migrate
+```
+
 To customize the table prefix (validated against `/\A[a-z_][a-z0-9_]*\z/`):
 
 ```bash
@@ -51,25 +60,34 @@ The `workflows` provider checks at boot that `mankai-jobs-sql` is configured wit
 
 ## Schema
 
-`Mankai::Workflows::SQL::Migration` creates five tables (prefixed with `workflow_` by default):
+`Mankai::Workflows::SQL::Migration` creates seven tables (prefixed with `workflow_` by default):
 
 | Table | Purpose |
 |---|---|
-| `workflow_runs` | One row per workflow run (status, close reason, input, result, error, history length, timestamps). |
-| `workflow_open_runs` | Enforces at most one open run per `workflow_id` across PostgreSQL, MySQL, MariaDB, and SQLite without partial unique indexes. |
+| `workflow_runs` | One row per workflow run (status, close reason, input, memo, result, error, continuation count, child lineage, history length, timestamps). |
+| `workflow_open_runs` | Enforces at most one open run per `workflow_id` and tracks `suspended` state across PostgreSQL, MySQL, MariaDB, and SQLite without partial unique indexes. |
 | `workflow_events` | Append-only event history (`(run_id, seq)` primary key). |
-| `workflow_activities` | Activity state, attempt fencing counter, retry policy, timeouts, and last error. |
+| `workflow_activities` | Activity state, attempt fencing counter, retry policy, timeouts, heartbeat timestamp/details, `cancel_requested`, uniquely indexed SHA-256 `token_digest`, and last error. |
 | `workflow_timers` | Durable timer deadlines and fired/cancelled state. |
+| `workflow_updates` | Idempotent synchronous update requests, SHA-256 request digests, status, and durable replies. |
+| `workflow_search` | Typed, indexed search attributes (`string_value`, `integer_value`, `time_value`, `boolean_value`) for `Client#list(where:)`. |
 
-All timestamps are normalized to UTC before writing and returned as UTC `Time` values regardless
-of host `TZ` or `Sequel.database_timezone`.
+All timestamps (`started_at`, `closed_at`, `updated_at`, `fire_at`, `heartbeat_at`,
+`workflow_updates.created_at`, `workflow_search.time_value`) are normalized to UTC before writing
+and returned as UTC `Time` values regardless of host `TZ` or `Sequel.database_timezone`.
+
+When a payload `config.codec` is configured, all payload columns (`input`, `memo`, `result`,
+`error`, `workflow_events.data`, `workflow_activities.last_error`,
+`workflow_activities.heartbeat_details`, `workflow_updates.data`, and `workflow_updates.reply`)
+store encoded bytes only. Indexed columns in `workflow_search` remain
+plaintext so SQL queries can filter and range-scan them directly.
 
 ## Hanami diagnostics
 
 On Hanami 3.1+, `mankai-workflows-sql` declares `hanami_diagnostics` gemspec metadata so
-`Mankai::Workflows::SQL::Diagnostics::MissingTables` inspects missing workflow tables on the
-development error page and prints the exact `hanami workflows install` and `hanami db migrate`
-commands.
+`Mankai::Workflows::SQL::Diagnostics::MissingTables` inspects missing workflow tables and Phase 2
+upgrade columns on the development error page and prints the exact `hanami workflows install` (or
+`hanami workflows install --upgrade`) and `hanami db migrate` commands.
 
 ## Standalone Ruby usage
 

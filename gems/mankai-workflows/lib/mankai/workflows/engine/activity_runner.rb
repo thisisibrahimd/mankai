@@ -1,16 +1,27 @@
 # frozen_string_literal: true
 
+require "digest"
 require "dry/monads"
+require "openssl"
 
 module Mankai
   module Workflows
     module Engine
-      # Runs fenced activity attempts and enforces activity timeouts on behalf of {Executor}.
+      # Runs fenced activity attempts, enforces activity timeouts (including heartbeat timeouts),
+      # provides thread-local {ActivityContext} for heartbeats and async completion tokens, and
+      # runs activity interceptors on behalf of {Executor}.
       #
       # @api private
       # @since 0.1.0
       class ActivityRunner
         include Dry::Monads[:result]
+
+        # Valid base64url token format (at least 256 random bits = 43 base64url chars).
+        #
+        # @api private
+        # @since 0.1.0
+        TOKEN_PATTERN = /\A[A-Za-z0-9_-]{43,128}\z/
+        private_constant :TOKEN_PATTERN
 
         # @param store [Store]
         # @param registry [Registry]
@@ -18,7 +29,9 @@ module Mankai
         # @param instrumenter [Instrumenter]
         # @param logger [Object, nil]
         # @param clock [#call]
+        # @param monotonic_clock [#call]
         # @param random [#rand]
+        # @param activity_interceptors [Array<#call>]
         #
         # @api private
         # @since 0.1.0
@@ -29,7 +42,9 @@ module Mankai
           instrumenter: Instrumenter::NULL,
           logger: nil,
           clock: -> { Time.now.utc },
-          random: Random.new
+          monotonic_clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) },
+          random: Random.new,
+          activity_interceptors: []
         )
           @store = store
           @registry = registry
@@ -37,19 +52,26 @@ module Mankai
           @instrumenter = instrumenter
           @logger = logger
           @clock = clock
+          @monotonic_clock = monotonic_clock
           @random = random
+          @activity_interceptors = activity_interceptors.dup.freeze
         end
 
-        # Executes one fenced activity attempt, applying {RetryPolicy} on raised errors and
-        # recording the outcome atomically in history.
+        # Executes one fenced activity attempt, applying suspension hold, heartbeats, async
+        # completion, interceptors, and {RetryPolicy} on raised errors.
         #
         # @return [Dry::Monads::Result]
         #
         # @api private
         # @since 0.1.0
         def execute(workflow_id:, run_id:, seq:, attempt:, input:, time_limit: nil)
+          if @store.suspended?(workflow_id: workflow_id) &&
+             @store.hold_activity_attempt(run_id: run_id, seq: seq, attempt: attempt)
+            return Success(:held)
+          end
+
           started_at = utc_now
-          started_mono = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          started_mono = @monotonic_clock.call
           record = @store.claim_activity_attempt(run_id: run_id, seq: seq, attempt: attempt, started_at: started_at)
           return Success(:stale) unless record
 
@@ -76,8 +98,52 @@ module Mankai
           )
         end
 
-        # Enforces schedule-to-start, start-to-close, and schedule-to-close deadlines for an
-        # activity attempt.
+        # Completes an async activity externally using its one-time completion token.
+        #
+        # @param token [Object]
+        # @param result [Object]
+        # @return [Dry::Monads::Result] Success(nil), Failure(:invalid_token), or Failure[:invalid_result, Problem]
+        #
+        # @api private
+        # @since 0.1.0
+        def complete_by_token(token:, result:)
+          digest, run, record = resolve_token_target(token)
+          return Failure(:invalid_token) unless digest
+
+          validated = Values.validate_and_normalize(result, label: "activity #{record.key} async result")
+          return Failure[:invalid_result, validated.failure] if validated.failure?
+
+          started_mono = @monotonic_clock.call
+          with_locked_async_target(run, record, digest) do |open_run|
+            res = commit_success(open_run: open_run, record: record, value: validated.value!,
+              started_mono: started_mono)
+            res == Success(:completed) ? Success(nil) : Failure(:invalid_token)
+          end
+        end
+
+        # Fails an async activity externally using its one-time completion token.
+        #
+        # @param token [Object]
+        # @param problem [Problem, Hash, String, Exception]
+        # @return [Dry::Monads::Result] Success(nil) or Failure(:invalid_token)
+        #
+        # @api private
+        # @since 0.1.0
+        def fail_by_token(token:, problem:)
+          digest, run, record = resolve_token_target(token)
+          return Failure(:invalid_token) unless digest
+
+          coerced = coerce_async_problem(problem, record.key)
+          started_mono = @monotonic_clock.call
+          with_locked_async_target(run, record, digest) do |open_run|
+            res = commit_problem_failure(open_run: open_run, record: record, problem: coerced,
+              started_mono: started_mono)
+            res == Success(:failed) ? Success(nil) : Failure(:invalid_token)
+          end
+        end
+
+        # Enforces schedule-to-start, start-to-close, schedule-to-close, and heartbeat deadlines
+        # for an activity attempt.
         #
         # @return [Dry::Monads::Result]
         #
@@ -98,23 +164,24 @@ module Mankai
           handle_timeout(workflow_id: workflow_id, record: record, kind: expired_kind, timeouts: timeouts, now: now)
         end
 
-        # Computes the earliest applicable deadline for a newly scheduled activity.
+        # Computes the earliest applicable deadline for a scheduled or running activity.
         #
         # @param timeouts [Timeouts]
         # @param first_scheduled_at [Time]
         # @param scheduled_at [Time]
         # @param started_at [Time, nil]
+        # @param heartbeat_at [Time, nil]
         # @return [Time, nil]
         #
         # @api private
         # @since 0.1.0
-        def earliest_deadline(timeouts:, first_scheduled_at:, scheduled_at:, started_at: nil)
+        def earliest_deadline(timeouts:, first_scheduled_at:, scheduled_at:, started_at: nil, heartbeat_at: nil)
           deadlines = []
           deadlines << (first_scheduled_at + timeouts.schedule_to_close) if timeouts.schedule_to_close
-          if started_at.nil? && timeouts.schedule_to_start
+          if started_at
+            append_running_deadlines(deadlines, timeouts: timeouts, started_at: started_at, heartbeat_at: heartbeat_at)
+          elsif timeouts.schedule_to_start
             deadlines << (scheduled_at + timeouts.schedule_to_start)
-          elsif started_at && timeouts.start_to_close
-            deadlines << (started_at + timeouts.start_to_close)
           end
           deadlines.min
         end
@@ -123,7 +190,95 @@ module Mankai
 
         # @api private
         # @since 0.1.0
+        def resolve_token_target(token)
+          digest = validate_and_digest_token(token)
+          return nil unless digest
+
+          found = @store.find_activity_by_token_digest(token_digest: digest)
+          return nil unless found
+
+          run, record = found
+          return nil unless secure_digest_match?(record.token_digest, digest)
+
+          [digest, run, record]
+        end
+
+        # @api private
+        # @since 0.1.0
+        def with_locked_async_target(run, record, digest)
+          @store.transaction do
+            @store.with_open_run_lock(run.workflow_id) do |open_run|
+              return Failure(:invalid_token) unless valid_async_target?(open_run, record, digest)
+
+              yield open_run
+            end
+          end
+        end
+
+        # @api private
+        # @since 0.1.0
+        def append_running_deadlines(deadlines, timeouts:, started_at:, heartbeat_at:)
+          deadlines << (started_at + timeouts.start_to_close) if timeouts.start_to_close
+          return unless timeouts.heartbeat
+
+          deadlines << ((heartbeat_at || started_at) + timeouts.heartbeat)
+        end
+
+        # @api private
+        # @since 0.1.0
+        def validate_and_digest_token(token)
+          return nil unless token.is_a?(String)
+          return nil unless token.encoding.ascii_compatible? && token.valid_encoding?
+          return nil unless TOKEN_PATTERN.match?(token)
+
+          Digest::SHA256.hexdigest(token)
+        end
+
+        # @api private
+        # @since 0.1.0
+        def secure_digest_match?(stored, presented)
+          return false unless stored.is_a?(String) && presented.is_a?(String)
+          return false unless stored.bytesize == presented.bytesize
+
+          OpenSSL.fixed_length_secure_compare(stored, presented)
+        end
+
+        # @api private
+        # @since 0.1.0
+        def valid_async_target?(open_run, record, digest)
+          return false unless open_run && open_run.run_id == record.run_id && open_run.open?
+
+          current = @store.find_activity(run_id: record.run_id, seq: record.seq)
+          current && current.status == "running" && current.attempt == record.attempt &&
+            secure_digest_match?(current.token_digest, digest)
+        end
+
+        # @api private
+        # @since 0.1.0
+        def coerce_async_problem(problem, key)
+          case problem
+          when Problem then problem
+          when Hash then Problem.from_h(problem) || Problem.activity(detail: "Activity #{key} failed")
+          when Exception then Problem.from_exception(problem, type: "activity", status: 500)
+          else Problem.activity(detail: problem.nil? ? "Activity #{key} failed" : problem.to_s)
+          end
+        end
+
+        # @api private
+        # @since 0.1.0
         def run_resolved_activity(workflow_id:, record:, activity:, input:, time_limit:, started_mono:)
+          timeouts = Timeouts.from_h(record.timeouts)
+          metadata = load_started_metadata(record.run_id)
+          act_ctx = ActivityContext.new(
+            workflow_id: workflow_id,
+            record: record,
+            store: @store,
+            clock: @clock,
+            monotonic_clock: @monotonic_clock,
+            heartbeat_timeout: timeouts.heartbeat,
+            metadata: metadata
+          )
+
           if activity.class.config.transactional
             execute_transactional(
               workflow_id: workflow_id,
@@ -131,7 +286,9 @@ module Mankai
               activity: activity,
               input: input,
               time_limit: time_limit,
-              started_mono: started_mono
+              started_mono: started_mono,
+              act_ctx: act_ctx,
+              metadata: metadata
             )
           else
             execute_non_transactional(
@@ -140,18 +297,24 @@ module Mankai
               activity: activity,
               input: input,
               time_limit: time_limit,
-              started_mono: started_mono
+              started_mono: started_mono,
+              act_ctx: act_ctx,
+              metadata: metadata
             )
           end
         end
 
         # @api private
         # @since 0.1.0
-        def execute_non_transactional(workflow_id:, record:, activity:, input:, time_limit:, started_mono:)
+        def execute_non_transactional(workflow_id:, record:, activity:, input:, time_limit:, started_mono:,
+                                      act_ctx:, metadata:)
           activity_error = nil
           outcome =
             begin
-              invoke_activity(activity, input, time_limit: time_limit)
+              invoke_with_context_and_interceptors(
+                workflow_id: workflow_id, record: record, activity: activity,
+                input: input, time_limit: time_limit, act_ctx: act_ctx, metadata: metadata
+              )
             rescue StandardError => exception
               activity_error = exception
               nil
@@ -167,6 +330,8 @@ module Mankai
             )
           end
 
+          return Success(:async_pending) if act_ctx.async_completion?
+
           record_activity_return(
             workflow_id: workflow_id,
             record: record,
@@ -177,7 +342,8 @@ module Mankai
 
         # @api private
         # @since 0.1.0
-        def execute_transactional(workflow_id:, record:, activity:, input:, time_limit:, started_mono:)
+        def execute_transactional(workflow_id:, record:, activity:, input:, time_limit:, started_mono:,
+                                  act_ctx:, metadata:)
           activity_error = nil
           tx_result = nil
           rolled_back_stale = false
@@ -191,11 +357,19 @@ module Mankai
 
               outcome =
                 begin
-                  invoke_activity(activity, input, time_limit: time_limit)
+                  invoke_with_context_and_interceptors(
+                    workflow_id: workflow_id, record: record, activity: activity,
+                    input: input, time_limit: time_limit, act_ctx: act_ctx, metadata: metadata
+                  )
                 rescue StandardError => exception
                   activity_error = exception
                   raise Store::Rollback
                 end
+
+              if act_ctx.async_completion?
+                tx_result = Success(:async_pending)
+                next
+              end
 
               tx_result = commit_activity_return_unlocked(
                 open_run: open_run,
@@ -220,6 +394,33 @@ module Mankai
             exception: activity_error,
             started_mono: started_mono
           )
+        end
+
+        # @api private
+        # @since 0.1.0
+        def invoke_with_context_and_interceptors(workflow_id:, record:, activity:, input:, time_limit:,
+                                                 act_ctx:, metadata:)
+          int_ctx = InterceptorContext.new(
+            phase: :activity,
+            operation: :execute,
+            workflow_id: workflow_id,
+            run_id: record.run_id,
+            activity_key: record.key,
+            attempt: record.attempt,
+            metadata: metadata
+          )
+          ActivityContext.with_current(act_ctx) do
+            InterceptorContext.run_chain(@activity_interceptors, int_ctx) do |_ctx|
+              invoke_activity(activity, input, time_limit: time_limit)
+            end
+          end
+        end
+
+        # @api private
+        # @since 0.1.0
+        def load_started_metadata(run_id)
+          first = @store.load_events(run_id).first
+          first && first.type == Events::WORKFLOW_STARTED ? (first.data["metadata"] || {}) : {}
         end
 
         # @api private
@@ -314,7 +515,7 @@ module Mankai
             [{type: Events::ACTIVITY_COMPLETED, data: {"scheduled_seq" => record.seq, "result" => value},
               recorded_at: now}]
           )
-          enqueue_task_for_run(open_run)
+          enqueue_task_for_run(open_run) unless @store.suspended?(workflow_id: open_run.workflow_id)
           duration_ms = elapsed_ms(started_mono)
           @store.after_commit do
             @instrumenter.publish("activity.completed") do
@@ -376,7 +577,7 @@ module Mankai
         def record_activity_failure_event(open_run:, record:, data:, now:, started_mono:,
                                           event_name: "activity.faulted", error_type: nil)
           @store.append_events(record.run_id, [{type: Events::ACTIVITY_FAILED, data: data, recorded_at: now}])
-          enqueue_task_for_run(open_run)
+          enqueue_task_for_run(open_run) unless @store.suspended?(workflow_id: open_run.workflow_id)
           duration_ms = elapsed_ms(started_mono)
           @store.after_commit do
             @instrumenter.publish(event_name) do
@@ -404,6 +605,10 @@ module Mankai
         # @api private
         # @since 0.1.0
         def handle_activity_exception(workflow_id:, record:, input:, exception:, started_mono:)
+          if exception.is_a?(CancelledError)
+            return record_activity_cancelled(workflow_id: workflow_id, record: record, reason: exception.reason)
+          end
+
           now = utc_now
           timeouts = Timeouts.from_h(record.timeouts)
           if schedule_to_close_exceeded?(record, timeouts, now)
@@ -424,6 +629,36 @@ module Mankai
           record_terminal_failure(
             workflow_id: workflow_id, record: record, problem: problem, started_mono: started_mono
           )
+        end
+
+        # @api private
+        # @since 0.1.0
+        def record_activity_cancelled(workflow_id:, record:, reason:)
+          now = utc_now
+          @store.transaction do
+            @store.with_open_run_lock(workflow_id) do |open_run|
+              return Success(:stale) unless open_run && open_run.run_id == record.run_id
+
+              cancelled = @store.fail_activity_attempt(
+                run_id: record.run_id,
+                seq: record.seq,
+                attempt: record.attempt,
+                status: "cancelled",
+                closed_at: now,
+                last_error: nil
+              )
+              return Success(:stale) unless cancelled
+
+              data = {"scheduled_seq" => record.seq}
+              data["reason"] = reason if reason
+              @store.append_events(record.run_id, [{type: Events::ACTIVITY_CANCELLED, data: data, recorded_at: now}])
+              enqueue_task_for_run(open_run) unless @store.suspended?(workflow_id: open_run.workflow_id)
+              @store.after_commit do
+                @instrumenter.publish("activity.cancelled") { activity_payload(workflow_id, record) }
+              end
+              Success(:cancelled)
+            end
+          end
         end
 
         # @api private
@@ -563,7 +798,7 @@ module Mankai
             workflow_id: workflow_id,
             record: record,
             problem: problem,
-            started_mono: Process.clock_gettime(Process::CLOCK_MONOTONIC),
+            started_mono: @monotonic_clock.call,
             status: "timed_out",
             event_name: "activity.timed_out"
           )
@@ -588,6 +823,7 @@ module Mankai
           return :schedule_to_close if schedule_to_close_exceeded?(record, timeouts, now)
           return :schedule_to_start if schedule_to_start_exceeded?(record, timeouts, now)
           return :start_to_close if start_to_close_exceeded?(record, timeouts, now)
+          return :heartbeat if heartbeat_exceeded?(record, timeouts, now)
 
           nil
         end
@@ -608,6 +844,15 @@ module Mankai
 
         # @api private
         # @since 0.1.0
+        def heartbeat_exceeded?(record, timeouts, now)
+          return false unless record.status == "running" && !timeouts.heartbeat.nil?
+
+          base = record.heartbeat_at || record.started_at
+          !base.nil? && now >= base + timeouts.heartbeat
+        end
+
+        # @api private
+        # @since 0.1.0
         def schedule_to_close_exceeded?(record, timeouts, time)
           !timeouts.schedule_to_close.nil? && time >= record.first_scheduled_at + timeouts.schedule_to_close
         end
@@ -616,13 +861,14 @@ module Mankai
         # @since 0.1.0
         def schedule_start_to_close_watchdog(workflow_id:, record:, started_at:)
           timeouts = Timeouts.from_h(record.timeouts)
-          return unless timeouts.start_to_close
+          return unless timeouts.start_to_close || timeouts.heartbeat
 
           deadline = earliest_deadline(
             timeouts: timeouts,
             first_scheduled_at: record.first_scheduled_at,
             scheduled_at: record.scheduled_at,
-            started_at: started_at
+            started_at: started_at,
+            heartbeat_at: record.heartbeat_at
           )
           return unless deadline
 
@@ -642,7 +888,8 @@ module Mankai
             timeouts: timeouts,
             first_scheduled_at: record.first_scheduled_at,
             scheduled_at: record.scheduled_at,
-            started_at: record.started_at
+            started_at: record.started_at,
+            heartbeat_at: record.heartbeat_at
           )
           return unless deadline && deadline > now
 
@@ -687,7 +934,7 @@ module Mankai
         # @api private
         # @since 0.1.0
         def elapsed_ms(started_mono)
-          ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_mono) * 1000.0).round(3)
+          ((@monotonic_clock.call - started_mono) * 1000.0).round(3)
         end
 
         # @api private
