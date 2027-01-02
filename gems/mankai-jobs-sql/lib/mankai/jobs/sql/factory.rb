@@ -84,7 +84,9 @@ module Mankai
         def quiet_copy(db)
           return db if memory_sqlite?(db)
 
-          Sequel.connect(**quiet_options(db), keep_reference: false)
+          copy = Sequel.connect(**quiet_options(db), keep_reference: false)
+          copy.timezone = db.timezone || :utc
+          copy
         end
 
         # @api private
@@ -150,6 +152,21 @@ module Mankai
           )
         end
 
+        # Sequel defaults to no database timezone, which writes UTC wall-clock values without an
+        # offset and parses them back as local time on non-UTC hosts.
+        #
+        # @api private
+        # @since 0.3.0
+        def warn_about_timezone(db, logger)
+          return unless db.timezone.nil?
+
+          Jobs::Logging.warn(
+            logger,
+            "database connection has no timezone configured",
+            hint: "set db.timezone = :utc or Sequel.database_timezone = :utc"
+          )
+        end
+
         # Settings of the app's connection that mankai-jobs cannot change itself.
         #
         # @api private
@@ -157,6 +174,7 @@ module Mankai
         def warn_about_database(db, options, logger)
           warn_about_pool_size(db, options, logger)
           warn_about_time_precision(db, logger)
+          warn_about_timezone(db, logger)
           warn_about_sqlite_locking(db, logger)
         end
 

@@ -123,6 +123,7 @@ module Mankai
         # @api private
         # @since 0.1.0
         def push_recurring(envelope, task_key:, run_at:)
+          run_at = @database.to_utc(run_at)
           transaction do
             job_ids, = write([envelope])
             table(:recurring_runs).insert(task_key: task_key, run_at: run_at, job_id: job_ids.first, created_at: now)
@@ -299,7 +300,7 @@ module Mankai
             next 0 if rows.empty?
 
             table(:scheduled).where(id: rows.map { |row| row[:id] }).delete
-            dispatch(records(table(:records).where(id: rows.map { |row| row[:job_id] })), now: current)
+            dispatch_due(records(table(:records).where(id: rows.map { |row| row[:job_id] })), now: current)
             rows.size
           end.tap { |size| event(:dispatch_scheduled, size: size) if size.positive? }
         end
@@ -397,11 +398,18 @@ module Mankai
         # @since 0.1.0
         def dispatch(records, now: self.now)
           due, later = records.partition { |record| record.due?(now) }
-          limited, free = due.partition(&:concurrency_limited?)
-
           table(:scheduled).multi_insert(later.map { |record|
             record.execution_row(now).merge(scheduled_at: record.scheduled_at)
           })
+          dispatch_due(due, now: now)
+        end
+
+        # Puts already-due records into ready or blocked. Call inside a transaction.
+        #
+        # @api private
+        # @since 0.3.0
+        def dispatch_due(records, now: self.now)
+          limited, free = records.partition(&:concurrency_limited?)
           # Sorted so concurrent dispatchers take semaphore row locks in the same order and
           # cannot deadlock each other.
           admitted = limited.sort_by { |record| [record.concurrency_key, record.id] }.select { |record|
@@ -478,14 +486,14 @@ module Mankai
         # @api private
         # @since 0.1.0
         def records(dataset)
-          dataset.all.map { |row| Record.new(row) }
+          dataset.all.map { |row| database.record(row) }
         end
 
         # @api private
         # @since 0.1.0
         def find_record(id)
           row = table(:records).where(id: id).first
-          row && Record.new(row)
+          row && database.record(row)
         end
 
         # @return [Integer, nil] the semaphore id, or nil if the record's key has no free slot
@@ -513,10 +521,30 @@ module Mankai
             duplicates = insert_unique(unique)
 
             stored = envelopes.map(&:id) - duplicates.keys
-            records = stored.empty? ? [] : records(table(:records).where(uuid: stored))
+            records = stored.empty? ? [] : records_for_write(stored, envelopes)
             dispatch(records, now: current)
             by_uuid = records.to_h { |record| [record.uuid, record.id] }
             [envelopes.map { |envelope| by_uuid[envelope.id] }, duplicates]
+          end
+        end
+
+        # Builds records for newly written envelopes, keeping their in-memory UTC timestamps so a
+        # host DST spring-forward gap cannot shift scheduled_at on round-trip through an
+        # unconfigured Sequel connection.
+        #
+        # @api private
+        # @since 0.3.0
+        def records_for_write(stored, envelopes)
+          by_id = envelopes.to_h { |envelope| [envelope.id, envelope] }
+          table(:records).where(uuid: stored).all.map do |row|
+            envelope = by_id[row[:uuid]]
+            if envelope
+              row = row.merge(
+                scheduled_at: @database.to_utc(envelope.scheduled_at),
+                enqueued_at: @database.to_utc(envelope.enqueued_at)
+              )
+            end
+            Record.new(row)
           end
         end
 
@@ -580,11 +608,12 @@ module Mankai
         # @api private
         # @since 0.1.0
         def schedule_retry(record, outcome, now)
+          retry_at = @database.to_utc(outcome.retry_at)
           table(:records).where(id: record.id).update(
-            attempts: Sequel[:attempts] + (outcome.counts_attempt? ? 1 : 0), scheduled_at: outcome.retry_at,
+            attempts: Sequel[:attempts] + (outcome.counts_attempt? ? 1 : 0), scheduled_at: retry_at,
             semaphore_id: nil, updated_at: now, **metadata_update(outcome)
           )
-          table(:scheduled).insert(record.execution_row(now).merge(scheduled_at: outcome.retry_at))
+          table(:scheduled).insert(record.execution_row(now).merge(scheduled_at: retry_at))
         end
 
         # @api private
@@ -648,7 +677,7 @@ module Mankai
           claim_ids = claimed.to_h
           position = claimed.each_with_index.to_h { |(job_id, _), index| [job_id, index] }
           table(:records).where(id: claim_ids.keys).all
-            .map { |row| Record.new(row, claim_id: claim_ids.fetch(row[:id]), process_id: process_id) }
+            .map { |row| database.record(row, claim_id: claim_ids.fetch(row[:id]), process_id: process_id) }
             .sort_by { |record| position.fetch(record.id) }
         end
 

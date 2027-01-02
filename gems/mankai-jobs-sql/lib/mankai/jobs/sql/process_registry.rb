@@ -100,8 +100,8 @@ module Mankai
         # @since 0.1.0
         def prune_one(process_id, cutoff)
           deleted = @database.transaction do
-            row = @database.skip_locked(table.where(id: process_id)).first
-            row && row[:last_heartbeat_at] < cutoff && table.where(id: process_id).delete.positive?
+            row = @database.skip_locked(table.where(id: process_id).where(Sequel[:last_heartbeat_at] < cutoff)).first
+            row && table.where(id: process_id).delete.positive?
           end
           return false unless deleted
 

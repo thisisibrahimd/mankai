@@ -1,0 +1,3 @@
+kind: Fixed
+body: Preserve `db.timezone` (defaulting to `:utc`) in `Factory.quiet_copy`, warn when no Sequel database timezone is configured, and keep scheduled dispatch, process pruning, unique period release, and queue latency timezone-consistent across non-UTC hosts.
+time: 2027-01-02T05:47:00.000000000Z

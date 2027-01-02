@@ -54,7 +54,7 @@ module Mankai
           table(:failed).join(records, id: :job_id)
             .select_all(records).select_append(Sequel[failed][:error])
             .reverse(Sequel[failed][:id]).limit(limit).all
-            .map { |row| row.merge(error: JSON.parse(row[:error])) }
+            .map { |row| @database.normalize_row(row).merge(error: JSON.parse(row[:error])) }
         end
 
         # Dispatches failed jobs again (as if newly enqueued, keeping their attempt count).
@@ -70,7 +70,7 @@ module Mankai
             ids = failed_record_ids(job_ids)
             table(:failed).where(job_id: ids).delete
             table(:records).where(id: ids).update(scheduled_at: nil, semaphore_id: nil, updated_at: @database.now)
-            @store.dispatch(table(:records).where(id: ids).all.map { |row| Record.new(row) })
+            @store.dispatch(table(:records).where(id: ids).all.map { |row| @database.record(row) })
             ids.size
           end
         end
@@ -95,9 +95,10 @@ module Mankai
         # @api private
         # @since 0.1.0
         def clear_finished(older_than:, queue: nil, excluding_queues: [], batch_size: 500)
+          cutoff = @database.to_utc(older_than)
           # Frees the keys of rows whose unique period ended, so the scope below can delete them.
           @store.release_unique_keys(batch_size: batch_size)
-          total = delete_finished(older_than, queues: {queue: queue, excluding_queues: excluding_queues},
+          total = delete_finished(cutoff, queues: {queue: queue, excluding_queues: excluding_queues},
             batch_size: batch_size)
           prune_recurring_runs
           total
@@ -113,7 +114,8 @@ module Mankai
         # @api private
         # @since 0.2.0
         def clear_failed(older_than:, queue: nil, excluding_queues: [], batch_size: 500)
-          total = delete_failed(older_than, queues: {queue: queue, excluding_queues: excluding_queues},
+          cutoff = @database.to_utc(older_than)
+          total = delete_failed(cutoff, queues: {queue: queue, excluding_queues: excluding_queues},
             batch_size: batch_size)
           prune_recurring_runs
           total
@@ -149,7 +151,7 @@ module Mankai
           row = table(:records).where(uuid: id.to_s).first
           return unless row
 
-          record = Record.new(row)
+          record = @database.record(row)
           failed = table(:failed).where(job_id: record.id).first
           {
             id: record.uuid, job: record.job, queue: record.queue, priority: record.priority,
@@ -191,7 +193,7 @@ module Mankai
           total = 0
           loop do
             ready_ids = table(:ready).where(queue: queue.to_s).limit(batch_size).select(:job_id)
-            records = table(:records).where(id: ready_ids).all.map { |row| Record.new(row) }
+            records = table(:records).where(id: ready_ids).all.map { |row| @database.record(row) }
             break if records.empty?
 
             total += table(:records).where(id: records.map(&:id)).delete
@@ -328,12 +330,12 @@ module Mankai
           %i[claimed ready scheduled blocked].find { |state| table(state).where(job_id: record.id).any? } || :unknown
         end
 
-        # Seconds since `oldest` (which SQLite returns as a zone-less UTC String).
+        # Seconds since `oldest` (normalized via the database's timezone configuration).
         #
         # @api private
         # @since 0.1.0
         def latency(oldest, now)
-          oldest = Time.parse("#{oldest} UTC") if oldest.is_a?(String)
+          oldest = @database.normalize_time(oldest)
           oldest ? (now - oldest).clamp(0, nil) : 0
         end
 
