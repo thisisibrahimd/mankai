@@ -258,7 +258,7 @@ module Mankai
         queue_override = resolve_revalidated_queue(prepared, original)
         job.class.envelope_attributes(
           job_key, args: serializer.load(args).transform_keys(&:to_sym), serialized_args: args,
-          now: enqueued_at, queue: queue_override, priority: prepared.priority
+          now: enqueued_at, queue: queue_override, priority: prepared.priority, serializer: serializer
         ) { |name| queue_override ? name : prefixed(name) }
       end
 
@@ -320,7 +320,7 @@ module Mankai
         now = clock.call
         attributes = job.class.envelope_attributes(
           job_key, args: serializer.load(args).transform_keys(&:to_sym), serialized_args: args, now: now,
-          queue: queue, priority: priority
+          queue: queue, priority: priority, serializer: serializer
         ) { |name| prefixed(name) }
         attributes[:queue] = freeze_utf8(attributes[:queue])
 

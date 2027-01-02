@@ -52,13 +52,26 @@ RSpec.describe Mankai::Jobs::Unique::Locks do
       locks.finish(envelope, outcome(:failed))
       expect(locks.size).to eq(0)
     end
+
+    it "does not let a stale expiring entry delete a later active job's lock" do
+      locks.acquire(envelope)
+      locks.release(envelope, :succeeded)
+      locks.release(envelope, :failed)
+
+      expect(locks.acquire(other)).to be_nil
+      allow(self).to receive(:now).and_return(Time.utc(2026, 1, 1, 1, 5))
+
+      expect(locks.size).to eq(1)
+      expect(locks.acquire(envelope.with(id: "c"))).to be_a(Mankai::Jobs::Unique::Duplicate)
+    end
   end
 end
 
 RSpec.describe Mankai::Jobs::Unique::Rule do
-  def request(args: {}, serialized_args: {}, job_key: "jobs.x", queue: "default", now: Time.utc(2026, 1, 1))
+  def request(args: {}, serialized_args: {}, job_key: "jobs.x", queue: "default", now: Time.utc(2026, 1, 1),
+              serializer: Mankai::Jobs::Serializer.default)
     Mankai::Jobs::LockRequest.new(
-      job_key: job_key, args: args, serialized_args: serialized_args, queue: queue, now: now
+      job_key: job_key, args: args, serialized_args: serialized_args, queue: queue, now: now, serializer: serializer
     )
   end
 
@@ -106,5 +119,43 @@ RSpec.describe Mankai::Jobs::Unique::Rule do
       rule = described_class.from(by: ->(_args) { bad_value })
       expect { rule.lock_for(request) }.to raise_error(Mankai::Jobs::SerializationError)
     end
+  end
+
+  it "raises ConfigurationError when a key in an array :by list is missing" do
+    rule = described_class.from(by: %i[account_id kind])
+
+    expect { rule.lock_for(request(serialized_args: {"account_id" => 1})) }
+      .to raise_error(Mankai::Jobs::ConfigurationError, /:kind/)
+  end
+
+  it "uses the configured custom serializer for :by callables and Testing matchers" do
+    require "mankai/jobs/testing"
+    token_class = Struct.new(:value)
+    token_serializer = Object.new
+    token_serializer.define_singleton_method(:key) { "token" }
+    token_serializer.define_singleton_method(:match?) { |v| v.is_a?(token_class) }
+    token_serializer.define_singleton_method(:dump) { |v| {"v" => v.value} }
+    token_serializer.define_singleton_method(:load) { |h| token_class.new(h["v"]) }
+
+    serializer = Mankai::Jobs::Serializer.new([token_serializer])
+    job_class = Class.new(Mankai::Jobs::Job) do
+      config.unique = {by: ->(args) { args[:token] }}
+      define_method(:call) { |token:| Success(token.value) }
+    end
+
+    registry = Mankai::Jobs::Registry::Map.new("jobs.tok" => job_class.new)
+    builder = Mankai::Jobs::EnvelopeBuilder.new(registry: registry, serializer: serializer)
+    runner = Mankai::Jobs::Runner.new(registry: registry, serializer: serializer)
+    backend = Mankai::Jobs::Backends::Memory.new(runner: runner)
+    enqueuer = Mankai::Jobs::Enqueuer.new(builder: builder, backend: backend)
+
+    result = enqueuer.call("jobs.tok", {token: token_class.new("abc")})
+    expect(result).to be_success
+
+    matcher = Mankai::Jobs::Testing::HaveEnqueuedJob.new("jobs.tok").with(token: token_class.new("abc"))
+    expect(matcher.matches?(backend)).to be(true)
+
+    block_matcher = Mankai::Jobs::Testing::EnqueueJob.new("jobs.tok", -> { backend }).with(token: token_class.new("xyz"))
+    expect(block_matcher.matches?(-> { enqueuer.call("jobs.tok", {token: token_class.new("xyz")}) })).to be(true)
   end
 end

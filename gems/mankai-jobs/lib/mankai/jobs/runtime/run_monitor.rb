@@ -64,6 +64,7 @@ module Mankai
           @clock = clock
           @runs = {}
           @reported = Set.new
+          @timer = nil
           @mutex = Mutex.new
         end
 
@@ -118,14 +119,24 @@ module Mankai
         # @api public
         # @since 0.2.0
         def start
-          @timer = Timer.new(interval, on_error: method(:log_error)) { check }.start
+          timer = @mutex.synchronize do
+            return self if @timer
+
+            @timer = Timer.new(interval, on_error: method(:log_error)) { check }
+          end
+          timer.start
           self
         end
 
         # @api public
         # @since 0.2.0
         def stop
-          @timer&.stop
+          timer = @mutex.synchronize do
+            current = @timer
+            @timer = nil
+            current
+          end
+          timer&.stop
         end
 
         # Seconds between checks: often enough to notice a run soon after its grace runs out.
@@ -165,10 +176,17 @@ module Mankai
         # @since 0.2.0
         def report(run, running_for)
           backtrace = run.thread.backtrace || []
-          envelope = run.envelope
-          @instrumenter.instrument(:hung, envelope: envelope, running_for: running_for, time_limit: run.time_limit,
-            backtrace: backtrace)
+          instrument_hung(run, running_for, backtrace)
           report_error(run, hung_error(run, running_for, backtrace))
+        end
+
+        # @api private
+        # @since 0.3.0
+        def instrument_hung(run, running_for, backtrace)
+          @instrumenter.instrument(:hung, envelope: run.envelope, running_for: running_for,
+            time_limit: run.time_limit, backtrace: backtrace)
+        rescue StandardError => exception
+          log_error(exception)
         end
 
         # @api private

@@ -1,0 +1,3 @@
+kind: Fixed
+body: Fix Runtime ThreadPool/Timer/Sleeper/RunMonitor thread leaks and races, clear stale expiring entries in Unique::Locks, thread configured serializers into Unique::Rule and Testing matchers with strict array key lookups, and move Reloader FS scanning and reload out of its mutex with safe Dir.glob(base:).
+time: 2027-01-02T07:05:00.000000Z

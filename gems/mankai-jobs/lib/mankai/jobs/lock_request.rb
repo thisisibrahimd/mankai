@@ -10,6 +10,12 @@ module Mankai
     #
     # @api private
     # @since 0.1.0
-    LockRequest = Data.define(:job_key, :args, :serialized_args, :queue, :now)
+    LockRequest = Data.define(:job_key, :args, :serialized_args, :queue, :now, :serializer) do
+      # @api private
+      # @since 0.3.0
+      def initialize(serializer: Serializer.default, **)
+        super(serializer: serializer, **)
+      end
+    end
   end
 end

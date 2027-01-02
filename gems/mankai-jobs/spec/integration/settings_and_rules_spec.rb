@@ -154,5 +154,63 @@ RSpec.describe "settings, concurrency rules, backoff and recurring tasks" do
       pool.shutdown
       expect(pool.wait_for_termination(1)).to be(true)
     end
+
+    it "requires a block, restores capacity on closed queue, and survives raising on_error/on_idle hooks" do
+      ran = Queue.new
+      pool = described_class.new(1, on_error: ->(_) { raise "on_error boom" }, on_idle: -> { raise "on_idle boom" })
+
+      expect { pool.post }.to raise_error(ArgumentError, /block/)
+      expect(pool.available_capacity).to eq(1)
+
+      pool.post { raise "job boom" }
+      Thread.pass until pool.idle?
+      pool.post { ran << :second }
+      expect(ran.pop(timeout: 2)).to eq(:second)
+
+      pool.shutdown
+      expect(pool.wait_for_termination(2)).to be(true)
+      expect(pool.available_capacity).to eq(1)
+      expect { pool.post {} }.to raise_error(ClosedQueueError)
+      expect(pool.available_capacity).to eq(1)
+    end
+  end
+
+  describe Mankai::Jobs::Runtime::Sleeper do
+    it "returns cleanly when closed concurrently while sleeping" do
+      sleeper = described_class.new
+      thread = Thread.new { sleeper.sleep(5) }
+      Thread.pass until thread.status == "sleep" || !thread.alive?
+      sleeper.close
+
+      expect { thread.join(2) }.not_to raise_error
+      expect(thread).not_to be_alive
+    end
+  end
+
+  describe Mankai::Jobs::Runtime::Timer do
+    it "does not spawn duplicate threads on repeated start or start after stop, and survives raising on_error" do
+      ticks = Queue.new
+      timer = described_class.new(0.01, on_error: ->(_) { raise "error hook boom" }) do
+        ticks << true
+        raise "tick boom"
+      end
+
+      begin
+        timer.start
+        first_thread = timer.instance_variable_get(:@thread)
+        timer.start
+        expect(timer.instance_variable_get(:@thread)).to equal(first_thread)
+        expect(ticks.pop(timeout: 2)).to be(true)
+        expect(ticks.pop(timeout: 2)).to be(true)
+      ensure
+        timer.stop
+      end
+      expect(first_thread).not_to be_alive
+
+      stopped_timer = described_class.new(5) {}
+      stopped_timer.stop
+      stopped_timer.start
+      expect(stopped_timer.instance_variable_get(:@thread)).to be_nil
+    end
   end
 end
