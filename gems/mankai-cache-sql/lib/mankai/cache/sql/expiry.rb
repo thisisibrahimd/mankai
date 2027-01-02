@@ -64,21 +64,29 @@ module Mankai
           return false unless max_entries || max_size
 
           entries = estimated_entries
-          (max_entries && entries > max_entries) || (max_size && estimated_size(entries) > max_size)
+          return true if max_entries && entries > max_entries
+          return true if max_size && estimated_size(entries) > max_size
+
+          false
         end
 
         # @api private
         # @since 0.1.0
         def estimated_entries
           first, last = @dataset.get([Sequel.function(:min, :id).as(:first), Sequel.function(:max, :id).as(:last)])
-          return 0 unless last
+          return 0 unless first && last
 
-          ((last - first + 1) * density(last)).ceil
+          span = last - first + 1
+          return 0 unless span.positive?
+
+          (span * density).ceil
         end
 
         # @api private
         # @since 0.1.0
         def estimated_size(entries)
+          return 0 unless entries.positive?
+
           average = sample_table.avg(:byte_size)
           average ? (average.to_f * entries).to_i : 0
         end
@@ -91,12 +99,12 @@ module Mankai
         # @api private
         # @since 0.1.0
         def next_batch
-          @mutex.synchronize do
-            ids = ids_after(@cursor)
-            ids = ids_after(0) if ids.empty? && @cursor.positive?
-            @cursor = ids.size < batch_size ? 0 : ids.last
-            ids
-          end
+          cursor = @mutex.synchronize { @cursor }
+          ids = ids_after(cursor)
+          ids = ids_after(0) if ids.empty? && cursor.positive?
+          next_cursor = ids.size < batch_size ? 0 : ids.last
+          @mutex.synchronize { @cursor = next_cursor if @cursor == cursor }
+          ids
         end
 
         # @api private
@@ -109,11 +117,20 @@ module Mankai
         #
         # @api private
         # @since 0.1.0
-        def density(last)
-          count, first = sample_table.get([Sequel.function(:count).*.as(:count), Sequel.function(:min, :id).as(:first)])
-          return 1.0 unless first
+        def density
+          count, sample_min, sample_max = sample_table.get(
+            [
+              Sequel.function(:count).*.as(:count),
+              Sequel.function(:min, :id).as(:sample_min),
+              Sequel.function(:max, :id).as(:sample_max)
+            ]
+          )
+          return 0.0 if count.nil? || count <= 0 || sample_min.nil? || sample_max.nil?
 
-          count.to_f / (last - first + 1)
+          span = sample_max - sample_min + 1
+          return 0.0 unless span.positive?
+
+          (count.to_f / span).clamp(0.0, 1.0)
         end
 
         # @api private

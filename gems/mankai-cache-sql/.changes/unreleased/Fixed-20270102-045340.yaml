@@ -1,0 +1,3 @@
+kind: Fixed
+body: Fix two-query race in `Mankai::Cache::SQL::Expiry#estimated_entries`/`#density` that could raise `FloatDomainError` or over-evict live cache entries, and stop holding `@mutex` across SQL queries in `#next_batch`.
+time: 2027-01-02T04:53:40.000000000Z
