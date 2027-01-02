@@ -20,8 +20,7 @@ module RuboCop
         PATTERN
 
         def on_send(node)
-          return unless node.receiver.nil?
-          return if node.arguments.empty?
+          return if node.receiver || node.arguments.empty?
 
           first = node.first_argument
           return unless first.str_type? || first.dstr_type? || runtime_error_arg?(first)

@@ -15,6 +15,8 @@ module Mankai
   #
   # @api public
   # @since 0.1.0
+  # :reek:DataClump
+  # :reek:TooManyMethods { max_methods: 31 }
   class Cache
     # Longer keys are shortened and given a digest suffix, so every store can hold them.
     #
@@ -27,6 +29,140 @@ module Mankai
     # @api public
     # @since 0.1.0
     MIN_MAX_KEY_SIZE = 72
+
+    # Immutable default cache settings.
+    #
+    # @api private
+    # @since 0.2.0
+    Config = Data.define(:namespace, :expires_in, :max_key_size, :clock)
+
+    # Captures options for handling a cache fetch miss without a 9-argument helper call.
+    #
+    # @api private
+    # @since 0.2.0
+    FetchRequest = Data.define(
+      :key, :name, :resolved_version, :race_ttl, :skip_nil, :expires_in, :expires_at, :version
+    ) do
+      # @api private
+      # @since 0.2.0
+      # :reek:NilCheck
+      def skip_value?(value)
+        skip_nil && value.nil?
+      end
+
+      # @api private
+      # @since 0.2.0
+      def write_to(cache, value)
+        cache.write(key, value, expires_in: expires_in, expires_at: expires_at, version: version)
+      end
+    end
+
+    # Pure validation, expiry calculation, and entry usability helpers.
+    #
+    # @api private
+    # @since 0.2.0
+    module Ttl
+      module_function
+
+      # @api private
+      # @since 0.2.0
+      def resolve(now:, expires_in:, expires_at:)
+        duration = validate_numeric(expires_in, name: "expires_in")
+        deadline = validate_expires_at(expires_at)
+        return deadline if deadline
+        return unless duration
+
+        add_duration(now, duration, name: "expires_in")
+      end
+
+      # @api private
+      # @since 0.2.0
+      def add_duration(now, duration, name:)
+        result = now + duration
+        raise ArgumentError, "#{name} produced a non-finite expiry timestamp" unless result.finite?
+
+        result
+      end
+
+      # @api private
+      # @since 0.2.0
+      # :reek:NilCheck
+      def validate_numeric(value, name:, error_class: ArgumentError)
+        return nil if value.nil?
+
+        float = Entry.finite_float(value)
+        return float if float
+
+        raise error_class, "#{name} must be a finite real Numeric or nil, got #{value.inspect}"
+      end
+
+      # @api private
+      # @since 0.2.0
+      # :reek:NilCheck
+      def validate_expires_at(value)
+        return nil if value.nil?
+
+        float = value.is_a?(Time) ? finite_time_float(value) : Entry.finite_float(value)
+        return float if float
+
+        raise ArgumentError, "expires_at must be a finite Time, finite real Numeric, or nil, got #{value.inspect}"
+      end
+
+      # @api private
+      # @since 0.2.0
+      def finite_time_float(time)
+        float = time.to_f
+        float if float.finite?
+      end
+
+      # @api private
+      # @since 0.2.0
+      def validate_increment_amount(amount)
+        return if amount.is_a?(Integer)
+
+        raise ArgumentError, "amount must be an Integer, got #{amount.inspect}"
+      end
+
+      # @api private
+      # @since 0.2.0
+      # :reek:NilCheck
+      def version_for(key, version)
+        resolved = version.nil? ? Key.version(key) : version.to_s
+        resolved unless resolved.nil? || resolved.empty?
+      end
+
+      # @api private
+      # @since 0.2.0
+      def usable?(entry, version, at:)
+        entry ? !entry.expired?(at) && entry.version == version : false
+      end
+
+      # @api private
+      # @since 0.2.0
+      def stale_match?(entry, version, at:)
+        entry ? entry.expired?(at) && entry.version == version : false
+      end
+
+      # @api private
+      # @since 0.2.0
+      def compute_missing(unique_keys, found)
+        unique_keys.each_with_object({}) do |key, computed|
+          computed[key] = yield(key) unless found.key?(key)
+        end
+      end
+
+      # @api private
+      # @since 0.2.0
+      def counter_value(entry, name)
+        return 0 unless entry
+
+        stored = entry.value
+        return stored if stored.is_a?(Integer)
+
+        raise InvalidValueError,
+          "cannot increment non-integer value of class #{stored.class} for key #{name.inspect}"
+      end
+    end
 
     # @api private
     # @since 0.1.0
@@ -54,7 +190,7 @@ module Mankai
 
     # @api public
     # @since 0.1.0
-    attr_reader :store, :namespace, :expires_in, :coder, :max_key_size, :clock, :instrumenter
+    attr_reader :store, :coder, :instrumenter
 
     # @param store [#read, #write, #delete, #update, #clear, #cleanup] where entries are kept
     #   (see Store)
@@ -67,6 +203,7 @@ module Mankai
     #
     # @api public
     # @since 0.1.0
+    # :reek:LongParameterList
     def initialize(
       store: Stores::Memory.new,
       namespace: nil,
@@ -80,15 +217,41 @@ module Mankai
         raise ConfigurationError, "max_key_size must be an Integer of at least #{MIN_MAX_KEY_SIZE}, got " \
           "#{max_key_size.inspect}"
       end
-      validate_numeric!(expires_in, name: "expires_in", error_class: ConfigurationError)
+      Ttl.validate_numeric(expires_in, name: "expires_in", error_class: ConfigurationError)
 
       @store = store
-      @namespace = namespace&.to_s
-      @expires_in = expires_in
       @coder = coder
-      @max_key_size = max_key_size
-      @clock = clock
       @instrumenter = instrumenter
+      @config = Config.new(
+        namespace: namespace&.to_s,
+        expires_in: expires_in,
+        max_key_size: max_key_size,
+        clock: clock
+      )
+    end
+
+    # @api public
+    # @since 0.1.0
+    def namespace
+      @config.namespace
+    end
+
+    # @api public
+    # @since 0.1.0
+    def expires_in
+      @config.expires_in
+    end
+
+    # @api public
+    # @since 0.1.0
+    def max_key_size
+      @config.max_key_size
+    end
+
+    # @api public
+    # @since 0.1.0
+    def clock
+      @config.clock
     end
 
     # @param key [Object] see Key.expand
@@ -102,7 +265,7 @@ module Mankai
       name = key_for(key)
       instrument(:read, key: name) do |payload|
         entry = read_entry(name)
-        payload[:hit] = usable?(entry, version_for(key, version))
+        payload[:hit] = Ttl.usable?(entry, Ttl.version_for(key, version), at: now)
         payload[:hit] ? entry.value : nil
       end
     end
@@ -112,22 +275,11 @@ module Mankai
     # @api public
     # @since 0.1.0
     def read_multi(*keys, version: nil)
-      unique_keys = keys.uniq
-      key_to_name = unique_keys.to_h { |key| [key, key_for(key)] }
+      key_to_name = keys.uniq.to_h { |key| [key, key_for(key)] }
       store_names = key_to_name.values.uniq
       instrument(:read_multi, keys: store_names) do |payload|
-        decoded = decode_multi(store_names)
-        current_time = now
-        found = {}
-        hits = [] if instrumenter.notifications
-        key_to_name.each do |key, name|
-          entry = decoded[name]
-          next unless usable?(entry, version_for(key, version), at: current_time)
-
-          found[key] = entry.value
-          hits << name if hits
-        end
-        payload[:hits] = hits.uniq if hits
+        found, hits = collect_multi_hits(key_to_name, decode_multi(store_names), version)
+        payload[:hits] = hits.uniq if instrumenter.notifications
         found
       end
     end
@@ -142,8 +294,8 @@ module Mankai
     def write(key, value, expires_in: self.expires_in, expires_at: nil, version: nil)
       name = key_for(key)
       instrument(:write, key: name) do
-        expires_at = expiry(expires_in, expires_at)
-        entry = Entry.new(value: value, expires_at: expires_at, version: version_for(key, version))
+        deadline = Ttl.resolve(now: now, expires_in: expires_in, expires_at: expires_at)
+        entry = Entry.new(value: value, expires_at: deadline, version: Ttl.version_for(key, version))
         store.write(name, coder.dump(entry), expires_at: entry.expires_at)
         true
       end
@@ -158,13 +310,13 @@ module Mankai
     # @api public
     # @since 0.1.0
     def write_multi(values, expires_in: self.expires_in, expires_at: nil, version: nil)
-      expires_at = expiry(expires_in, expires_at)
+      deadline = Ttl.resolve(now: now, expires_in: expires_in, expires_at: expires_at)
       entries = values.to_h do |key, value|
-        entry = Entry.new(value: value, expires_at: expires_at, version: version_for(key, version))
+        entry = Entry.new(value: value, expires_at: deadline, version: Ttl.version_for(key, version))
         [key_for(key), coder.dump(entry)]
       end
       instrument(:write_multi, keys: entries.keys) do
-        store.write_multi(entries, expires_at: expires_at)
+        store.write_multi(entries, expires_at: deadline)
         true
       end
     end
@@ -183,6 +335,9 @@ module Mankai
     #
     # @api public
     # @since 0.1.0
+    # :reek:BooleanParameter
+    # :reek:ControlParameter
+    # :reek:LongParameterList
     def fetch(
       key,
       force: false,
@@ -194,20 +349,15 @@ module Mankai
     )
       raise ArgumentError, "fetch needs a block to compute missing values" unless block_given?
 
-      race_ttl = validate_numeric!(race_condition_ttl, name: "race_condition_ttl")
-      add_duration!(race_ttl, name: "race_condition_ttl") unless race_ttl.nil?
-      expiry(expires_in, expires_at)
-      name = key_for(key)
-      resolved_version = version_for(key, version)
-      instrument(:fetch, key: name) do |payload|
-        entry = force ? nil : read_entry(name)
-        payload[:hit] = usable?(entry, resolved_version)
-        if payload[:hit]
-          entry.value
-        else
-          fetch_miss(key, name, entry, resolved_version, race_ttl, skip_nil: skip_nil,
-            expires_in: expires_in, expires_at: expires_at, version: version) { yield(key) }
-        end
+      request = build_fetch_request(
+        key,
+        skip_nil: skip_nil, race_condition_ttl: race_condition_ttl,
+        expires_in: expires_in, expires_at: expires_at, version: version
+      )
+      instrument(:fetch, key: request.name) do |payload|
+        entry = force ? nil : read_entry(request.name)
+        payload[:hit] = Ttl.usable?(entry, request.resolved_version, at: now)
+        payload[:hit] ? entry.value : fetch_miss(request, entry) { yield(key) }
       end
     end
 
@@ -221,14 +371,15 @@ module Mankai
     #
     # @api public
     # @since 0.1.0
-    def fetch_multi(*keys, skip_nil: false, expires_in: self.expires_in, expires_at: nil, version: nil)
+    # :reek:BooleanParameter
+    # :reek:ControlParameter
+    def fetch_multi(*keys, skip_nil: false, expires_in: self.expires_in, expires_at: nil, version: nil, &)
       raise ArgumentError, "fetch_multi needs a block to compute missing values" unless block_given?
 
-      expiry(expires_in, expires_at)
+      Ttl.resolve(now: now, expires_in: expires_in, expires_at: expires_at)
       unique_keys = keys.uniq
       found = read_multi(*unique_keys, version: version)
-      computed = {}
-      unique_keys.each { |key| computed[key] = yield(key) unless found.key?(key) }
+      computed = Ttl.compute_missing(unique_keys, found, &)
       to_write = skip_nil ? computed.compact : computed
       write_multi(to_write, expires_in: expires_in, expires_at: expires_at, version: version) if to_write.any?
       unique_keys.to_h { |key| [key, found.fetch(key) { computed[key] }] }
@@ -239,7 +390,7 @@ module Mankai
     def exist?(key, version: nil)
       name = key_for(key)
       instrument(:exist, key: name) do |payload|
-        payload[:hit] = usable?(read_entry(name), version_for(key, version))
+        payload[:hit] = Ttl.usable?(read_entry(name), Ttl.version_for(key, version), at: now)
       end
     end
 
@@ -275,19 +426,17 @@ module Mankai
     # @api public
     # @since 0.1.0
     def increment(key, amount = 1, expires_in: self.expires_in, version: nil)
-      validate_increment_amount!(amount)
-      expiry(expires_in, nil)
+      Ttl.validate_increment_amount(amount)
+      Ttl.resolve(now: now, expires_in: expires_in, expires_at: nil)
       name = key_for(key)
-      version = version_for(key, version)
+      resolved_version = Ttl.version_for(key, version)
       instrument(:increment, key: name, amount: amount) do
         value = nil
         store.update(name) do |data|
-          entry = data && coder.load(data)
-          entry = nil unless usable?(entry, version)
-          current = counter_value(entry, name)
-          value = current + amount
-          expires_at = entry ? entry.expires_at : expiry(expires_in, nil)
-          [coder.dump(Entry.new(value: value, expires_at: expires_at, version: version)), expires_at]
+          value, encoded, expires_at = next_counter_entry(
+            data, amount: amount, name: name, version: resolved_version, expires_in: expires_in
+          )
+          [encoded, expires_at]
         end
         value
       end
@@ -302,7 +451,7 @@ module Mankai
     # @api public
     # @since 0.1.0
     def decrement(key, amount = 1, expires_in: self.expires_in, version: nil)
-      validate_increment_amount!(amount)
+      Ttl.validate_increment_amount(amount)
       increment(key, -amount, expires_in: expires_in, version: version)
     end
 
@@ -354,13 +503,43 @@ module Mankai
 
     # @api private
     # @since 0.2.0
-    def fetch_miss(key, name, entry, resolved_version, race_ttl, skip_nil:, expires_in:, expires_at:, version:)
-      extended = extend_stale(name, entry, resolved_version, race_ttl)
+    def collect_multi_hits(key_to_name, decoded, version)
+      current_time = now
+      found = {}
+      hits = []
+      key_to_name.each do |key, name|
+        entry = decoded[name]
+        next unless Ttl.usable?(entry, Ttl.version_for(key, version), at: current_time)
+
+        found[key] = entry.value
+        hits << name
+      end
+      [found, hits]
+    end
+
+    # @api private
+    # @since 0.2.0
+    # :reek:LongParameterList
+    def build_fetch_request(key, skip_nil:, race_condition_ttl:, expires_in:, expires_at:, version:)
+      current_time = now
+      race_ttl = Ttl.validate_numeric(race_condition_ttl, name: "race_condition_ttl")
+      Ttl.add_duration(current_time, race_ttl, name: "race_condition_ttl") if race_ttl
+      Ttl.resolve(now: current_time, expires_in: expires_in, expires_at: expires_at)
+      FetchRequest.new(
+        key: key, name: key_for(key), resolved_version: Ttl.version_for(key, version),
+        race_ttl: race_ttl, skip_nil: skip_nil, expires_in: expires_in, expires_at: expires_at, version: version
+      )
+    end
+
+    # @api private
+    # @since 0.2.0
+    def fetch_miss(request, entry)
+      extended_name = extend_stale(request, entry)
       value = yield
-      if skip_nil && value.nil?
-        store.delete(name) if extended
+      if request.skip_value?(value)
+        store.delete(extended_name) if extended_name
       else
-        write(key, value, expires_in: expires_in, expires_at: expires_at, version: version)
+        request.write_to(self, value)
       end
       value
     end
@@ -373,117 +552,32 @@ module Mankai
       store.read_multi(names).transform_values { |data| coder.load(data) }
     end
 
-    # The version as stored: a String, or nil for none. Versions are compared as Strings, so 3
-    # and "3" are the same version.
-    #
-    # @api private
-    # @since 0.1.0
-    def version_for(key, version)
-      version = version.nil? ? Key.version(key) : version.to_s
-      version unless version.nil? || version.empty?
-    end
-
-    # @api private
-    # @since 0.1.0
-    def usable?(entry, version, at: now)
-      !entry.nil? && !entry.expired?(at) && entry.version == version
-    end
-
     # Writes an expired entry back for a little longer, so other callers keep using it while
     # this one computes the new value.
     #
-    # @return [Boolean] whether the stale entry was extended
+    # @return [String, nil] the extended store key name, or nil if not extended
     #
     # @api private
     # @since 0.1.0
-    def extend_stale(name, entry, version, race_condition_ttl)
-      return false unless race_condition_ttl && entry&.expired?(now) && entry.version == version
+    def extend_stale(request, entry)
+      race_ttl = request.race_ttl
+      return nil unless race_ttl && Ttl.stale_match?(entry, request.resolved_version, at: now)
 
-      expires_at = add_duration!(race_condition_ttl, name: "race_condition_ttl")
+      expires_at = Ttl.add_duration(now, race_ttl, name: "race_condition_ttl")
       stale = entry.with(expires_at: expires_at)
-      store.write(name, coder.dump(stale), expires_at: stale.expires_at)
-      true
-    end
-
-    # @return [Float, nil] seconds since the epoch
-    #
-    # @api private
-    # @since 0.1.0
-    def expiry(expires_in, expires_at)
-      duration = validate_numeric!(expires_in, name: "expires_in")
-      deadline = validate_expires_at!(expires_at)
-      return deadline unless deadline.nil?
-      return if duration.nil?
-
-      add_duration!(duration, name: "expires_in")
+      store.write(request.name, coder.dump(stale), expires_at: stale.expires_at)
+      request.name
     end
 
     # @api private
     # @since 0.2.0
-    def add_duration!(duration, name:)
-      result = now + duration
-      raise ArgumentError, "#{name} produced a non-finite expiry timestamp" unless result.finite?
-
-      result
-    end
-
-    # @api private
-    # @since 0.2.0
-    def validate_numeric!(value, name:, error_class: ArgumentError)
-      return nil if value.nil?
-
-      float = finite_float(value)
-      return float unless float.nil?
-
-      raise error_class, "#{name} must be a finite real Numeric or nil, got #{value.inspect}"
-    end
-
-    # @api private
-    # @since 0.2.0
-    def validate_expires_at!(value)
-      return nil if value.nil?
-
-      float = finite_float(value, allow_time: true)
-      return float unless float.nil?
-
-      raise ArgumentError, "expires_at must be a finite Time, finite real Numeric, or nil, got #{value.inspect}"
-    end
-
-    # @api private
-    # @since 0.2.0
-    def finite_float(value, allow_time: false)
-      return unless finite_type?(value, allow_time: allow_time)
-
-      float = value.to_f
-      float if float.is_a?(Float) && float.finite?
-    rescue StandardError
-      nil
-    end
-
-    # @api private
-    # @since 0.2.0
-    def finite_type?(value, allow_time:)
-      return false unless value.respond_to?(:to_f)
-
-      (allow_time && value.is_a?(Time)) || (value.is_a?(Numeric) && value.real?)
-    end
-
-    # @api private
-    # @since 0.2.0
-    def validate_increment_amount!(amount)
-      return if amount.is_a?(Integer)
-
-      raise ArgumentError, "amount must be an Integer, got #{amount.inspect}"
-    end
-
-    # @api private
-    # @since 0.2.0
-    def counter_value(entry, name)
-      return 0 if entry.nil?
-      return entry.value if entry.value.is_a?(Integer)
-
-      raise InvalidValueError,
-        "cannot increment non-integer value of class #{entry.value.class} for key #{name.inspect}"
+    def next_counter_entry(data, amount:, name:, version:, expires_in:)
+      current_time = now
+      entry = data && coder.load(data)
+      entry = nil unless Ttl.usable?(entry, version, at: current_time)
+      value = Ttl.counter_value(entry, name) + amount
+      expires_at = entry ? entry.expires_at : Ttl.resolve(now: current_time, expires_in: expires_in, expires_at: nil)
+      [value, coder.dump(Entry.new(value: value, expires_at: expires_at, version: version)), expires_at]
     end
 
     # @api private

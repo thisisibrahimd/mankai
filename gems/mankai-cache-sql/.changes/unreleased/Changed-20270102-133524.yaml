@@ -1,0 +1,3 @@
+kind: Changed
+body: Refactored internal SQL cache store options, expiry scheduler, diagnostics, and database lookup helpers to eliminate Reek code-smell warnings.
+time: 2027-01-02T13:35:24.075178824Z

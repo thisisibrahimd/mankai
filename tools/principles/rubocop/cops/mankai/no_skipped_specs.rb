@@ -14,7 +14,7 @@ module RuboCop
         RESTRICT_ON_SEND = %i[xit xdescribe xcontext xspecify xexample xfeature].freeze
 
         def on_send(node)
-          return unless node.receiver.nil?
+          return if node.receiver
 
           add_offense(node, message: format(MSG, method: node.method_name))
         end

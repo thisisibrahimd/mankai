@@ -19,7 +19,7 @@ RSpec.describe Mankai::Principles::Checker do
         v1 = Mankai::Principles::Violation.new(id: "check:one", principle: 1, message: "first")
         v2 = Mankai::Principles::Violation.new(id: "check:two", principle: 2, message: "second")
 
-        baseline.write!([v1])
+        baseline.write([v1])
 
         expect(baseline.evaluate([v1])).to be_ok
         expect(baseline.evaluate([v1]).baselined_count).to eq(1)
@@ -32,7 +32,7 @@ RSpec.describe Mankai::Principles::Checker do
         expect(with_stale).not_to be_ok
         expect(with_stale.stale_entries).to eq(["check:one"])
 
-        strict = baseline.evaluate([v1], strict: true)
+        strict = described_class::Evaluation.strict([v1])
         expect(strict).not_to be_ok
         expect(strict.new_violations).to eq([v1])
       end

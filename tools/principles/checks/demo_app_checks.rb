@@ -11,28 +11,37 @@ module Mankai
         def initialize(root)
           @root = Pathname(root)
           @demo = @root / "examples/demo_app"
+          @violations = []
         end
 
         def call
           return [] unless @demo.directory?
 
-          violations = []
-          check_auto_register_false(violations)
-          check_spec_helper_prepare(violations)
-          check_duplicate_js_asset(violations)
-          violations
+          @violations = []
+          check_auto_register_false
+          check_spec_helper_prepare
+          check_duplicate_js_asset
+          @violations
         end
 
         private
 
-        def check_auto_register_false(violations)
+        def record_violation(id:, principle:, message:)
+          @violations << Violation.new(id: id, principle: principle, message: message)
+        end
+
+        def read_demo_file(rel)
+          full_path = (@demo / rel).to_s
+          File.read(full_path) if File.exist?(full_path)
+        end
+
+        def check_auto_register_false
           base_files = [*@demo.glob("app/*.rb"), *@demo.glob("slices/*/*.rb")].sort
           base_files.each do |file|
-            content = file.read
-            next if content.include?("# auto_register: false")
+            next if file.read.include?("# auto_register: false")
 
             rel = file.relative_path_from(@root).to_s
-            violations << Violation.new(
+            record_violation(
               id: "demo_auto_register_false:#{rel}",
               principle: 1,
               message: "#{rel} is a Hanami base class and must include `# auto_register: false` " \
@@ -41,14 +50,12 @@ module Mankai
           end
         end
 
-        def check_spec_helper_prepare(violations)
-          spec_helper = @demo / "spec/spec_helper.rb"
-          return unless spec_helper.exist?
-
-          content = spec_helper.read
+        def check_spec_helper_prepare
+          content = read_demo_file("spec/spec_helper.rb")
+          return unless content
           return if content.include?('require "hanami/prepare"') && !content.include?('require "hanami/boot"')
 
-          violations << Violation.new(
+          record_violation(
             id: "demo_spec_helper_prepare:examples/demo_app/spec/spec_helper.rb",
             principle: 16,
             message: "examples/demo_app/spec/spec_helper.rb must require `hanami/prepare` (not `hanami/boot`) " \
@@ -56,13 +63,13 @@ module Mankai
           )
         end
 
-        def check_duplicate_js_asset(violations)
-          dup_js = @demo / "app/assets/js/mankai-sockets.js"
-          gemfile = @demo / "Gemfile"
-          return unless dup_js.exist?
-          return if gemfile.exist? && gemfile.read.include?("hanami-assets")
+        def check_duplicate_js_asset
+          return unless (@demo / "app/assets/js/mankai-sockets.js").exist?
 
-          violations << Violation.new(
+          gemfile = read_demo_file("Gemfile")
+          return if gemfile&.include?("hanami-assets")
+
+          record_violation(
             id: "demo_unused_js_copy:examples/demo_app/app/assets/js/mankai-sockets.js",
             principle: 18,
             message: "examples/demo_app/app/assets/js/mankai-sockets.js is an unused duplicate while " \

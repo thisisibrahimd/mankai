@@ -5,6 +5,7 @@
 # autoloads the (dependency-free) diagnostic class for when an error needs it.
 module Mankai
   class Cache
+    # SQL store for mankai-cache.
     module SQL
       autoload :Diagnostics, File.expand_path("diagnostics", __dir__)
     end

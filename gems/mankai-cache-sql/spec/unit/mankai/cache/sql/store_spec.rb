@@ -243,11 +243,12 @@ RSpec.describe Mankai::Cache::SQL::Store do
       closer2.join(5)
       expect(closer1.alive?).to be(false)
       expect(closer2.alive?).to be(false)
-      expect(store.instance_variable_get(:@expiring)).to be_nil
+      scheduler = store.instance_variable_get(:@scheduler)
+      expect(scheduler.instance_variable_get(:@state)[:expiring]).to be_nil
 
       # Racing writes after close must not spawn any new background expiry threads.
       3.times { |i| store.write("after#{i}", "v", expires_at: nil) }
-      expect(store.instance_variable_get(:@expiring)).to be_nil
+      expect(scheduler.instance_variable_get(:@state)[:expiring]).to be_nil
       expect(expiry_runs).to eq(1)
     end
 
@@ -256,20 +257,21 @@ RSpec.describe Mankai::Cache::SQL::Store do
 
       store = described_class.new(db: DB, clock: clock, max_age: 60, expiry_batch_size: 4)
       store.write("old", "v", expires_at: nil)
-      # Simulate an inherited parent expiry thread handle and non-zero counter, then close before fork.
+      # Simulate an inherited parent expiry thread handle and non-zero counter before fork.
       parent_thread = Thread.new { nil }.join
-      store.instance_variable_set(:@expiring, parent_thread)
-      store.instance_variable_set(:@writes, 1)
+      scheduler_state = store.instance_variable_get(:@scheduler).instance_variable_get(:@state)
+      scheduler_state[:expiring] = parent_thread
+      scheduler_state[:writes] = 1
       DB.disconnect
 
       reader, writer = IO.pipe
       pid = fork do
         reader.close
         clock.advance(120)
-        # Child must reset parent @writes/@expiring without joining parent_thread, and run its own expiry.
+        # Child must reset parent writes/expiring without joining parent_thread, and run its own expiry.
         store.write("child1", "v", expires_at: nil)
-        after_first_write_pid = store.instance_variable_get(:@pid)
-        after_first_write_count = store.instance_variable_get(:@writes)
+        after_first_write_pid = scheduler_state[:pid]
+        after_first_write_count = scheduler_state[:writes]
         store.write("child2", "v", expires_at: nil)
         store.close
         remaining = DB[:cache_entries].select_map(:key).sort

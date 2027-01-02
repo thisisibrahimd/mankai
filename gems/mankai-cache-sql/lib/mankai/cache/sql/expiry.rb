@@ -20,24 +20,49 @@ module Mankai
       # @api private
       # @since 0.1.0
       class Expiry
+        # Immutable expiry policy limits.
+        #
+        # @api private
+        # @since 0.2.0
+        Limits = Data.define(:max_age, :max_entries, :max_size, :batch_size)
+
         # @api private
         # @since 0.1.0
         SIZE_SAMPLE = 1000
 
         # @api private
         # @since 0.1.0
-        attr_reader :max_age, :max_entries, :max_size, :batch_size
+        def initialize(dataset:, max_age:, max_entries:, max_size:, batch_size:)
+          @dataset = dataset
+          @limits = Limits.new(
+            max_age: max_age, max_entries: max_entries, max_size: max_size, batch_size: batch_size
+          )
+          @cursor = 0
+          @mutex = Mutex.new
+        end
 
         # @api private
         # @since 0.1.0
-        def initialize(dataset:, max_age:, max_entries:, max_size:, batch_size:)
-          @dataset = dataset
-          @max_age = max_age
-          @max_entries = max_entries
-          @max_size = max_size
-          @batch_size = batch_size
-          @cursor = 0
-          @mutex = Mutex.new
+        def max_age
+          @limits.max_age
+        end
+
+        # @api private
+        # @since 0.1.0
+        def max_entries
+          @limits.max_entries
+        end
+
+        # @api private
+        # @since 0.1.0
+        def max_size
+          @limits.max_size
+        end
+
+        # @api private
+        # @since 0.1.0
+        def batch_size
+          @limits.batch_size
         end
 
         # @param now [Time]
@@ -91,6 +116,17 @@ module Mankai
           average ? (average.to_f * entries).to_i : 0
         end
 
+        # @api private
+        # @since 0.2.0
+        def self.compute_density(count, sample_min, sample_max)
+          return 0.0 unless count && sample_min && sample_max && count.positive?
+
+          span = sample_max - sample_min + 1
+          return 0.0 unless span.positive?
+
+          (count.to_f / span).clamp(0.0, 1.0)
+        end
+
         private
 
         # The ids of the next batch_size entries after the cursor, wrapping to the oldest entries
@@ -125,12 +161,7 @@ module Mankai
               Sequel.function(:max, :id).as(:sample_max)
             ]
           )
-          return 0.0 if count.nil? || count <= 0 || sample_min.nil? || sample_max.nil?
-
-          span = sample_max - sample_min + 1
-          return 0.0 unless span.positive?
-
-          (count.to_f / span).clamp(0.0, 1.0)
+          self.class.compute_density(count, sample_min, sample_max)
         end
 
         # @api private

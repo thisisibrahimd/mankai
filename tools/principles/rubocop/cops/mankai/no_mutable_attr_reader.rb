@@ -51,17 +51,13 @@ module RuboCop
 
         def direct_attr_readers(body)
           nodes = body.begin_type? ? body.children : [body]
-          readers = []
+          nodes.flat_map { |child| attr_reader_entries(child) }
+        end
 
-          nodes.each do |child|
-            next unless child.send_type? && child.receiver.nil? && child.method_name == :attr_reader
+        def attr_reader_entries(child)
+          return [] unless child.send_type? && !child.receiver && child.method_name == :attr_reader
 
-            child.arguments.each do |arg|
-              readers << [child, arg, arg.value] if arg.sym_type?
-            end
-          end
-
-          readers
+          child.arguments.filter_map { |arg| [child, arg, arg.value] if arg.sym_type? }
         end
 
         def collect_mutable_ivars(body)

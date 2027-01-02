@@ -1,0 +1,3 @@
+kind: Changed
+body: Refactored internal cache helpers, serializers, file store, key traversal, coder framing, and provider builder to eliminate Reek code-smell warnings.
+time: 2027-01-02T13:35:24.045053444Z
