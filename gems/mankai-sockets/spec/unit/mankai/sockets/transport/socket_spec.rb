@@ -314,4 +314,48 @@ RSpec.describe Mankai::Sockets::Transport::Socket do
     io.close
     peer.close
   end
+
+  it "counts queued @outbound bytes toward max_buffered_bytes before drain_outbound runs" do
+    small = Mankai::Sockets::Limits.new(
+      max_frame_size: 65_536, max_payload_size: 60_000, max_subscriptions: 10,
+      max_buffered_bytes: 304, max_connections_per_identity: 5,
+      hello_timeout: 5, heartbeat_interval: 60
+    )
+    server = open_socket(small)
+
+    server.send_text("a" * 150)
+    server.send_text("b" * 150)
+    expect(handler.closed).to be_empty
+    expect(server.instance_variable_get(:@outbound_bytes)).to eq(304)
+
+    server.send_text("")
+    expect(handler.closed).to eq([4008])
+    expect(server.instance_variable_get(:@outbound_bytes)).to eq(0)
+
+    server.drain_outbound
+    server.flush
+    server.settle(0.0)
+    expect(pump).to be(false)
+    expect(client_events).to eq([:open, [:close, 4008]])
+  ensure
+    peer.close
+  end
+
+  it "skips reading from IO while its handler reports read_paused?" do
+    paused = true
+    pausing_handler = Object.new
+    pausing_handler.define_singleton_method(:read_paused?) { paused }
+    pausing_handler.define_singleton_method(:text_received) { |_data| nil }
+    pausing_handler.define_singleton_method(:socket_closed) { |_code| nil }
+
+    server = described_class.new(io: io, env: env, reactor: reactor, limits: limits)
+    server.start(pausing_handler)
+    peer.write("unread-bytes")
+
+    server.read_ready
+    expect(io.read_nonblock(12, exception: false)).to eq("unread-bytes")
+  ensure
+    io.close
+    peer.close
+  end
 end

@@ -43,12 +43,30 @@ module Mankai
         @last_seen_at = @created_at
         @last_ping_at = @created_at
         @identity = nil
+        @slow_mutex = Mutex.new
+        @closing_slow = false
+      end
+
+      # Minimum byte cost charged per queued inbound/broadcast entry so 0-byte frames cannot
+      # bypass Mailbox backpressure.
+      #
+      # @api private
+      # @since 0.1.1
+      ENTRY_OVERHEAD = 64
+      private_constant :ENTRY_OVERHEAD
+
+      # @return [Boolean]
+      #
+      # @api private
+      # @since 0.1.1
+      def read_paused?
+        @mailbox.paused?
       end
 
       # @api private
       # @since 0.1.0
       def text_received(text)
-        post { handle_text(text) }
+        post(bytes: text.bytesize + ENTRY_OVERHEAD) { handle_text(text) }
       end
 
       # @api private
@@ -60,7 +78,17 @@ module Mankai
       # @api private
       # @since 0.1.0
       def broadcast_received(broadcast)
-        post { deliver(broadcast) }
+        return if closing_slow?
+
+        accepted = @mailbox.post_bounded(
+          bytes: broadcast.payload.bytesize + ENTRY_OVERHEAD,
+          max_bytes: @limits.max_buffered_bytes
+        ) do
+          deliver(broadcast) unless @state == :closed
+        end
+        return if accepted
+
+        close_slow_consumer
       end
 
       # @api private
@@ -79,10 +107,30 @@ module Mankai
 
       # @api private
       # @since 0.1.0
-      def post(&block)
-        @mailbox.post do
+      def post(bytes: 0, &block)
+        @mailbox.post(bytes: bytes) do
           block.call unless @state == :closed
         end
+      end
+
+      # @api private
+      # @since 0.1.1
+      def closing_slow?
+        @slow_mutex.synchronize { @closing_slow }
+      end
+
+      # @api private
+      # @since 0.1.1
+      def close_slow_consumer
+        first = @slow_mutex.synchronize do
+          next false if @closing_slow
+
+          @closing_slow = true
+        end
+        return unless first
+
+        @socket.close(CloseCode::SLOW_CONSUMER)
+        close_requested(CloseCode::SLOW_CONSUMER)
       end
 
       # @api private

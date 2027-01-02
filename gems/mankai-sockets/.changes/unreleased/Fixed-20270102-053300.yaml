@@ -1,0 +1,3 @@
+kind: Fixed
+body: Fix concurrent double-drain race in `Mailbox#drain` and enforce inbound read backpressure and outbound byte limits on `Mailbox` and `Transport::Socket`.
+time: 2027-01-02T05:33:00.000000000Z

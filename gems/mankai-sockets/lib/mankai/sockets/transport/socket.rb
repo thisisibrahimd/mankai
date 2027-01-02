@@ -47,6 +47,7 @@ module Mankai
           @limits = limits
           @buffer = +"".b
           @outbound = []
+          @outbound_bytes = 0
           @mutex = Mutex.new
           @closed = false
           @closing = false
@@ -106,14 +107,14 @@ module Mankai
         # @since 0.1.0
         def drain_outbound
           loop do
-            commands = @mutex.synchronize do
-              break [] if @outbound.empty?
-
-              @outbound.shift(@outbound.size)
+            command = @mutex.synchronize do
+              next_command = @outbound.shift
+              @outbound_bytes -= outbound_bytes_for(next_command) if next_command
+              next_command
             end
-            break if commands.empty?
+            break unless command
 
-            commands.each { |command| apply_outbound(command) }
+            apply_outbound(command)
           end
         end
 
@@ -123,6 +124,8 @@ module Mankai
         # @since 0.1.0
         def read_ready
           drain_outbound
+          return if read_paused?
+
           chunk = @io.read_nonblock(READ_SIZE, exception: false)
           return if chunk == :wait_readable
           return lost if chunk.nil?
@@ -175,6 +178,22 @@ module Mankai
           @mutex.synchronize { !@buffer.empty? || !@outbound.empty? }
         end
 
+        # @return [Boolean]
+        #
+        # @api private
+        # @since 0.1.1
+        def read_paused?
+          @handler.respond_to?(:read_paused?) && @handler.read_paused?
+        end
+
+        # Wakes the reactor to refresh read/write interests after backpressure changes.
+        #
+        # @api private
+        # @since 0.1.1
+        def update_read_interest
+          @reactor.want_write(self) unless closed?
+        end
+
         # @api private
         # @since 0.1.0
         def send_text(json)
@@ -185,7 +204,7 @@ module Mankai
         # @since 0.1.0
         def close(close_code)
           queued = @mutex.synchronize do
-            next false if @closed
+            next false if @closed || @closing
 
             @closing = true
             @outbound << [:close, close_code.reason, close_code.code]
@@ -216,16 +235,54 @@ module Mankai
 
         private
 
+        # Minimum byte cost charged per queued outbound text command (covers WebSocket frame
+        # header overhead and prevents 0-byte frames from bypassing max_buffered_bytes).
+        #
+        # @api private
+        # @since 0.1.1
+        FRAME_OVERHEAD = 2
+        private_constant :FRAME_OVERHEAD
+
+        # @api private
+        # @since 0.1.1
+        def outbound_bytes_for(command)
+          command[0] == :text ? command[1].bytesize + FRAME_OVERHEAD : 0
+        end
+
         # @api private
         # @since 0.1.0
         def enqueue_outbound(*command)
-          queued = @mutex.synchronize do
-            next false if @closed || @closing
-
-            @outbound << command
-            true
-          end
+          bytes = outbound_bytes_for(command)
+          queued, slow = @mutex.synchronize { queue_outbound_command(command, bytes) }
+          notify(CloseCode::SLOW_CONSUMER.code) if slow
           @reactor.want_write(self) if queued
+        end
+
+        # @api private
+        # @since 0.1.1
+        def queue_outbound_command(command, bytes)
+          return [false, false] if @closed || @closing
+          return [true, fail_slow_consumer_outbound] if outbound_overflow?(bytes)
+
+          @outbound << command
+          @outbound_bytes += bytes
+          [true, false]
+        end
+
+        # @api private
+        # @since 0.1.1
+        def outbound_overflow?(bytes)
+          bytes.positive? && @buffer.bytesize + @outbound_bytes + bytes > @limits.max_buffered_bytes
+        end
+
+        # @api private
+        # @since 0.1.1
+        def fail_slow_consumer_outbound
+          @closing = true
+          @outbound.keep_if { |queued_command| queued_command[0] == :start }
+          @outbound_bytes = 0
+          @outbound << [:close, CloseCode::SLOW_CONSUMER.reason, CloseCode::SLOW_CONSUMER.code]
+          true
         end
 
         # @api private
@@ -294,6 +351,7 @@ module Mankai
             @closed = true
             @buffer.clear
             @outbound.clear
+            @outbound_bytes = 0
             true
           end
           return unless should_close

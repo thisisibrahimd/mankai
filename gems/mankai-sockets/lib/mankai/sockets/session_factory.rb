@@ -29,10 +29,17 @@ module Mankai
       # @since 0.1.0
       def call(io, env)
         socket = Transport::Socket.new(io: io, env: env, reactor: @reactor, limits: @limits)
+        refresh_interest = -> { socket.update_read_interest }
+        mailbox = Mailbox.new(
+          executor: @executor,
+          high_water: @limits.max_buffered_bytes,
+          on_high_water: refresh_interest,
+          on_low_water: refresh_interest
+        )
         session = Session.new(
           id: SecureRandom.uuid,
           socket: socket,
-          mailbox: Mailbox.new(executor: @executor),
+          mailbox: mailbox,
           request: Rack::Request.new(env),
           authentication: @authentication,
           channels: @channels,
