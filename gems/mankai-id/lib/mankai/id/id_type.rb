@@ -130,12 +130,11 @@ module Mankai
       private
 
       # @api private
-      # @since 0.2.0
+      # @since 0.1.0
       def head_failure(head)
         return nil if head == "#{prefix}#{delimiter}"
-        return Failure(:wrong_prefix) if !delimiter.empty? && head.end_with?(delimiter)
         return Failure(:wrong_prefix) unless head.start_with?(prefix)
-        return Failure(:wrong_prefix) if head[prefix.length..].match?(/\A[a-z]/)
+        return Failure(:wrong_prefix) if head.getbyte(prefix.bytesize)&.between?(97, 122)
 
         Failure(:wrong_delimiter)
       end
