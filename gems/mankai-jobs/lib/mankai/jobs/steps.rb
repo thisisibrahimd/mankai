@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "dry/monads"
+
 module Mankai
   module Jobs
     # Resumable jobs. Declare a `steps:` keyword on #call to receive a Steps object:
@@ -49,11 +51,7 @@ module Mankai
       class Step
         # @api public
         # @since 0.1.0
-        attr_reader :name
-
-        # @api public
-        # @since 0.1.0
-        attr_accessor :cursor
+        attr_reader :name, :cursor
 
         # @api private
         # @since 0.1.0
@@ -73,8 +71,7 @@ module Mankai
         # @api public
         # @since 0.1.0
         def advance!(value)
-          self.cursor = value
-          steps.record(name, value)
+          set!(value)
           checkpoint!
         end
 
@@ -83,8 +80,16 @@ module Mankai
         # @api public
         # @since 0.1.0
         def set!(value)
-          self.cursor = value
+          @cursor = value
           steps.record(name, value)
+        end
+
+        # Records progress without checking for interruption (alias for {#set!}).
+        #
+        # @api public
+        # @since 0.1.0
+        def cursor=(value)
+          set!(value)
         end
 
         # @api public
@@ -111,6 +116,10 @@ module Mankai
       # Runs the block unless the step already completed. The block receives a Step whose
       # `cursor` is where a previous run stopped (or `start:` the first time).
       #
+      # When the block returns a `Dry::Monads::Result::Failure` (including `snooze`,
+      # `retry_later`, or `discard`), the step is not marked completed and its saved cursor is
+      # preserved so the next run can resume it.
+      #
       # @api public
       # @since 0.1.0
       def step(name, start: nil)
@@ -121,6 +130,8 @@ module Mankai
         cursor = @current == name ? @cursor : start
         record(name, cursor)
         result = yield Step.new(name, cursor, self)
+        return result if result.is_a?(Dry::Monads::Result::Failure)
+
         @completed << name
         @current = nil
         @cursor = nil
