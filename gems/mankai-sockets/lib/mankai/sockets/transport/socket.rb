@@ -51,7 +51,8 @@ module Mankai
           @closed = false
           @closing = false
           @notified = false
-          @draining_since = nil
+          @closing_since = nil
+          @write_shut_down = false
           @driver = WebSocket::Driver.rack(
             self, protocols: [Protocol::SUBPROTOCOL], max_length: limits.max_frame_size
           )
@@ -76,8 +77,11 @@ module Mankai
         # @since 0.1.0
         def write(bytes)
           slow = false
+          already_closed = false
           @mutex.synchronize do
-            if @closing
+            if @closed
+              already_closed = true
+            elsif @closing
               # Only the close frame and control frames follow.
               @buffer << bytes if @buffer.bytesize + bytes.bytesize <= @limits.max_buffered_bytes + CLOSING_HEADROOM
             elsif @buffer.bytesize + bytes.bytesize > @limits.max_buffered_bytes
@@ -87,6 +91,8 @@ module Mankai
               @buffer << bytes
             end
           end
+          return if already_closed
+
           if slow
             @driver.close(CloseCode::SLOW_CONSUMER.reason, CloseCode::SLOW_CONSUMER.code)
             notify(CloseCode::SLOW_CONSUMER.code)
@@ -142,9 +148,10 @@ module Mankai
           lost
         end
 
-        # Advances a closing socket: shuts down the write side once the buffer is flushed, then
-        # closes the IO when CLOSE_TIMEOUT has passed. Called by the reactor after I/O, on write
-        # requests and on every tick.
+        # Advances a closing socket: starts the close deadline as soon as closing begins, shuts
+        # down the write side once the buffer is flushed, and closes the IO once CLOSE_TIMEOUT has
+        # elapsed even if a stalled peer never drains the buffer. Called by the reactor after I/O,
+        # on write requests and on every tick.
         #
         # @param now [Float] monotonic seconds
         #
@@ -152,14 +159,14 @@ module Mankai
         # @since 0.1.0
         def settle(now)
           drain_outbound
-          return if closed? || !closing? || buffered?
+          return if closed? || !closing?
 
-          if @draining_since.nil?
-            @draining_since = now
-            shutdown_write
-          elsif now - @draining_since >= CLOSE_TIMEOUT
-            close_io
-          end
+          @closing_since ||= now
+          return close_io if now - @closing_since >= CLOSE_TIMEOUT
+          return if buffered? || @write_shut_down
+
+          @write_shut_down = true
+          shutdown_write
         end
 
         # @api private
@@ -277,6 +284,9 @@ module Mankai
             next false if @closed
 
             @closed = true
+            @buffer.clear
+            @outbound.clear
+            true
           end
           return unless should_close
 

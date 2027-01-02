@@ -210,6 +210,58 @@ RSpec.describe Mankai::Sockets::Transport::Socket do
     peer.close
   end
 
+  it "closes a stalled slow consumer and clears buffered bytes after CLOSE_TIMEOUT" do
+    small = Mankai::Sockets::Limits.new(
+      max_frame_size: 65_536, max_payload_size: 60_000, max_subscriptions: 10,
+      max_buffered_bytes: 300, max_connections_per_identity: 5,
+      hello_timeout: 5, heartbeat_interval: 60
+    )
+    server = open_socket(small)
+    server.send_text("x" * 200)
+    server.send_text("y" * 400)
+    server.drain_outbound
+    expect(handler.closed).to eq([4008])
+    expect(server).to be_buffered
+
+    # Peer stops reading so the buffer never flushes.
+    server.settle(10.0)
+    server.settle(10.0 + described_class::CLOSE_TIMEOUT - 0.1)
+    expect(server).not_to be_closed
+    expect(io).not_to be_closed
+
+    server.settle(10.0 + described_class::CLOSE_TIMEOUT)
+    expect(server).to be_closed
+    expect(io).to be_closed
+    expect(server).not_to be_buffered
+  ensure
+    peer.close
+  end
+
+  it "caps total close time to CLOSE_TIMEOUT even if a stalled peer drains mid-window" do
+    server = open_socket
+    server.close(Mankai::Sockets::CloseCode::IDLE)
+    server.drain_outbound
+    expect(server).to be_buffered
+
+    server.settle(10.0)
+    expect(server).not_to be_closed
+
+    # Peer reads after 3s, letting buffer flush and write side shut down, then stalls.
+    server.flush
+    server.settle(13.0)
+    expect(server).not_to be_closed
+    expect(pump).to be(false)
+
+    server.settle(10.0 + described_class::CLOSE_TIMEOUT - 0.1)
+    expect(server).not_to be_closed
+
+    server.settle(10.0 + described_class::CLOSE_TIMEOUT)
+    expect(server).to be_closed
+    expect(io).to be_closed
+  ensure
+    peer.close
+  end
+
   it "refuses a slow consumer with 4008 before the handshake completes" do
     small = Mankai::Sockets::Limits.new(
       max_frame_size: 65_536, max_payload_size: 60_000, max_subscriptions: 10,
