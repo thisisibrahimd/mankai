@@ -18,6 +18,11 @@ module Mankai
       class InstallerRegistry
         # @api private
         # @since 0.2.0
+        NOT_FOUND = Object.new.freeze
+        private_constant :NOT_FOUND
+
+        # @api private
+        # @since 0.2.0
         def initialize
           @mutex = Mutex.new
           @entries = {}
@@ -37,8 +42,13 @@ module Mankai
 
         # @api private
         # @since 0.2.0
-        def fetch(key, &block)
-          @mutex.synchronize { @entries.fetch(key, &block) }
+        def fetch(key, default = NOT_FOUND)
+          value = @mutex.synchronize { @entries.fetch(key, NOT_FOUND) }
+          return value unless NOT_FOUND.equal?(value)
+          return yield(key) if block_given?
+          return default unless NOT_FOUND.equal?(default)
+
+          raise KeyError.new("key not found: #{key.inspect}", receiver: self, key: key)
         end
 
         # @api private
