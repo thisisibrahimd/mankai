@@ -284,4 +284,578 @@ RSpec.describe Mankai::Sockets::SQL::Backend do
       app_db&.disconnect
     end
   end
+
+  def build_backend(db: DB, quiet_db: nil, backend_instrumenter: instrumenter, **option_overrides)
+    described_class.new(
+      db: db, table: table, clock: clock, instrumenter: backend_instrumenter,
+      options: Mankai::Sockets::SQL::Options.call({trim: :thread, trim_every: 10_000}.merge(option_overrides)),
+      quiet_db: quiet_db
+    )
+  end
+
+  def capture_quiet_copies
+    copies = []
+    allow(Mankai::Sockets::SQL::Factory).to receive(:quiet_copy).and_wrap_original do |original, *args|
+      copy = original.call(*args)
+      allow(copy).to receive(:disconnect).and_call_original
+      copies << copy
+      copy
+    end
+    copies
+  end
+
+  def expect_delivery(target, body: "recovered")
+    received = []
+    target.subscribe("chat:1", ->(message) { received << JSON.parse(message.payload)["body"] })
+    ticks = observe_ticks(target)
+    target.publish("chat:1", JSON.generate(body: body))
+    wait_ticks(ticks)
+    expect(received).to eq([body])
+  end
+
+  describe "#start failure rollback and retry safety" do
+    it "recovers and delivers broadcasts after Factory.quiet_copy fails on first start" do
+      target = build_backend(silence_polling: true)
+      attempts = 0
+      allow(Mankai::Sockets::SQL::Factory).to receive(:quiet_copy).and_wrap_original do |original, *args|
+        attempts += 1
+        raise Sequel::DatabaseConnectionError, "pool down" if attempts == 1
+
+        original.call(*args)
+      end
+
+      expect { target.start }.to raise_error(Sequel::DatabaseConnectionError, "pool down")
+      expect(target.instance_variable_get(:@pid)).to be_nil
+      expect(target.instance_variable_get(:@listener)).to be_nil
+      expect(target.instance_variable_get(:@quiet_db)).to be_nil
+      expect(target.instance_variable_get(:@trimmer).instance_variable_get(:@thread)).to be_nil
+
+      target.start
+      expect_delivery(target)
+    ensure
+      target&.stop
+    end
+
+    it "rolls back owned quiet_copy and retries cleanly when listener.start fails" do
+      target = build_backend(silence_polling: true)
+      copies = capture_quiet_copies
+      attempts = 0
+      allow(Mankai::Sockets::SQL::Listener).to receive(:new).and_wrap_original do |original, **kwargs|
+        listener = original.call(**kwargs)
+        attempts += 1
+        allow(listener).to receive(:start).and_raise(Sequel::DatabaseError, "max_id failed") if attempts == 1
+        listener
+      end
+
+      expect { target.start }.to raise_error(Sequel::DatabaseError, "max_id failed")
+      expect(copies.size).to eq(1)
+      expect(copies.first).to have_received(:disconnect).once
+      expect(copies.first.pool.size).to eq(0)
+      expect(target.instance_variable_get(:@pid)).to be_nil
+      expect(target.instance_variable_get(:@listener)).to be_nil
+      expect(target.instance_variable_get(:@quiet_db)).to be_nil
+      expect(target.instance_variable_get(:@trimmer).instance_variable_get(:@thread)).to be_nil
+
+      target.start
+      expect(copies.size).to eq(2)
+      expect_delivery(target)
+    ensure
+      target&.stop
+    end
+
+    it "stops the started listener and disconnects owned quiet_copy when trimmer.start fails" do
+      target = build_backend(silence_polling: true)
+      copies = capture_quiet_copies
+      listeners = []
+      allow(Mankai::Sockets::SQL::Listener).to receive(:new).and_wrap_original do |original, **kwargs|
+        listener = original.call(**kwargs)
+        allow(listener).to receive(:stop).and_call_original
+        listeners << listener
+        listener
+      end
+
+      trimmer = target.instance_variable_get(:@trimmer)
+      attempts = 0
+      allow(trimmer).to receive(:start).and_wrap_original do |original, *args|
+        attempts += 1
+        raise ThreadError, "cannot spawn" if attempts == 1
+
+        original.call(*args)
+      end
+
+      expect { target.start }.to raise_error(ThreadError, "cannot spawn")
+      expect(listeners.size).to eq(1)
+      expect(listeners.first).to have_received(:stop)
+      expect(listeners.first.instance_variable_get(:@thread)).to be_nil
+      expect(copies.first).to have_received(:disconnect).once
+      expect(target.instance_variable_get(:@pid)).to be_nil
+      expect(target.instance_variable_get(:@listener)).to be_nil
+      expect(target.instance_variable_get(:@quiet_db)).to be_nil
+
+      target.start
+      expect_delivery(target)
+    ensure
+      target&.stop
+    end
+
+    it "preserves the original startup error and instruments cleanup errors during rollback" do
+      errors = []
+      spy_instrumenter = instance_double(Mankai::Sockets::Instrumenter)
+      allow(spy_instrumenter).to receive(:instrument) do |event, **payload|
+        errors << [event, payload[:exception]]
+      end
+
+      target = build_backend(silence_polling: true, backend_instrumenter: spy_instrumenter)
+      copies = []
+      allow(Mankai::Sockets::SQL::Factory).to receive(:quiet_copy).and_wrap_original do |original, *args|
+        copy = original.call(*args)
+        copies << copy
+        if copies.size == 1
+          allow(copy).to receive(:disconnect).and_wrap_original do |orig_disconnect|
+            orig_disconnect.call
+            raise Sequel::Error, "disconnect boom"
+          end
+        end
+        copy
+      end
+
+      attempts = 0
+      allow(Mankai::Sockets::SQL::Listener).to receive(:new).and_wrap_original do |original, **kwargs|
+        listener = original.call(**kwargs)
+        attempts += 1
+        allow(listener).to receive(:start).and_raise(Sequel::DatabaseError, "original failure") if attempts == 1
+        listener
+      end
+
+      expect { target.start }.to raise_error(Sequel::DatabaseError, "original failure")
+      expect(errors.map(&:first)).to eq([:error])
+      expect(errors.first.last).to be_a(Sequel::Error).and have_attributes(message: "disconnect boom")
+      expect(target.instance_variable_get(:@pid)).to be_nil
+
+      target.start
+      expect_delivery(target)
+    ensure
+      target&.stop
+    end
+
+    it "does not disconnect an injected quiet_db when start fails" do
+      injected_db = Sequel.connect(DATABASE_URL, **CONNECTION_OPTIONS)
+      injected_db.test_connection
+      allow(injected_db).to receive(:disconnect).and_call_original
+      allow(DB).to receive(:disconnect).and_call_original
+
+      target = build_backend(quiet_db: injected_db)
+      attempts = 0
+      allow(Mankai::Sockets::SQL::Listener).to receive(:new).and_wrap_original do |original, **kwargs|
+        listener = original.call(**kwargs)
+        attempts += 1
+        allow(listener).to receive(:start).and_raise(Sequel::DatabaseError, "boom") if attempts == 1
+        listener
+      end
+
+      expect { target.start }.to raise_error(Sequel::DatabaseError, "boom")
+      expect(injected_db).not_to have_received(:disconnect)
+      expect(DB).not_to have_received(:disconnect)
+      expect(target.instance_variable_get(:@quiet_db)).to equal(injected_db)
+      expect(injected_db.test_connection).to be(true)
+
+      target.start
+      expect_delivery(target)
+    ensure
+      target&.stop
+      injected_db&.disconnect
+    end
+
+    it "does not disconnect the shared app database when start fails with silence_polling: false" do
+      allow(DB).to receive(:disconnect).and_call_original
+      target = build_backend(silence_polling: false)
+      attempts = 0
+      allow(Mankai::Sockets::SQL::Listener).to receive(:new).and_wrap_original do |original, **kwargs|
+        listener = original.call(**kwargs)
+        attempts += 1
+        allow(listener).to receive(:start).and_raise(Sequel::DatabaseError, "boom") if attempts == 1
+        listener
+      end
+
+      expect { target.start }.to raise_error(Sequel::DatabaseError, "boom")
+      expect(DB).not_to have_received(:disconnect)
+
+      target.start
+      expect_delivery(target)
+    ensure
+      target&.stop
+    end
+  end
+
+  describe "#start concurrency and lock-free I/O" do
+    it "does not hold @mutex across build_quiet_db" do
+      target = build_backend(silence_polling: true, trim: :inline)
+      entered = Queue.new
+      release = Queue.new
+      noop = ->(_message) {}
+
+      allow(Mankai::Sockets::SQL::Factory).to receive(:quiet_copy).and_wrap_original do |original, *args|
+        target.subscribe("hook:quiet", noop)
+        target.unsubscribe("hook:quiet", noop)
+        entered << :ok
+        release.pop
+        original.call(*args)
+      end
+
+      starter = Thread.new { target.start }
+      expect(entered.pop(timeout: 2)).to eq(:ok)
+
+      done = Queue.new
+      sub_thread = Thread.new do
+        target.subscribe("chat:1", noop)
+        target.unsubscribe("chat:1", noop)
+        done << :ok
+      end
+      expect(done.pop(timeout: 2)).to eq(:ok)
+      sub_thread.join
+
+      release << :go
+      starter.join
+      expect(target.instance_variable_get(:@pid)).to eq(Process.pid)
+    ensure
+      release << :go
+      starter&.join
+      target&.stop
+    end
+
+    it "does not hold @mutex across listener.start" do
+      target = build_backend(quiet_db: DB, trim: :inline)
+      entered = Queue.new
+      release = Queue.new
+      noop = ->(_message) {}
+
+      allow(Mankai::Sockets::SQL::Listener).to receive(:new).and_wrap_original do |original, **kwargs|
+        listener = original.call(**kwargs)
+        allow(listener).to receive(:start).and_wrap_original do |orig_start|
+          target.subscribe("hook:listener", noop)
+          target.unsubscribe("hook:listener", noop)
+          entered << :ok
+          release.pop
+          orig_start.call
+        end
+        listener
+      end
+
+      starter = Thread.new { target.start }
+      expect(entered.pop(timeout: 2)).to eq(:ok)
+
+      done = Queue.new
+      sub_thread = Thread.new do
+        target.subscribe("chat:1", noop)
+        target.unsubscribe("chat:1", noop)
+        done << :ok
+      end
+      expect(done.pop(timeout: 2)).to eq(:ok)
+      sub_thread.join
+
+      release << :go
+      starter.join
+      expect(target.instance_variable_get(:@pid)).to eq(Process.pid)
+    ensure
+      release << :go
+      starter&.join
+      target&.stop
+    end
+
+    it "deduplicates concurrent start calls to a single quiet_copy and listener" do
+      target = build_backend(silence_polling: true)
+      entered = Queue.new
+      release = Queue.new
+      quiet_copies = 0
+      listeners_built = 0
+
+      allow(Mankai::Sockets::SQL::Factory).to receive(:quiet_copy).and_wrap_original do |original, *args|
+        quiet_copies += 1
+        entered << :ok
+        release.pop
+        original.call(*args)
+      end
+      allow(Mankai::Sockets::SQL::Listener).to receive(:new).and_wrap_original do |original, **kwargs|
+        listeners_built += 1
+        original.call(**kwargs)
+      end
+
+      thread_a = Thread.new { target.start }
+      expect(entered.pop(timeout: 2)).to eq(:ok)
+
+      thread_b = Thread.new { target.start }
+      Thread.pass until thread_b.status == "sleep"
+
+      release << :go
+      thread_a.join
+      thread_b.join
+
+      expect(quiet_copies).to eq(1)
+      expect(listeners_built).to eq(1)
+      expect_delivery(target)
+    ensure
+      release << :go
+      thread_a&.join
+      thread_b&.join
+      target&.stop
+    end
+
+    it "wakes a waiting concurrent start to retry after the first start fails" do
+      target = build_backend(silence_polling: true)
+      copies = capture_quiet_copies
+      entered = Queue.new
+      release = Queue.new
+      attempts = 0
+
+      allow(Mankai::Sockets::SQL::Listener).to receive(:new).and_wrap_original do |original, **kwargs|
+        listener = original.call(**kwargs)
+        attempts += 1
+        if attempts == 1
+          allow(listener).to receive(:start) do
+            entered << :ok
+            release.pop
+            raise Sequel::DatabaseError, "transient"
+          end
+        end
+        listener
+      end
+
+      first_error = nil
+      thread_a = Thread.new do
+        target.start
+      rescue Sequel::DatabaseError => exception
+        first_error = exception
+      end
+      expect(entered.pop(timeout: 2)).to eq(:ok)
+
+      thread_b = Thread.new { target.start }
+      Thread.pass until thread_b.status == "sleep"
+
+      release << :go
+      thread_a.join
+      thread_b.join
+
+      expect(first_error).to be_a(Sequel::DatabaseError).and have_attributes(message: "transient")
+      expect(copies.size).to eq(2)
+      expect(copies.first).to have_received(:disconnect).once
+      expect(target.instance_variable_get(:@pid)).to eq(Process.pid)
+      expect_delivery(target)
+    ensure
+      release << :go
+      thread_a&.join
+      thread_b&.join
+      target&.stop
+    end
+
+    it "aborts and rolls back when stop runs while start is in build_quiet_db" do
+      target = build_backend(silence_polling: true)
+      entered = Queue.new
+      release = Queue.new
+      copies = []
+
+      allow(Mankai::Sockets::SQL::Factory).to receive(:quiet_copy).and_wrap_original do |original, *args|
+        copy = original.call(*args)
+        allow(copy).to receive(:disconnect).and_call_original
+        copies << copy
+        entered << :ok
+        release.pop
+        copy
+      end
+      allow(Mankai::Sockets::SQL::Listener).to receive(:new).and_call_original
+
+      starter = Thread.new { target.start }
+      expect(entered.pop(timeout: 2)).to eq(:ok)
+
+      stopped = Queue.new
+      stopper = Thread.new do
+        target.stop
+        stopped << :ok
+      end
+      expect(stopped.pop(timeout: 2)).to eq(:ok)
+      stopper.join
+
+      release << :go
+      starter.join
+
+      expect(copies.first).to have_received(:disconnect).once
+      expect(copies.first.pool.size).to eq(0)
+      expect(Mankai::Sockets::SQL::Listener).not_to have_received(:new)
+      expect(target.instance_variable_get(:@pid)).to be_nil
+      expect(target.instance_variable_get(:@listener)).to be_nil
+      expect(target.instance_variable_get(:@quiet_db)).to be_nil
+    ensure
+      release << :go
+      starter&.join
+      target&.stop
+    end
+
+    it "aborts and rolls back listener and quiet_copy when stop runs during listener.start" do
+      target = build_backend(silence_polling: true)
+      copies = capture_quiet_copies
+      entered = Queue.new
+      release = Queue.new
+      listeners = []
+
+      allow(Mankai::Sockets::SQL::Listener).to receive(:new).and_wrap_original do |original, **kwargs|
+        listener = original.call(**kwargs)
+        listeners << listener
+        allow(listener).to receive(:start).and_wrap_original do |orig_start|
+          orig_start.call
+          entered << :ok
+          release.pop
+        end
+        listener
+      end
+
+      trimmer = target.instance_variable_get(:@trimmer)
+      allow(trimmer).to receive(:start).and_call_original
+
+      starter = Thread.new { target.start }
+      expect(entered.pop(timeout: 2)).to eq(:ok)
+
+      stopped = Queue.new
+      stopper = Thread.new do
+        target.stop
+        stopped << :ok
+      end
+      expect(stopped.pop(timeout: 2)).to eq(:ok)
+      stopper.join
+
+      release << :go
+      starter.join
+
+      expect(listeners.size).to eq(1)
+      expect(listeners.first.instance_variable_get(:@thread)).to be_nil
+      expect(trimmer).not_to have_received(:start)
+      expect(copies.first).to have_received(:disconnect).once
+      expect(copies.first.pool.size).to eq(0)
+      expect(target.instance_variable_get(:@pid)).to be_nil
+      expect(target.instance_variable_get(:@listener)).to be_nil
+      expect(target.instance_variable_get(:@quiet_db)).to be_nil
+    ensure
+      release << :go
+      starter&.join
+      target&.stop
+    end
+
+    it "aborts and tears down listener, trimmer, and quiet_copy when stop runs late during start" do
+      target = build_backend(silence_polling: true)
+      copies = capture_quiet_copies
+      entered = Queue.new
+      release = Queue.new
+      listeners = []
+
+      allow(Mankai::Sockets::SQL::Listener).to receive(:new).and_wrap_original do |original, **kwargs|
+        listener = original.call(**kwargs)
+        listeners << listener
+        original_start = listener.method(:start)
+        allow(listener).to receive(:start) do
+          original_start.call
+        end
+        listener
+      end
+
+      trimmer = target.instance_variable_get(:@trimmer)
+      allow(trimmer).to receive(:start).and_wrap_original do |original|
+        original.call
+        entered << :ok
+        release.pop
+      end
+
+      starter = Thread.new { target.start }
+      expect(entered.pop(timeout: 2)).to eq(:ok)
+
+      stopped = Queue.new
+      stopper = Thread.new do
+        target.stop
+        stopped << :ok
+      end
+      expect(stopped.pop(timeout: 2)).to eq(:ok)
+      stopper.join
+
+      release << :go
+      starter.join
+
+      expect(listeners.size).to eq(1)
+      expect(listeners.first.instance_variable_get(:@thread)).to be_nil
+      expect(trimmer.instance_variable_get(:@thread)).to be_nil
+      expect(copies.first).to have_received(:disconnect).once
+      expect(copies.first.pool.size).to eq(0)
+      expect(target.instance_variable_get(:@pid)).to be_nil
+      expect(target.instance_variable_get(:@listener)).to be_nil
+      expect(target.instance_variable_get(:@quiet_db)).to be_nil
+    ensure
+      release << :go
+      starter&.join
+      target&.stop
+    end
+  end
+
+  describe "#stop pool and process ownership" do
+    it "never disconnects a caller-owned injected quiet_db before start, after start, or on restart" do
+      injected_db = Sequel.connect(DATABASE_URL, **CONNECTION_OPTIONS)
+      injected_db.test_connection
+      size_before = injected_db.pool.size
+      expect(size_before).to be >= 1
+      allow(injected_db).to receive(:disconnect).and_call_original
+
+      target = build_backend(quiet_db: injected_db, trim: :inline)
+      target.stop
+      expect(injected_db).not_to have_received(:disconnect)
+
+      target.start
+      target.stop
+      expect(injected_db).not_to have_received(:disconnect)
+      expect(injected_db.pool.size).to eq(size_before)
+      expect(injected_db.get(1)).to eq(1)
+
+      target.start
+      target.stop
+      expect(injected_db).not_to have_received(:disconnect)
+      expect(target.instance_variable_get(:@quiet_db)).to equal(injected_db)
+    ensure
+      injected_db&.disconnect
+    end
+
+    it "disconnects a backend-owned quiet_copy once and leaves @db connected" do
+      copies = capture_quiet_copies
+      allow(DB).to receive(:disconnect).and_call_original
+
+      target = build_backend(silence_polling: true, trim: :inline)
+      target.start
+      owned_db = copies.first
+      expect(owned_db).not_to equal(DB)
+
+      target.stop
+      expect(owned_db).to have_received(:disconnect).once
+      expect(owned_db.pool.size).to eq(0)
+      expect(DB).not_to have_received(:disconnect)
+      expect(target.instance_variable_get(:@quiet_db)).to be_nil
+
+      target.stop
+      expect(owned_db).to have_received(:disconnect).once
+    end
+
+    it "drops inherited listener and quiet_db without tearing them down when @pid belongs to another process" do
+      copies = capture_quiet_copies
+      target = build_backend(silence_polling: true, trim: :inline)
+      target.start
+
+      listener = target.instance_variable_get(:@listener)
+      owned_db = copies.first
+      allow(listener).to receive(:stop).and_call_original
+
+      target.instance_variable_set(:@pid, Process.pid + 99_999)
+      target.stop
+
+      expect(listener).not_to have_received(:stop)
+      expect(owned_db).not_to have_received(:disconnect)
+      expect(target.instance_variable_get(:@pid)).to be_nil
+      expect(target.instance_variable_get(:@listener)).to be_nil
+      expect(target.instance_variable_get(:@quiet_db)).to be_nil
+    ensure
+      listener&.stop
+      owned_db&.disconnect
+    end
+  end
 end
