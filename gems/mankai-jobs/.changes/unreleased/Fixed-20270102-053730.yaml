@@ -1,0 +1,3 @@
+kind: Fixed
+body: Re-validate envelopes modified by `before_enqueue` callbacks or `enqueue_middleware` and recompute `unique` and `concurrency` locks from the final attributes.
+time: 2027-01-02T05:37:30.000000000Z

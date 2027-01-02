@@ -267,4 +267,207 @@ RSpec.describe Mankai::Jobs::Enqueuer do
       expect(backend.enqueued).to be_empty
     end
   end
+
+  describe "re-validation and lock recomputation after callbacks and middleware" do
+    let(:unique_limited_job) do
+      Class.new(Mankai::Jobs::Job) do
+        config.queue = "default"
+        config.unique = {by: :account_id, queue: true}
+        config.concurrency = {limit: 1, key: :account_id, duration: 60}
+
+        contract do
+          required(:account_id).filled(:integer)
+        end
+
+        def call(**)
+          Success()
+        end
+      end
+    end
+
+    let(:alt_job) do
+      Class.new(Mankai::Jobs::Job) do
+        config.queue = "alt"
+        config.unique = {by: :account_id}
+
+        contract do
+          required(:account_id).filled(:integer)
+        end
+
+        def call(**)
+          Success()
+        end
+      end
+    end
+
+    def build_custom_enqueuer(jobs, middleware: [], queue_prefix: nil, target_backend: backend)
+      reg = Mankai::Jobs::Registry::Map.new(jobs)
+      b = Mankai::Jobs::EnvelopeBuilder.new(registry: reg, clock: clock, queue_prefix: queue_prefix)
+      described_class.new(builder: b, backend: target_backend, middleware: middleware)
+    end
+
+    it "recomputes concurrency and unique locks when before_enqueue or middleware mutates args or queue" do
+      rewriting_job = Class.new(unique_limited_job) do
+        before_enqueue { |env| env.with(args: {"account_id" => 99}) }
+      end
+      rewrite_queue = ->(env) { env.with(queue: "urgent") }
+      custom = build_custom_enqueuer({"jobs.u" => rewriting_job.new}, middleware: [rewrite_queue])
+      baseline = build_custom_enqueuer(
+        {"jobs.u" => unique_limited_job.new},
+        target_backend: Mankai::Jobs::Backends::Memory.new(runner: nil, clock: clock)
+      )
+
+      mutated = custom.call("jobs.u", {account_id: 1}).value!
+      expected = baseline.call("jobs.u", {account_id: 99}, queue: "urgent").value!
+
+      expect(mutated.args).to eq("account_id" => 99)
+      expect(mutated.queue).to eq("urgent")
+      expect(mutated.concurrency).to eq(expected.concurrency)
+      expect(mutated.unique).to eq(expected.unique)
+    end
+
+    it "rejects invalid args, reserved args, unserializable args/metadata, and invalid fields introduced by middleware" do
+      cases = [
+        [->(env) { env.with(args: {"account_id" => "not-an-int"}) }, :invalid_args],
+        [->(env) { env.with(args: {"account_id" => 1, "envelope" => "bad"}) }, :invalid_args],
+        [->(env) { env.with(args: {"account_id" => 1, "raw" => "\xFF".b}) }, :unserializable_args],
+        [->(env) { env.with(metadata: {"bad" => Object.new}) }, :unserializable_args],
+        [->(env) { env.with(job: "jobs.missing") }, :unknown_job],
+        [->(env) { env.with(job: "jobs.u".encode(Encoding::UTF_16BE)) }, :unknown_job],
+        [->(env) { env.with(job: :"jobs.u") }, :unknown_job],
+        [->(env) { env.with(id: "") }, :invalid_options],
+        [->(env) { env.with(queue: "") }, :invalid_options],
+        [->(env) { env.with(queue: "   ") }, :invalid_options],
+        [->(env) { env.with(queue: "\xFF".b) }, :invalid_options],
+        [->(env) { env.with(priority: "urgent") }, :invalid_options],
+        [->(env) { env.with(scheduled_at: "tomorrow") }, :invalid_options],
+        [->(env) { env.with(enqueued_at: nil) }, :invalid_options],
+        [->(env) { env.with(enqueued_at: Object.new) }, :invalid_options],
+        [->(env) { env.with(attempts: -1) }, :invalid_options],
+        [->(env) { env.with(attempts: "0") }, :invalid_options],
+        [->(env) { env.with(unique: "bogus") }, :invalid_options],
+        [->(env) { env.with(concurrency: "bogus") }, :invalid_options],
+        [->(env) { env.with(preserve_finished: "yes") }, :invalid_options]
+      ]
+
+      cases.each do |mw, expected_failure|
+        custom = build_custom_enqueuer({"jobs.u" => unique_limited_job.new}, middleware: [mw])
+        result = custom.call("jobs.u", {account_id: 1})
+        expect(result).to be_failure
+        expect(result.failure.first).to eq(expected_failure)
+      end
+
+      bad_meta_result = build_custom_enqueuer(
+        {"jobs.u" => unique_limited_job.new},
+        middleware: [->(env) { env.with(metadata: {"bad" => Object.new}) }]
+      ).call("jobs.u", {account_id: 1})
+      expect(bad_meta_result.failure.last).to include("metadata.bad")
+      expect(backend.enqueued).to be_empty
+    end
+
+    it "prevents in-place mutation of built metadata, queue, and job from bypassing re-validation" do
+      [
+        ->(env) { env.metadata["bad"] = Object.new; env },
+        ->(env) { env.queue.replace("other"); env },
+        ->(env) { env.job.replace("jobs.missing"); env }
+      ].each do |mutator|
+        custom = build_custom_enqueuer(
+          {"jobs.u" => unique_limited_job.new}, middleware: [mutator], queue_prefix: "staging"
+        )
+        result = custom.call(+"jobs.u", {account_id: 1})
+        expect(result.failure.first).to eq(:callback_error)
+        expect(result.failure.last).to be_a(FrozenError)
+      end
+      expect(backend.enqueued).to be_empty
+    end
+
+    it "recomputes period-scoped unique locks when enqueued_at changes and honors explicit lock overrides" do
+      period_job = Class.new(Mankai::Jobs::Job) do
+        config.unique = {by: :account_id, period: 60}
+        def call(**)
+          Success()
+        end
+      end
+      later = clock.now + 120
+      shift_time = ->(env) { env.with(enqueued_at: later) }
+      clear_lock = ->(env) { env.with(args: {"account_id" => 99}, unique: nil) }
+
+      shifted = build_custom_enqueuer({"jobs.p" => period_job.new}, middleware: [shift_time])
+        .call("jobs.p", {account_id: 1}).value!
+      baseline_clock = FakeClock.new(later)
+      baseline = described_class.new(
+        builder: Mankai::Jobs::EnvelopeBuilder.new(
+          registry: Mankai::Jobs::Registry::Map.new("jobs.p" => period_job.new),
+          clock: baseline_clock
+        ),
+        backend: Mankai::Jobs::Backends::Memory.new(runner: nil, clock: baseline_clock)
+      ).call("jobs.p", {account_id: 1}).value!
+
+      expect(shifted.unique).to eq(baseline.unique)
+
+      cleared = build_custom_enqueuer({"jobs.p" => period_job.new}, middleware: [clear_lock])
+        .call("jobs.p", {account_id: 1}).value!
+      expect(cleared.args).to eq("account_id" => 99)
+      expect(cleared.unique).to be_nil
+    end
+
+    it "re-validates against the new job, recomputes locks, and runs only the new job's after_enqueue" do
+      after_log = []
+      source_job = Class.new(unique_limited_job) do
+        after_enqueue { |env| after_log << [:source, env.job] }
+      end
+      target_job = Class.new(alt_job) do
+        after_enqueue { |env| after_log << [:target, env.job] }
+      end
+      redirect = ->(env) { env.with(job: "jobs.alt") }
+      custom = build_custom_enqueuer(
+        {"jobs.u" => source_job.new, "jobs.alt" => target_job.new},
+        middleware: [redirect]
+      )
+      baseline = build_custom_enqueuer(
+        {"jobs.alt" => target_job.new},
+        target_backend: Mankai::Jobs::Backends::Memory.new(runner: nil, clock: clock)
+      )
+
+      envelope = custom.call("jobs.u", {account_id: 5}).value!
+      expected = baseline.call("jobs.alt", {account_id: 5}).value!
+
+      expect(envelope.job).to eq("jobs.alt")
+      expect(envelope.concurrency).to be_nil
+      expect(envelope.unique).to eq(expected.unique)
+      expect(after_log).to eq([[:target, "jobs.alt"], [:target, "jobs.alt"]])
+    end
+
+    it "applies re-validation and option validation in call_many without enqueuing partial batches" do
+      bad_on_second = ->(env) { env.args["account_id"] == 2 ? env.with(args: {"account_id" => "bad"}) : env }
+      custom = build_custom_enqueuer({"jobs.u" => unique_limited_job.new}, middleware: [bad_on_second])
+
+      expect(custom.call_many([["jobs.u", {account_id: 1}], ["jobs.u", {account_id: 2}]]).failure.first).to eq(:invalid_args)
+      expect(custom.call_many([["jobs.u", {account_id: 1}, "bad"]]).failure.first).to eq(:invalid_options)
+      expect(custom.call_many([["jobs.u", {account_id: 1}, {unknown: 1}]]).failure.first).to eq(:invalid_options)
+      expect(backend.enqueued).to be_empty
+    end
+
+    it "preserves queue_prefix without double-prefixing and rejects prefix-only queues" do
+      add_meta = ->(env) { env.with(metadata: {k: "v"}) }
+      change_queue = ->(env) { env.with(queue: "urgent") }
+      prefix_only = ->(env) { env.with(queue: "staging_") }
+
+      meta_enqueuer = build_custom_enqueuer(
+        {"jobs.u" => unique_limited_job.new}, middleware: [add_meta], queue_prefix: "staging"
+      )
+      queue_enqueuer = build_custom_enqueuer(
+        {"jobs.u" => unique_limited_job.new}, middleware: [change_queue], queue_prefix: "staging"
+      )
+      bad_prefix_enqueuer = build_custom_enqueuer(
+        {"jobs.u" => unique_limited_job.new}, middleware: [prefix_only], queue_prefix: "staging"
+      )
+
+      meta_env = meta_enqueuer.call("jobs.u", {account_id: 1}).value!
+      expect(meta_env.queue).to eq("staging_default")
+      expect(meta_env.metadata).to eq("k" => "v")
+      expect(queue_enqueuer.call("jobs.u", {account_id: 1}).value!.queue).to eq("staging_urgent")
+      expect(bad_prefix_enqueuer.call("jobs.u", {account_id: 1}).failure.first).to eq(:invalid_options)
+    end
+  end
 end
