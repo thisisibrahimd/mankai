@@ -57,7 +57,7 @@ module Mankai
       # @api public
       # @since 0.1.0
       def verify(token)
-        return Failure(:invalid) unless token.is_a?(String)
+        return Failure(:invalid) unless valid_token_string?(token)
 
         payload, signature = token.split(".", 2)
         return Failure(:invalid) unless payload && signature && secure_match?(signature, payload)
@@ -78,6 +78,12 @@ module Mankai
       end
 
       private
+
+      # @api private
+      # @since 0.1.1
+      def valid_token_string?(token)
+        token.is_a?(String) && token.valid_encoding? && token.ascii_only?
+      end
 
       # @api private
       # @since 0.1.0

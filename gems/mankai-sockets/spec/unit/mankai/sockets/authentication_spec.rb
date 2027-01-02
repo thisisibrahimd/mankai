@@ -50,4 +50,15 @@ RSpec.describe Mankai::Sockets::Authentication do
     expect(result.value!.key).to eq("anonymous:abc")
     expect(reported).to be_empty
   end
+
+  it "rejects truthy non-Identity authenticator return values with ConfigurationError and 4401" do
+    bad_auth = ->(_request, _subject) { {user_id: 7} }
+    auth = described_class.new(authenticator: bad_auth, tokens: tokens, allow_anonymous: true)
+    reported = []
+    result = auth.call(request, nil, "session") { |exception| reported << exception }
+
+    expect(result).to eq(Dry::Monads::Failure(Mankai::Sockets::CloseCode::UNAUTHORIZED))
+    expect(reported.first).to be_a(Mankai::Sockets::ConfigurationError)
+    expect(reported.first.message).to include("Mankai::Sockets::Identity")
+  end
 end

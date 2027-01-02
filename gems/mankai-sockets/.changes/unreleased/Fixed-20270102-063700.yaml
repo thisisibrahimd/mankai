@@ -1,0 +1,3 @@
+kind: Fixed
+body: Validate Identity return types in Authentication#call, require non-empty valid Strings in Server#disconnect, guard token encoding in Tokens#verify, and release @mutex across write_nonblock in Transport::Socket#flush
+time: 2027-01-02T06:37:00.000000Z

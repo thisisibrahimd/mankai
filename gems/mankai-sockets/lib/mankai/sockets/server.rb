@@ -42,9 +42,17 @@ module Mankai
       # Publishes a control message; works before the server has started, so a job can disconnect
       # someone without serving sockets itself.
       #
+      # @param identity_key [String] non-empty identity key
+      # @raise [ArgumentError] if `identity_key` is not a non-empty valid String
+      #
       # @api public
       # @since 0.1.0
       def disconnect(identity_key)
+        unless identity_key.is_a?(String) && !identity_key.empty? &&
+               identity_key.encoding.ascii_compatible? && identity_key.valid_encoding?
+          raise ArgumentError, "identity_key must be a non-empty valid String, got #{identity_key.inspect}"
+        end
+
         @backend.publish(Hub::CONTROL_STREAM, JSON.generate(disconnect: identity_key))
       end
 

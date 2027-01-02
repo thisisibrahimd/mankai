@@ -33,6 +33,13 @@ RSpec.describe Mankai::Sockets::Tokens do
     expect(tokens.verify(token)).to eq(Dry::Monads::Failure(:expired))
   end
 
+  it "rejects UTF-16BE, invalid UTF-8, and non-ASCII tokens without raising" do
+    token = tokens.issue("user:42")
+    expect(tokens.verify(token.encode("UTF-16BE"))).to eq(Dry::Monads::Failure(:invalid))
+    expect(tokens.verify("\xFF.sig".dup.force_encoding("UTF-8"))).to eq(Dry::Monads::Failure(:invalid))
+    expect(tokens.verify("héllo.sig")).to eq(Dry::Monads::Failure(:invalid))
+  end
+
   it "requires a secret of at least 32 bytes" do
     expect { described_class.new(secret: "short") }.to raise_error(Mankai::Sockets::ConfigurationError)
   end
