@@ -64,6 +64,116 @@ RSpec.describe Mankai::Sockets::Transport::Reactor do
     expect(ticks.pop).to eq(clock.now)
   ensure
     reactor.stop
-    io.close
+    io.close unless io.closed?
+    writer.close unless writer.closed?
+  end
+
+  it "flushes queued close frames and closes remaining open sockets on stop" do
+    limits = Mankai::Sockets::Limits.new(
+      max_frame_size: 65_536, max_payload_size: 60_000, max_subscriptions: 10,
+      max_buffered_bytes: 1_048_576, max_connections_per_identity: 5,
+      hello_timeout: 5, heartbeat_interval: 60
+    )
+    io, peer = UNIXSocket.pair
+    client_events = []
+    client_io = Class.new do
+      attr_reader :key
+
+      def initialize(sock)
+        @sock = sock
+      end
+
+      def url
+        "ws://example.test/sockets"
+      end
+
+      def write(bytes)
+        if @key
+          @sock.write(bytes)
+        else
+          @key = bytes[/^Sec-WebSocket-Key: (\S+)/i, 1]
+        end
+      rescue IOError, SystemCallError
+        nil
+      end
+    end.new(peer)
+    client = WebSocket::Driver.client(client_io, protocols: ["mankai.sockets.v1"])
+    client.on(:open) { client_events << :open }
+    client.on(:close) { |event| client_events << [:close, event.code] }
+    client.start
+
+    env = Rack::MockRequest.env_for("/sockets", {
+      "HTTP_UPGRADE" => "websocket",
+      "HTTP_CONNECTION" => "Upgrade",
+      "HTTP_SEC_WEBSOCKET_KEY" => client_io.key,
+      "HTTP_SEC_WEBSOCKET_VERSION" => "13",
+      "HTTP_SEC_WEBSOCKET_PROTOCOL" => "mankai.sockets.v1"
+    })
+    socket = Mankai::Sockets::Transport::Socket.new(io: io, env: env, reactor: reactor, limits: limits)
+    socket.start(Class.new { def socket_closed(_code); end }.new)
+
+    # Wait for handshake response and complete client open.
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2
+    until client_events.include?(:open)
+      raise "handshake timed out" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+      data = peer.read_nonblock(4096, exception: false)
+      client.parse(data) if data.is_a?(String)
+    end
+
+    socket.close(Mankai::Sockets::CloseCode::GOING_AWAY)
+    reactor.stop
+
+    expect(socket).to be_closed
+    expect(io).to be_closed
+
+    # Peer must receive the flushed 1001 going away frame.
+    loop do
+      data = peer.read_nonblock(4096, exception: false)
+      break if data.nil? || data == :wait_readable
+
+      client.parse(data)
+    end
+    expect(client_events).to include([:close, 1001])
+  ensure
+    reactor.stop
+    io&.close unless io&.closed?
+    peer&.close unless peer&.closed?
+  end
+
+  it "closes open non-closing monitored sockets on stop even when readable" do
+    io, peer = UNIXSocket.pair
+    peer.write("unread-bytes")
+    fake = Object.new
+    fake.define_singleton_method(:io) { io }
+    fake.define_singleton_method(:drain_outbound) {}
+    fake.define_singleton_method(:read_ready) {}
+    fake.define_singleton_method(:flush) {}
+    fake.define_singleton_method(:buffered?) { false }
+    fake.define_singleton_method(:closed?) { io.closed? }
+    fake.define_singleton_method(:settle) { |_now| }
+
+    reactor.register(fake)
+    reactor.stop
+
+    expect(io).to be_closed
+  ensure
+    io&.close unless io&.closed?
+    peer&.close unless peer&.closed?
+  end
+
+  it "ignores want_write and closes newly registered sockets after stop without raising IOError" do
+    reactor.stop
+
+    io, peer = UNIXSocket.pair
+    fake = Object.new
+    fake.define_singleton_method(:io) { io }
+
+    expect { reactor.want_write(fake) }.not_to raise_error
+    expect { reactor.register(fake) }.not_to raise_error
+    expect(io).to be_closed
+  ensure
+    io&.close unless io&.closed?
+    peer&.close unless peer&.closed?
   end
 end

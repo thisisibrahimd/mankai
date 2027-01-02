@@ -78,7 +78,7 @@ RSpec.describe Mankai::Sockets::Server do
     expect(server.running?).to be(false)
   end
 
-  it "stops a running server cleanly and does not stop parent objects after a fork" do
+  it "stops a running server cleanly and stops only the backend after a fork" do
     executor = instance_double(Mankai::Sockets::Executor, shutdown: nil)
     reactor = instance_double(Mankai::Sockets::Transport::Reactor, stop: nil)
     server.instance_variable_set(:@pid, Process.pid)
@@ -93,7 +93,47 @@ RSpec.describe Mankai::Sockets::Server do
     expect(server.running?).to be(false)
 
     server.instance_variable_set(:@pid, Process.pid + 99_999)
+    server.instance_variable_set(:@sessions, Mankai::Sockets::Sessions.new)
+    server.instance_variable_set(:@executor, executor)
+    server.instance_variable_set(:@reactor, reactor)
     server.stop
+    expect(executor).to have_received(:shutdown).once
+    expect(reactor).to have_received(:stop).once
+    expect(backend.stops).to eq(2)
+    expect(server.running?).to be(false)
+  end
+
+  it "releases @mutex before stopping executor, reactor, and backend so running? never deadlocks" do
+    running_during_shutdown = nil
+    executor = instance_double(Mankai::Sockets::Executor)
+    allow(executor).to receive(:shutdown) { running_during_shutdown = server.running? }
+    reactor = instance_double(Mankai::Sockets::Transport::Reactor, stop: nil)
+    server.instance_variable_set(:@pid, Process.pid)
+    server.instance_variable_set(:@sessions, Mankai::Sockets::Sessions.new)
+    server.instance_variable_set(:@executor, executor)
+    server.instance_variable_set(:@reactor, reactor)
+
+    server.stop
+    expect(running_during_shutdown).to be(false)
+  end
+
+  it "keeps reactor on_tick safe after detach_owned and still stops reactor and backend if executor raises" do
+    captured_on_tick = nil
+    reactor = instance_double(Mankai::Sockets::Transport::Reactor, stop: nil)
+    allow(Mankai::Sockets::Transport::Reactor).to receive(:new) do |on_tick:, **_kwargs|
+      captured_on_tick = on_tick
+      reactor
+    end
+
+    server.adopt(Object.new, {})
+    executor = server.instance_variable_get(:@executor)
+    allow(executor).to receive(:shutdown) do |_timeout|
+      captured_on_tick.call(clock.now)
+      raise "shutdown boom"
+    end
+
+    expect { server.stop }.to raise_error(RuntimeError, "shutdown boom")
+    expect(reactor).to have_received(:stop).once
     expect(backend.stops).to eq(1)
   end
 end

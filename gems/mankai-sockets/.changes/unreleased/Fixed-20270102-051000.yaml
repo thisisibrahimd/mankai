@@ -1,0 +1,3 @@
+kind: Fixed
+body: Flush queued `1001 going away` close frames and force-close remaining monitored/queued sockets in `Mankai::Sockets::Transport::Reactor#stop` (guarding post-stop requests against closed selectors), release `@mutex` before shutting down components in `Mankai::Sockets::Server#stop`, and always stop `@backend` on forked publisher-only children.
+time: 2027-01-02T05:10:00.000000000Z
