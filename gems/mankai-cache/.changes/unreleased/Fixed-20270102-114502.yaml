@@ -1,0 +1,6 @@
+kind: Fixed
+body: >-
+  `Mankai::Cache::ProviderSource#prepare` no longer caches a null `Instrumenter` when
+  `"notifications"` is not yet registered, so a notifications bus registered between `prepare`
+  and `start` is picked up when the provider starts.
+time: 2027-01-02T11:45:02.000000000Z

@@ -7,10 +7,10 @@ DATABASE_URL ?=
 DEMO_DATABASE_URL ?= postgres:///demo_app_test
 RSPEC_ARGS ?=
 
-.PHONY: test/all test/id test/jobs test/jobs-sql test/core test/sql test/cache test/cache-sql test/sockets test/sockets-sql test/sql-all test/js test/principles test/demo test/matrix
+.PHONY: test/all test/id test/jobs test/jobs-sql test/core test/sql test/cache test/cache-sql test/sockets test/sockets-sql test/sql-all test/js test/principles test/hardening test/hardening-sql test/demo test/matrix
 
 ## Run every gem's specs (SQL on SQLite unless DATABASE_URL is set)
-test/all: test/id test/jobs test/jobs-sql test/cache test/cache-sql test/sockets test/sockets-sql test/js test/principles
+test/all: test/id test/jobs test/jobs-sql test/cache test/cache-sql test/sockets test/sockets-sql test/js test/principles test/hardening
 
 ## Run the mankai-id specs
 test/id:
@@ -40,8 +40,8 @@ test/sockets:
 test/sockets-sql:
 	@cd gems/mankai-sockets-sql && DATABASE_URL="$(DATABASE_URL)" $(BUNDLE) exec rspec $(RSPEC_ARGS)
 
-## Run all three SQL gems' specs against DATABASE_URL
-test/sql-all: test/jobs-sql test/cache-sql test/sockets-sql
+## Run all three SQL gems' specs and SQL hardening specs against DATABASE_URL
+test/sql-all: test/jobs-sql test/cache-sql test/sockets-sql test/hardening-sql
 
 ## Alias of test/jobs
 test/core: test/jobs
@@ -56,6 +56,14 @@ test/js:
 ## Run the principles linter unit specs
 test/principles:
 	@$(BUNDLE) exec rspec tools/principles/spec $(RSPEC_ARGS)
+
+## Run the deterministic adversarial, stateful, concurrency, and lifecycle hardening suite
+test/hardening:
+	@DATABASE_URL="$(DATABASE_URL)" $(BUNDLE) exec rspec tools/hardening/spec $(RSPEC_ARGS)
+
+## Run the SQL-backed hardening specs against DATABASE_URL (default: SQLite)
+test/hardening-sql:
+	@DATABASE_URL="$(DATABASE_URL)" $(BUNDLE) exec rspec tools/hardening/spec --tag sql $(RSPEC_ARGS)
 
 ## Run the demo app's specs (needs PostgreSQL at DEMO_DATABASE_URL)
 test/demo:

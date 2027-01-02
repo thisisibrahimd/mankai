@@ -92,7 +92,7 @@ module Mankai
           max_size: nil,
           expiry_batch_size: 100,
           expiry: :thread,
-          clock: -> { Time.now },
+          clock: -> { Time.now.utc },
           logger: nil,
           instrumenter: nil,
           on_error: nil
@@ -274,7 +274,7 @@ module Mankai
         def row(key, data, now)
           {
             key_hash: key_hash(key), key: Sequel.blob(key.b), value: Sequel.blob(data.b),
-            byte_size: key.bytesize + data.bytesize, created_at: now
+            byte_size: key.bytesize + data.bytesize, created_at: utc_time(now)
           }
         end
 
@@ -383,11 +383,20 @@ module Mankai
         # @api private
         # @since 0.2.0
         def coerce_time(now)
-          return @clock.call if now.nil?
-          return now if now.is_a?(Time)
-          return Time.at(now) if finite_numeric?(now)
+          return utc_time(@clock.call) if now.nil?
+          return now.getutc if now.is_a?(Time)
+          return Time.at(now).utc if finite_numeric?(now)
 
           raise ArgumentError, "now must be a Time, finite Numeric, or nil, got #{now.inspect}"
+        end
+
+        # @api private
+        # @since 0.2.0
+        def utc_time(value)
+          return value.getutc if value.is_a?(Time)
+          return value.to_time.getutc if value.respond_to?(:to_time)
+
+          value
         end
 
         # @api private

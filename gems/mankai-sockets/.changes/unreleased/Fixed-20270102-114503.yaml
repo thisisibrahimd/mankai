@@ -1,0 +1,6 @@
+kind: Fixed
+body: >-
+  `Mankai::Sockets::ProviderSource#prepare` no longer caches a null `Instrumenter` when
+  `"notifications"` is not yet registered, and `#start` resets the memoized channel map so
+  retrying after a configuration error uses updated settings cleanly.
+time: 2027-01-02T11:45:03.000000000Z

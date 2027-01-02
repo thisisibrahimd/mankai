@@ -90,12 +90,14 @@ module Mankai
       # @api private
       # @since 0.1.0
       def prepare
-        @instrumenter = build_instrumenter
+        instrumenter = build_instrumenter
+        @instrumenter = instrumenter if instrumenter.notifications
       end
 
       # @api private
       # @since 0.1.0
       def start
+        @server_channels = nil
         validate!
         instrumenter = @instrumenter || build_instrumenter
         tokens = build_tokens

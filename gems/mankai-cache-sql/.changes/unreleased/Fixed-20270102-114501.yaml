@@ -1,0 +1,6 @@
+kind: Fixed
+body: >-
+  `Mankai::Cache::SQL::Store` now normalizes `created_at` writes, default `clock` timestamps, and
+  `cleanup(now)` numeric epoch or `Time` arguments to UTC so expiry comparisons remain accurate
+  across non-UTC host timezones even when `Sequel.database_timezone` is `nil`.
+time: 2027-01-02T11:45:01.000000000Z

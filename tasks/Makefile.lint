@@ -19,7 +19,7 @@ lint/shell:
 
 ## Run Hanakai RuboCop style checks on repo tooling under tools/ and scripts/*.rb
 lint/tools:
-	@$(BUNDLE) exec rubocop --config gems/mankai-id/.rubocop.yml tools/principles scripts/principles-check.rb $(RUBOCOP_ARGS)
+	@$(BUNDLE) exec rubocop --config gems/mankai-id/.rubocop.yml tools/principles tools/hardening scripts/principles-check.rb $(RUBOCOP_ARGS)
 
 ## Run deterministic PRINCIPLES.md checks (set PRINCIPLES_STRICT=1 for full burndown)
 lint/principles:
