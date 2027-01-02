@@ -835,3 +835,347 @@ test("rejects non-object JSON frames, isolates callbacks, and recovers from toke
   assert.doesNotThrow(() => socket.receive({type: "message", id: nullCbSub.id, stream_id: "c:3", data: {}}));
   assert.doesNotThrow(() => socket.receive({type: "rejected", id: nullCbSub.id, reason: "no"}));
 });
+
+test("detaches and reconnects from onOpen failures even when socket.close() never fires onclose", async (t) => {
+  t.mock.method(Math, "random", () => 0);
+
+  class SilentCloseSocket extends FakeSocket {
+    close() {
+      this.readyState = 2;
+    }
+  }
+
+  // Subcase A: async token() rejection + silent close()
+  let asyncTokenAttempt = 0;
+  const asyncTokenConsumer = createConsumer("ws://example.test/sockets", {
+    WebSocket: SilentCloseSocket,
+    reconnect: {minDelay: 0, maxDelay: 0},
+    token: async () => {
+      asyncTokenAttempt += 1;
+      if (asyncTokenAttempt === 1) throw new Error("token down");
+      return "recovered-token";
+    },
+  });
+  t.after(() => asyncTokenConsumer.close());
+
+  const beforeAsync = FakeSocket.instances.length;
+  asyncTokenConsumer.connect();
+  const s1 = FakeSocket.instances.at(-1);
+  s1.open();
+  await flush();
+  await flush();
+  assert.equal(FakeSocket.instances.length, beforeAsync + 2);
+  const s2 = FakeSocket.instances.at(-1);
+  s2.open();
+  await flush();
+  assert.deepEqual(s2.frames("hello"), [{type: "hello", token: "recovered-token"}]);
+
+  // Late async onclose from detached s1 must be ignored without disrupting s2
+  s1.onclose({code: 1006});
+  await flush();
+  assert.equal(FakeSocket.instances.length, beforeAsync + 2);
+
+  // Subcase B: synchronous token() throw + silent close()
+  let syncTokenAttempt = 0;
+  const syncTokenConsumer = createConsumer("ws://example.test/sockets", {
+    WebSocket: SilentCloseSocket,
+    reconnect: {minDelay: 0, maxDelay: 0},
+    token: () => {
+      syncTokenAttempt += 1;
+      if (syncTokenAttempt === 1) throw "non-error-throw";
+      return "sync-recovered";
+    },
+  });
+  t.after(() => syncTokenConsumer.close());
+
+  const beforeSync = FakeSocket.instances.length;
+  syncTokenConsumer.connect();
+  FakeSocket.instances.at(-1).open();
+  await flush();
+  await flush();
+  assert.equal(FakeSocket.instances.length, beforeSync + 2);
+  const syncNext = FakeSocket.instances.at(-1);
+  syncNext.open();
+  await flush();
+  assert.deepEqual(syncNext.frames("hello"), [{type: "hello", token: "sync-recovered"}]);
+
+  // Subcase C: send(hello) throws synchronously + silent close()
+  let failHelloSend = true;
+  class FailHelloSilentCloseSocket extends SilentCloseSocket {
+    send(data) {
+      if (failHelloSend && JSON.parse(data).type === "hello") {
+        failHelloSend = false;
+        throw new Error("hello send boom");
+      }
+      super.send(data);
+    }
+  }
+  const sendThrowConsumer = createConsumer("ws://example.test/sockets", {
+    WebSocket: FailHelloSilentCloseSocket,
+    reconnect: {minDelay: 0, maxDelay: 0},
+  });
+  t.after(() => sendThrowConsumer.close());
+
+  const beforeSendThrow = FakeSocket.instances.length;
+  sendThrowConsumer.connect();
+  FakeSocket.instances.at(-1).open();
+  await flush();
+  await flush();
+  assert.equal(FakeSocket.instances.length, beforeSendThrow + 2);
+  const sendNext = FakeSocket.instances.at(-1);
+  sendNext.open();
+  await flush();
+  assert.deepEqual(sendNext.frames("hello"), [{type: "hello"}]);
+
+  // Subcase D: send(hello) returns false (socket closed during async token) + silent close()
+  let firstOpen = true;
+  let resolveToken;
+  const unsentHelloConsumer = createConsumer("ws://example.test/sockets", {
+    WebSocket: SilentCloseSocket,
+    reconnect: {minDelay: 0, maxDelay: 0},
+    token: () => {
+      if (firstOpen) {
+        firstOpen = false;
+        return new Promise((resolve) => {
+          resolveToken = resolve;
+        });
+      }
+      return "after-closing";
+    },
+  });
+  t.after(() => unsentHelloConsumer.close());
+
+  const beforeUnsent = FakeSocket.instances.length;
+  unsentHelloConsumer.connect();
+  const closingSocket = FakeSocket.instances.at(-1);
+  closingSocket.open();
+  closingSocket.readyState = 2;
+  resolveToken("stale-token");
+  await flush();
+  await flush();
+  assert.equal(FakeSocket.instances.length, beforeUnsent + 2);
+  const unsentNext = FakeSocket.instances.at(-1);
+  unsentNext.open();
+  await flush();
+  assert.deepEqual(unsentNext.frames("hello"), [{type: "hello", token: "after-closing"}]);
+
+  // Subcase E: manual connect() is not wedged after silent-close onOpen failure even with long backoff
+  let manualAttempt = 0;
+  const manualConsumer = createConsumer("ws://example.test/sockets", {
+    WebSocket: SilentCloseSocket,
+    reconnect: {minDelay: 60_000, maxDelay: 60_000},
+    token: async () => {
+      manualAttempt += 1;
+      if (manualAttempt === 1) throw new Error("token down");
+      return "manual-token";
+    },
+  });
+  t.after(() => manualConsumer.close());
+
+  const beforeManual = FakeSocket.instances.length;
+  manualConsumer.connect();
+  FakeSocket.instances.at(-1).open();
+  await flush();
+  manualConsumer.connect();
+  assert.equal(FakeSocket.instances.length, beforeManual + 2);
+  const manualNext = FakeSocket.instances.at(-1);
+  manualNext.open();
+  await flush();
+  assert.deepEqual(manualNext.frames("hello"), [{type: "hello", token: "manual-token"}]);
+});
+
+test("survives dynamic url() throwing non-object values during connect and reconnect", async (t) => {
+  t.mock.method(Math, "random", () => 0);
+
+  // Subcase A: initial connect() with url() throwing null logs fallback and leaks no timer
+  const {entries: initEntries, logger: initLogger} = createLogger();
+  const beforeInit = FakeSocket.instances.length;
+  const initConsumer = createConsumer(() => { throw null; }, {
+    WebSocket: FakeSocket,
+    logger: initLogger,
+    reconnect: {minDelay: 0, maxDelay: 0},
+  });
+  t.after(() => initConsumer.close());
+
+  assert.doesNotThrow(() => initConsumer.connect());
+  assert.ok(initEntries.some(([level, msg]) => level === "error" && msg.includes("invalid socket url")));
+  await flush();
+  await flush();
+  assert.equal(FakeSocket.instances.length, beforeInit);
+
+  // Subcase B: url() throwing null inside automatic reconnect timer recovers on next retry
+  let urlCalls = 0;
+  const {entries, logger} = createLogger();
+  const consumer = createConsumer(() => {
+    urlCalls += 1;
+    if (urlCalls === 2) throw null;
+    return "ws://example.test/sockets";
+  }, {
+    WebSocket: FakeSocket,
+    logger,
+    reconnect: {minDelay: 0, maxDelay: 0},
+  });
+  t.after(() => consumer.close());
+
+  const before = FakeSocket.instances.length;
+  consumer.connect();
+  assert.equal(FakeSocket.instances.length, before + 1);
+  const first = FakeSocket.instances.at(-1);
+  first.open();
+  await flush();
+  first.close(3000);
+
+  // First reconnect attempt throws null inside url(), logs fallback, and reschedules
+  await flush();
+  assert.equal(urlCalls, 2);
+  assert.equal(FakeSocket.instances.length, before + 1);
+  assert.ok(entries.some(([level, msg]) => level === "error" && msg.includes("invalid socket url")));
+
+  // Second reconnect attempt succeeds cleanly
+  await flush();
+  assert.equal(urlCalls, 3);
+  assert.equal(FakeSocket.instances.length, before + 2);
+});
+
+test("preserves automatic reconnection when manual connect() fails during a pending reconnect timer", async (t) => {
+  t.mock.method(Math, "random", () => 0);
+
+  // Subcase A: new SocketImpl throws during manual connect() while reconnectTimer is pending
+  let ctorCalls = 0;
+  class FailSecondCtorSocket extends FakeSocket {
+    constructor(url, protocol) {
+      ctorCalls += 1;
+      if (ctorCalls === 2) throw new Error("manual connect fail");
+      super(url, protocol);
+    }
+  }
+
+  const beforeCtor = FakeSocket.instances.length;
+  const consumer = createConsumer("ws://example.test/sockets", {
+    WebSocket: FailSecondCtorSocket,
+    reconnect: {minDelay: 0, maxDelay: 0},
+  });
+  t.after(() => consumer.close());
+
+  consumer.connect();
+  assert.equal(FakeSocket.instances.length, beforeCtor + 1);
+  const first = FakeSocket.instances.at(-1);
+  first.open();
+  await flush();
+  first.close(1006); // schedules pending reconnectTimer
+
+  // Manual connect() cancels pending timer, throws synchronously, and restores reconnect loop
+  assert.doesNotThrow(() => consumer.connect());
+  assert.equal(ctorCalls, 2);
+  assert.equal(FakeSocket.instances.length, beforeCtor + 1);
+
+  await flush();
+  assert.equal(ctorCalls, 3);
+  assert.equal(FakeSocket.instances.length, beforeCtor + 2);
+
+  // Subcase B: url() throws during manual connect() while reconnectTimer is pending
+  let urlCalls = 0;
+  const beforeUrl = FakeSocket.instances.length;
+  const urlConsumer = createConsumer(() => {
+    urlCalls += 1;
+    if (urlCalls === 2) throw new Error("temporary url error");
+    return "ws://example.test/sockets";
+  }, {
+    WebSocket: FakeSocket,
+    reconnect: {minDelay: 0, maxDelay: 0},
+  });
+  t.after(() => urlConsumer.close());
+
+  urlConsumer.connect();
+  const urlFirst = FakeSocket.instances.at(-1);
+  urlFirst.open();
+  await flush();
+  urlFirst.close(1006);
+
+  assert.doesNotThrow(() => urlConsumer.connect());
+  assert.equal(urlCalls, 2);
+  assert.equal(FakeSocket.instances.length, beforeUrl + 1);
+
+  await flush();
+  assert.equal(urlCalls, 3);
+  assert.equal(FakeSocket.instances.length, beforeUrl + 2);
+});
+
+test("handles non-string poison objects in error, rejected, and unknown frame types without throwing or stranding promises", async (t) => {
+  const {entries, logger} = createLogger();
+  const {consumer, socket} = connectedConsumer({logger});
+  t.after(() => consumer.close());
+  await flush();
+  socket.receive({type: "welcome"});
+
+  const poison = {toString: null, valueOf: null};
+
+  // Error frame with non-string poison reason rejects perform() cleanly without stranding pending
+  const sub1 = consumer.subscriptions.create({channel: "chat"});
+  const errorRefs = await trackPendingRefs(async () => {
+    const promise = sub1.perform("speak", {body: "hi"});
+    const {ref} = socket.frames("action").at(-1);
+    assert.doesNotThrow(() => socket.receive({type: "error", ref, reason: poison}));
+    await assert.rejects(promise, /^Error: error$/);
+  });
+  assert.deepEqual(errorRefs, []);
+
+  // Rejected frame with non-string poison reason rejects perform(), clears pending, and invokes rejected callback
+  const rejectedReasons = [];
+  const sub2 = consumer.subscriptions.create({channel: "chat"}, {
+    rejected: (reason) => rejectedReasons.push(reason),
+  });
+  const rejectedRefs = await trackPendingRefs(async () => {
+    const promise = sub2.perform("speak", {body: "hi"});
+    assert.doesNotThrow(() => socket.receive({type: "rejected", id: sub2.id, reason: poison}));
+    await assert.rejects(promise, /^Error: rejected$/);
+  });
+  assert.deepEqual(rejectedRefs, []);
+  assert.deepEqual(rejectedReasons, [poison]);
+
+  // Unknown frame with non-string poison type logs safely without throwing
+  assert.doesNotThrow(() => socket.receive({type: poison}));
+  assert.ok(entries.some(([level, msg]) => level === "warn" && msg.includes("unknown frame type object")));
+});
+
+test("halts stale welcome subscribe loop when send triggers reentrant close, reconnect, and welcome", async (t) => {
+  const sockets = [];
+  let consumer;
+  class ReentrantWelcomeSocket extends FakeSocket {
+    constructor(url, protocol) {
+      super(url, protocol);
+      sockets.push(this);
+    }
+
+    send(data) {
+      super.send(data);
+      const parsed = JSON.parse(data);
+      if (this === sockets[0] && parsed.type === "subscribe" && parsed.channel === "c1") {
+        this.onclose({code: 1006});
+        consumer.connect();
+        sockets[1].readyState = 1;
+        sockets[1].receive({type: "welcome"});
+      }
+    }
+  }
+
+  consumer = createConsumer("ws://example.test/sockets", {
+    WebSocket: ReentrantWelcomeSocket,
+    reconnect: {minDelay: 50, maxDelay: 50},
+  });
+  t.after(() => consumer.close());
+
+  consumer.subscriptions.create({channel: "c1"});
+  consumer.subscriptions.create({channel: "c2"});
+  consumer.subscriptions.create({channel: "c3"});
+
+  consumer.connect();
+  sockets[0].readyState = 1;
+  sockets[0].receive({type: "welcome"});
+
+  assert.equal(sockets.length, 2);
+  assert.deepEqual(
+    sockets[1].frames("subscribe").map((frame) => frame.channel),
+    ["c1", "c2", "c3"],
+  );
+});

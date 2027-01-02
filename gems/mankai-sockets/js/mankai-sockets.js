@@ -24,6 +24,10 @@ function delayFor(attempt, minDelay, maxDelay) {
   return Math.random() * ceiling;
 }
 
+function errorMessage(reason, fallback) {
+  return typeof reason === "string" && reason.length > 0 ? reason : fallback;
+}
+
 export function createConsumer(url, options = {}) {
   const opts = options || {};
   const reconnect = {minDelay: 500, maxDelay: 30_000, ...(opts.reconnect || {})};
@@ -85,12 +89,14 @@ export function createConsumer(url, options = {}) {
   }
 
   function settlePending(reason) {
+    const message = errorMessage(reason, "error");
     const entries = Array.from(pending.values());
     pending.clear();
-    for (const {reject} of entries) reject(new Error(reason));
+    for (const {reject} of entries) reject(new Error(message));
   }
 
   function settlePendingFor(subscriptionId, reason) {
+    const message = errorMessage(reason, "error");
     const entries = [];
     for (const [ref, entry] of pending) {
       if (entry.subscriptionId === subscriptionId) {
@@ -98,14 +104,14 @@ export function createConsumer(url, options = {}) {
         entries.push(entry);
       }
     }
-    for (const {reject} of entries) reject(new Error(reason));
+    for (const {reject} of entries) reject(new Error(message));
   }
 
   function rejectSubscription(subscription, reason) {
     const index = subscriptions.indexOf(subscription);
     if (index !== -1) subscriptions.splice(index, 1);
     subscription.active = false;
-    settlePendingFor(subscription.id, reason || "rejected");
+    settlePendingFor(subscription.id, errorMessage(reason, "rejected"));
     invokeCallback(subscription.callbacks.rejected, "rejected", reason);
   }
 
@@ -122,13 +128,13 @@ export function createConsumer(url, options = {}) {
     }, wait);
   }
 
-  function handle(frame) {
+  function handle(current, frame) {
     switch (frame.type) {
       case "welcome":
         welcomeReceived = true;
         attempts = 0;
         for (const subscription of subscriptions.slice()) {
-          if (stopped || !welcomeReceived) break;
+          if (stopped || !welcomeReceived || socket !== current) break;
           if (!subscriptions.includes(subscription)) continue;
           sendSubscribe(subscription);
         }
@@ -164,7 +170,7 @@ export function createConsumer(url, options = {}) {
         const entry = pending.get(frame.ref);
         if (entry) {
           pending.delete(frame.ref);
-          entry.reject(new Error(frame.reason || "error"));
+          entry.reject(new Error(errorMessage(frame.reason, "error")));
         }
         break;
       }
@@ -177,8 +183,10 @@ export function createConsumer(url, options = {}) {
         break;
       case "pong":
         break;
-      default:
-        log("warn", `unknown frame type ${String(frame.type)}`);
+      default: {
+        const type = typeof frame.type === "string" ? frame.type : typeof frame.type;
+        log("warn", `unknown frame type ${type}`);
+      }
     }
   }
 
@@ -221,35 +229,45 @@ export function createConsumer(url, options = {}) {
     } catch (error) {
       if (socket !== current || stopped) return;
       log("warn", "could not get a token");
-      const closed = safeClose(current);
-      if (!closed && socket === current) onClose(current, {code: 1006});
+      safeClose(current);
+      if (socket === current) onClose(current, {code: 1006});
       return;
     }
     if (socket !== current || stopped) return;
     const frame = {type: "hello"};
     if (token) frame.token = token;
+    let sent = false;
     try {
-      send(frame);
+      sent = send(frame);
     } catch (error) {
       if (socket !== current || stopped) return;
       log("warn", "could not send hello");
-      const closed = safeClose(current);
-      if (!closed && socket === current) onClose(current, {code: 1006});
+      safeClose(current);
+      if (socket === current) onClose(current, {code: 1006});
+      return;
+    }
+    if (!sent && socket === current && !stopped) {
+      log("warn", "could not send hello");
+      safeClose(current);
+      if (socket === current) onClose(current, {code: 1006});
     }
   }
 
   function connect() {
     if (stopped || connecting || socket) return;
     if (!SocketImpl) throw new Error("no WebSocket implementation available; pass {WebSocket: Impl}");
+    const hadReconnectTimer = reconnectTimer !== null;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
     let address;
     try {
       address = buildUrl(url);
     } catch (error) {
-      log("error", error.message);
+      log("error", error && typeof error.message === "string" ? error.message : "invalid socket url");
+      if (hadReconnectTimer && !stopped && !connecting && !socket) scheduleReconnect();
       return;
     }
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
+    if (stopped || connecting || socket) return;
     connecting = true;
     log("debug", `connecting to ${address}`);
     let current;
@@ -259,6 +277,7 @@ export function createConsumer(url, options = {}) {
       connecting = false;
       socket = null;
       log("error", "could not open socket");
+      if (hadReconnectTimer && !stopped && !connecting && !socket) scheduleReconnect();
       return;
     }
     socket = current;
@@ -277,7 +296,7 @@ export function createConsumer(url, options = {}) {
         log("warn", "invalid frame received");
         return;
       }
-      handle(frame);
+      handle(current, frame);
     };
     current.onclose = (event) => onClose(current, event);
     current.onerror = () => {
