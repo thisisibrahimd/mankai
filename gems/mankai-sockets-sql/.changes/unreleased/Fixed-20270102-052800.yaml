@@ -1,0 +1,3 @@
+kind: Fixed
+body: Fix `SQL::Listener` watermark stalling on quiet workers, regression after table trimming, unbounded index scans, uninterruptible stop sleep, and batch replay on poison-pill delivery errors.
+time: 2027-01-02T05:28:00.000000000Z

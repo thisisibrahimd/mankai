@@ -49,45 +49,119 @@ module Mankai
           @instrumenter = instrumenter
           @late_commit_window = late_commit_window
           @monotonic = monotonic
+          @mutex = Mutex.new
+          @cv = ConditionVariable.new
+          @pid = Process.pid
           reset(0)
           @thread = nil
+          @starting = false
           @stopping = false
         end
 
         # @api private
         # @since 0.1.0
         def start
-          return if @thread
+          claimed = false
+          @mutex.synchronize do
+            reset_if_forked
+            @cv.wait(@mutex) while @starting || (@stopping && @thread)
+            return if @thread
 
-          reset(max_id)
-          @stopping = false
-          @thread = Thread.new { run }
+            @starting = true
+            @stopping = false
+            claimed = true
+          end
+
+          initial_mark = max_id
+          @mutex.synchronize do
+            return if @stopping
+
+            reset(initial_mark)
+            @thread = Thread.new { run }
+          end
+        ensure
+          if claimed
+            @mutex.synchronize do
+              @starting = false
+              @cv.broadcast
+            end
+          end
         end
 
         # @api private
         # @since 0.1.0
         def stop
-          @stopping = true
-          @thread&.join
-          @thread = nil
+          thread = @mutex.synchronize do
+            reset_if_forked
+            loop do
+              @stopping = true
+              @cv.broadcast
+              break unless @starting
+
+              @cv.wait(@mutex)
+            end
+            @thread
+          end
+          thread.join if thread && thread != Thread.current
         end
 
         private
 
         # @api private
+        # @since 0.1.1
+        def reset_if_forked
+          pid = Process.pid
+          return if @pid == pid
+
+          @cv = ConditionVariable.new
+          @thread = nil
+          @starting = false
+          @stopping = false
+          @pid = pid
+        end
+
+        # @api private
+        # @since 0.1.1
+        def stopping?
+          @mutex.synchronize { @stopping }
+        end
+
+        # @api private
+        # @since 0.1.1
+        def wait_interval(seconds)
+          return if seconds <= 0
+
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + seconds
+          @mutex.synchronize do
+            until @stopping
+              remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+              break if remaining <= 0
+
+              @cv.wait(@mutex, remaining)
+            end
+          end
+        end
+
+        # @api private
         # @since 0.1.0
         def run
           backoff = INITIAL_BACKOFF
-          until @stopping
+          until stopping?
             begin
               tick
               backoff = INITIAL_BACKOFF
             rescue StandardError => exception
               @instrumenter.instrument(:error, exception: exception)
-              sleep backoff
+              wait_interval(backoff)
               backoff = [backoff * 2, MAX_BACKOFF].min
+              next
             end
-            sleep @polling_interval
+            wait_interval(@polling_interval)
+          end
+        ensure
+          @mutex.synchronize do
+            @thread = nil if @thread.equal?(Thread.current)
+            @cv.broadcast
           end
         end
 
@@ -113,7 +187,7 @@ module Mankai
         # @since 0.1.0
         def tick
           now = @monotonic.call
-          mark = max_id
+          mark = [@mark, max_id].max
           watched = @hashes.call
           @watched_from = watched.to_h { |hash| [hash, @watched_from.fetch(hash, @mark)] }
           remember(now, mark)
@@ -121,7 +195,7 @@ module Mankai
           if watched.empty?
             @last_id = [@last_id, mark].max
           else
-            poll(watched, floor)
+            poll(watched, floor, mark)
           end
           @delivered.delete_if { |id| id <= floor }
           @mark = mark
@@ -151,35 +225,91 @@ module Mankai
           @db[@table].get(Sequel.function(:max, :id)).to_i
         end
 
-        # @api private
-        # @since 0.1.0
-        # Reads the ids above the floor first, through the [stream_hash, id] index, and fetches
-        # payloads only for rows not delivered yet, at most batch_size of them.
+        # Reads the ids above the floor in bounded pages through the [stream_hash, id] index, and
+        # fetches payloads only for rows not delivered yet, at most batch_size of them.
         #
         # @api private
         # @since 0.1.0
-        def poll(hashes, floor)
-          seen = @db[@table].where(Sequel[:id] > floor).where(stream_hash: hashes).order(:id)
-            .select_map([:id, :stream_hash])
-          fresh = seen.filter_map do |id, hash|
-            id if !@delivered.include?(id) && id > @watched_from.fetch(hash, 0)
-          end
-          batch = fresh.first(@batch_size)
-          unless batch.empty?
-            @db[@table].where(id: batch).order(:id).all.each { |row| verify_and_deliver(row, hashes) }
-            @delivered.merge(batch)
-          end
-          advance(seen, fresh[batch.size])
+        def poll(hashes, floor, mark)
+          fresh, first_unfetched, stopped = fetch_fresh_ids(hashes, floor)
+          return if stopped
+
+          deliver_batch(fresh, hashes) unless fresh.empty?
+          advance(mark, first_unfetched)
         end
 
-        # Moves @last_id past every row seen, or up to the first row left for the next poll.
+        # @api private
+        # @since 0.1.1
+        def fetch_fresh_ids(hashes, floor)
+          fresh = []
+          first_unfetched = nil
+          cursor = floor
+          page_limit = @batch_size + 1
+
+          loop do
+            return [fresh, first_unfetched, true] if stopping?
+
+            page = @db[@table]
+              .where(Sequel[:id] > cursor)
+              .where(stream_hash: hashes)
+              .order(:id)
+              .limit(page_limit)
+              .select_map([:id, :stream_hash])
+            break if page.empty?
+
+            first_unfetched = collect_fresh_ids(page, fresh)
+            break if first_unfetched || page.size < page_limit
+
+            if fresh.size >= @batch_size
+              first_unfetched = page.last[0] + 1
+              break
+            end
+
+            cursor = page.last[0]
+          end
+
+          [fresh, first_unfetched, false]
+        end
+
+        # @api private
+        # @since 0.1.1
+        def collect_fresh_ids(page, fresh)
+          page.each do |id, hash|
+            next if @delivered.include?(id) || id <= @watched_from.fetch(hash, 0)
+
+            return id if fresh.size >= @batch_size
+
+            fresh << id
+          end
+          nil
+        end
+
+        # @api private
+        # @since 0.1.1
+        def deliver_batch(batch, hashes)
+          rows = @db[@table].where(id: batch).order(:id).all
+          rows.each do |row|
+            @delivered.add(row[:id])
+            deliver_row(row, hashes)
+          end
+          @delivered.merge(batch)
+        end
+
+        # @api private
+        # @since 0.1.1
+        def deliver_row(row, hashes)
+          verify_and_deliver(row, hashes)
+        rescue StandardError => exception
+          @instrumenter.instrument(:error, exception: exception)
+        end
+
+        # Moves @last_id up to the first row left for the next poll, or to mark when caught up.
         #
         # @api private
         # @since 0.1.0
-        def advance(seen, first_unfetched)
-          return if seen.empty?
-
-          @last_id = [@last_id, first_unfetched ? first_unfetched - 1 : seen.last[0]].max
+        def advance(mark, first_unfetched)
+          target = first_unfetched ? [mark, first_unfetched - 1].min : mark
+          @last_id = [@last_id, target].max
         end
 
         # A truncated digest can collide: only deliver when the stored stream name is one of the
