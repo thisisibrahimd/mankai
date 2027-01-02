@@ -1,0 +1,3 @@
+kind: Fixed
+body: Fix permanent FD and buffer memory leak in `Mankai::Sockets::Transport::Socket#settle` by enforcing `CLOSE_TIMEOUT` as soon as a socket enters closing state even while outbound bytes remain buffered, and clearing buffers on `close_io`.
+time: 2027-01-02T04:56:15.000000000Z
