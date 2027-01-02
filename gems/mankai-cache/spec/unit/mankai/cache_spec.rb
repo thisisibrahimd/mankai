@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require "bigdecimal"
+require "date"
+
 RSpec.describe Mankai::Cache do
   subject(:cache) { described_class.new(store: store, clock: clock) }
 
@@ -315,6 +318,164 @@ RSpec.describe Mankai::Cache do
       expect(events.first[:exception]).to be_a(RuntimeError)
       expect(events.first[:time]).to be_a(Integer)
       expect(events.first[:hit]).to be(false)
+    end
+  end
+
+  describe "expiry and version edge cases" do
+    let(:invalid_durations) do
+      [
+        Float::NAN,
+        Float::INFINITY,
+        -Float::INFINITY,
+        BigDecimal("NaN"),
+        BigDecimal("Infinity"),
+        Complex(1, 0),
+        Complex(0, 1),
+        10**400,
+        false,
+        true,
+        "10"
+      ]
+    end
+
+    it "expires entries written with expires_at: Time.at(0) and Time.at(-100)" do
+      cache.write("epoch", 1, expires_at: Time.at(0))
+      cache.write("pre_epoch", 2, expires_at: Time.at(-100))
+      expect(cache.read("epoch")).to be_nil
+      expect(cache.exist?("epoch")).to be(false)
+      expect(cache.read("pre_epoch")).to be_nil
+      expect(cache.exist?("pre_epoch")).to be(false)
+
+      cache.write_multi({"m_epoch" => 1, "m_past" => 2}, expires_at: Time.at(0))
+      expect(cache.read_multi("m_epoch", "m_past")).to eq({})
+    end
+
+    it "transitions epoch 0 and pre-1970 entries from live to expired across FakeClock" do
+      pre_epoch_clock = FakeClock.new(Time.at(-200))
+      pre_epoch_cache = described_class.new(store: store, clock: pre_epoch_clock)
+
+      pre_epoch_cache.write("pre", 1, expires_at: Time.at(-100))
+      pre_epoch_cache.write("epoch", 2, expires_at: Time.at(0))
+      expect(pre_epoch_cache.read("pre")).to eq(1)
+      expect(pre_epoch_cache.read("epoch")).to eq(2)
+
+      pre_epoch_clock.advance(100)
+      expect(pre_epoch_cache.read("pre")).to be_nil
+      expect(pre_epoch_cache.read("epoch")).to eq(2)
+      expect(pre_epoch_cache.exist?("epoch")).to be(true)
+
+      pre_epoch_clock.advance(100)
+      expect(pre_epoch_cache.read("epoch")).to be_nil
+      expect(pre_epoch_cache.exist?("epoch")).to be(false)
+    end
+
+    it "honors explicit nil expiry and expires_at: Time.at(0) overriding default expires_in" do
+      cache.write("plain", 1, expires_in: nil, expires_at: nil)
+      clock.advance(10**9)
+      expect(cache.read("plain")).to eq(1)
+      expect(cache.coder.load(store.read("plain")).expires_at).to be_nil
+
+      default_cache = described_class.new(store: store, clock: clock, expires_in: 60)
+      default_cache.write("forever", 1, expires_in: nil)
+      default_cache.write("epoch", 2, expires_at: Time.at(0))
+      expect(default_cache.read("epoch")).to be_nil
+
+      clock.advance(120)
+      expect(default_cache.read("forever")).to eq(1)
+    end
+
+    it "accepts finite numeric durations and epoch timestamps" do
+      [0, -1, 1.5, Rational(1, 2), BigDecimal("1.5")].each_with_index do |duration, index|
+        expect(cache.write("dur_#{index}", index, expires_in: duration)).to be(true)
+      end
+
+      expect(cache.read("dur_0")).to be_nil
+      expect(cache.read("dur_1")).to be_nil
+      expect(cache.read("dur_2")).to eq(2)
+      expect(cache.read("dur_3")).to eq(3)
+      expect(cache.read("dur_4")).to eq(4)
+
+      expect(cache.write("at_num", 1, expires_at: clock.now.to_f + 5)).to be(true)
+      expect(cache.read("at_num")).to eq(1)
+    end
+
+    it "rejects invalid expires_in across write, write_multi, fetch, fetch_multi, increment, and decrement" do
+      cache.write("existing", 1)
+      cache.write("counter", 5)
+
+      invalid_durations.each do |bad|
+        expect { cache.write("k", 1, expires_in: bad) }.to raise_error(ArgumentError, /expires_in/)
+        expect(cache.exist?("k")).to be(false)
+        expect { cache.write("k", 1, expires_in: bad, expires_at: clock.now + 10) }
+          .to raise_error(ArgumentError, /expires_in/)
+        expect { cache.write_multi({"k" => 1}, expires_in: bad) }.to raise_error(ArgumentError, /expires_in/)
+        expect { cache.fetch("k", expires_in: bad) { 1 } }.to raise_error(ArgumentError, /expires_in/)
+        expect { cache.fetch("existing", expires_in: bad) { 2 } }.to raise_error(ArgumentError, /expires_in/)
+        expect { cache.fetch_multi("k", expires_in: bad) { 1 } }.to raise_error(ArgumentError, /expires_in/)
+        expect { cache.fetch_multi("existing", expires_in: bad) { 2 } }.to raise_error(ArgumentError, /expires_in/)
+        expect { cache.increment("n", expires_in: bad) }.to raise_error(ArgumentError, /expires_in/)
+        expect { cache.increment("counter", expires_in: bad) }.to raise_error(ArgumentError, /expires_in/)
+        expect { cache.decrement("n", expires_in: bad) }.to raise_error(ArgumentError, /expires_in/)
+      end
+    end
+
+    it "rejects invalid expires_at across write, write_multi, fetch, and fetch_multi" do
+      cache.write("existing", 1)
+      invalid_times = invalid_durations + [Time.at(10**400), Date.today]
+
+      invalid_times.each do |bad|
+        expect { cache.write("k", 1, expires_at: bad) }.to raise_error(ArgumentError, /expires_at/)
+        expect(cache.exist?("k")).to be(false)
+        expect { cache.write_multi({"k" => 1}, expires_at: bad) }.to raise_error(ArgumentError, /expires_at/)
+        expect { cache.fetch("k", expires_at: bad) { 1 } }.to raise_error(ArgumentError, /expires_at/)
+        expect { cache.fetch("existing", expires_at: bad) { 2 } }.to raise_error(ArgumentError, /expires_at/)
+        expect { cache.fetch_multi("k", expires_at: bad) { 1 } }.to raise_error(ArgumentError, /expires_at/)
+        expect { cache.fetch_multi("existing", expires_at: bad) { 2 } }.to raise_error(ArgumentError, /expires_at/)
+      end
+    end
+
+    it "rejects Float::MAX overflow when added to a huge clock timestamp" do
+      huge_clock = -> { 1e308 }
+      huge_cache = described_class.new(store: store, clock: huge_clock)
+
+      expect { huge_cache.write("a", 1, expires_in: Float::MAX) }
+        .to raise_error(ArgumentError, /non-finite expiry/)
+
+      huge_cache.write("stale", "old", expires_at: 1e307)
+      expect { huge_cache.fetch("stale", race_condition_ttl: Float::MAX) { "new" } }
+        .to raise_error(ArgumentError, /non-finite expiry/)
+    end
+
+    it "rejects invalid race_condition_ttl on hits, misses, and expired entries without resurrecting stale entries" do
+      cache.write("live", "fresh", expires_in: 60)
+      cache.write("stale", "old", expires_in: 10)
+      clock.advance(11)
+
+      [Float::NAN, Float::INFINITY, -Float::INFINITY, Complex(1, 0), 1i, false, "5"].each do |bad|
+        expect { cache.fetch("live", race_condition_ttl: bad) { "new" } }
+          .to raise_error(ArgumentError, /race_condition_ttl/)
+        expect { cache.fetch("missing", race_condition_ttl: bad) { "new" } }
+          .to raise_error(ArgumentError, /race_condition_ttl/)
+        expect { cache.fetch("stale", race_condition_ttl: bad) { "new" } }
+          .to raise_error(ArgumentError, /race_condition_ttl/)
+        expect(cache.read("stale")).to be_nil
+      end
+    end
+
+    it "raises ConfigurationError when initialized with an invalid default expires_in" do
+      invalid_durations.each do |bad|
+        expect { described_class.new(store: store, expires_in: bad) }
+          .to raise_error(Mankai::Cache::ConfigurationError, /expires_in/)
+      end
+    end
+
+    it "raises SerializationError for oversized explicit version and cache_version" do
+      expect { cache.write("a", 1, version: "v" * 65_536) }
+        .to raise_error(Mankai::Cache::SerializationError, /65535/)
+
+      oversized = Struct.new(:cache_key, :cache_version).new("books/1", "é" * 32_768)
+      expect { cache.write(oversized, "card") }
+        .to raise_error(Mankai::Cache::SerializationError, /65535/)
     end
   end
 end

@@ -89,14 +89,18 @@ module Mankai
           return unless supports_cleanup?
 
           now = Time.now.to_f
-          cache_store.write("old", "1", expires_at: now - 1)
-          cache_store.write("new", "2", expires_at: now + 60)
-          cache_store.write("forever", "3", expires_at: nil)
+          entries = {
+            "old" => ["1", now - 1],
+            "new" => ["2", now + 60],
+            "forever" => ["3", nil],
+            "epoch" => ["4", 0.0],
+            "pre_epoch" => ["5", -100.0]
+          }
+          entries.each { |key, (value, expires_at)| cache_store.write(key, value, expires_at: expires_at) }
           cache_store.cleanup(now)
 
-          assert_nil cache_store.read("old")
-          assert_equal "2", cache_store.read("new")
-          assert_equal "3", cache_store.read("forever")
+          %w[old epoch pre_epoch].each { |key| assert_nil cache_store.read(key) }
+          {"new" => "2", "forever" => "3"}.each { |key, value| assert_equal value, cache_store.read(key) }
         end
       end
     end

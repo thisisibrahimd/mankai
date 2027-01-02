@@ -64,6 +64,7 @@ module Mankai
         # @api public
         # @since 0.1.0
         def write(key, data, expires_at:)
+          expires_at = encode_expiry(expires_at)
           @monitor.synchronize do
             put(key, data, expires_at)
             prune if @bytes > size
@@ -146,6 +147,28 @@ module Mankai
         # @since 0.1.0
         def cost(key, data)
           key.bytesize + data.bytesize + ENTRY_OVERHEAD
+        end
+
+        # @api private
+        # @since 0.2.0
+        def encode_expiry(expires_at)
+          return nil if expires_at.nil?
+
+          float = finite_float(expires_at)
+          return float unless float.nil?
+
+          raise ArgumentError, "expires_at must be a finite real Numeric or nil, got #{expires_at.inspect}"
+        end
+
+        # @api private
+        # @since 0.2.0
+        def finite_float(value)
+          return unless value.is_a?(Numeric) && value.real? && value.respond_to?(:to_f)
+
+          float = value.to_f
+          float if float.is_a?(Float) && float.finite?
+        rescue StandardError
+          nil
         end
       end
     end

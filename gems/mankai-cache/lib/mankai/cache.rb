@@ -80,6 +80,7 @@ module Mankai
         raise ConfigurationError, "max_key_size must be an Integer of at least #{MIN_MAX_KEY_SIZE}, got " \
           "#{max_key_size.inspect}"
       end
+      validate_numeric!(expires_in, name: "expires_in", error_class: ConfigurationError)
 
       @store = store
       @namespace = namespace&.to_s
@@ -129,7 +130,7 @@ module Mankai
     end
 
     # @param expires_in [Numeric, nil] seconds until the entry expires
-    # @param expires_at [Time, nil] when the entry expires (instead of expires_in)
+    # @param expires_at [Time, Numeric, nil] when the entry expires (instead of expires_in)
     # @param version [String, nil] see #read
     # @return [true]
     #
@@ -146,6 +147,9 @@ module Mankai
     end
 
     # @param values [Hash{Object => Object}]
+    # @param expires_in [Numeric, nil] seconds until the entries expire
+    # @param expires_at [Time, Numeric, nil] when the entries expire (instead of expires_in)
+    # @param version [String, nil] see #read
     # @return [true]
     #
     # @api public
@@ -177,6 +181,9 @@ module Mankai
     def fetch(key, force: false, skip_nil: false, race_condition_ttl: nil, **write_options)
       raise ArgumentError, "fetch needs a block to compute missing values" unless block_given?
 
+      race_ttl = validate_numeric!(race_condition_ttl, name: "race_condition_ttl")
+      add_duration!(race_ttl, name: "race_condition_ttl") unless race_ttl.nil?
+      validate_write_expiry_options!(write_options)
       name = key_for(key)
       version = version_for(key, write_options[:version])
       instrument(:fetch, key: name) do |payload|
@@ -185,7 +192,7 @@ module Mankai
         if payload[:hit]
           entry.value
         else
-          extend_stale(name, entry, version, race_condition_ttl)
+          extend_stale(name, entry, version, race_ttl)
           value = yield(key)
           write(key, value, **write_options) unless skip_nil && value.nil?
           value
@@ -202,6 +209,7 @@ module Mankai
     def fetch_multi(*keys, skip_nil: false, **write_options)
       raise ArgumentError, "fetch_multi needs a block to compute missing values" unless block_given?
 
+      validate_write_expiry_options!(write_options)
       found = read_multi(*keys, version: write_options[:version])
       computed = (keys - found.keys).to_h { |key| [key, yield(key)] }
       to_write = skip_nil ? computed.compact : computed
@@ -247,6 +255,7 @@ module Mankai
     # @api public
     # @since 0.1.0
     def increment(key, amount = 1, expires_in: self.expires_in, version: nil)
+      expiry(expires_in, nil)
       name = key_for(key)
       version = version_for(key, version)
       instrument(:increment, key: name, amount: amount) do
@@ -340,7 +349,8 @@ module Mankai
     def extend_stale(name, entry, version, race_condition_ttl)
       return unless race_condition_ttl && entry&.expired?(now) && entry.version == version
 
-      stale = entry.with(expires_at: now + race_condition_ttl)
+      expires_at = add_duration!(race_condition_ttl, name: "race_condition_ttl")
+      stale = entry.with(expires_at: expires_at)
       store.write(name, coder.dump(stale), expires_at: stale.expires_at)
     end
 
@@ -349,10 +359,68 @@ module Mankai
     # @api private
     # @since 0.1.0
     def expiry(expires_in, expires_at)
-      return expires_at.to_f if expires_at
-      return unless expires_in
+      duration = validate_numeric!(expires_in, name: "expires_in")
+      deadline = validate_expires_at!(expires_at)
+      return deadline unless deadline.nil?
+      return if duration.nil?
 
-      now + expires_in.to_f
+      add_duration!(duration, name: "expires_in")
+    end
+
+    # @api private
+    # @since 0.2.0
+    def add_duration!(duration, name:)
+      result = now + duration
+      raise ArgumentError, "#{name} produced a non-finite expiry timestamp" unless result.finite?
+
+      result
+    end
+
+    # @api private
+    # @since 0.2.0
+    def validate_numeric!(value, name:, error_class: ArgumentError)
+      return nil if value.nil?
+
+      float = finite_float(value)
+      return float unless float.nil?
+
+      raise error_class, "#{name} must be a finite real Numeric or nil, got #{value.inspect}"
+    end
+
+    # @api private
+    # @since 0.2.0
+    def validate_expires_at!(value)
+      return nil if value.nil?
+
+      float = finite_float(value, allow_time: true)
+      return float unless float.nil?
+
+      raise ArgumentError, "expires_at must be a finite Time, finite real Numeric, or nil, got #{value.inspect}"
+    end
+
+    # @api private
+    # @since 0.2.0
+    def finite_float(value, allow_time: false)
+      return unless finite_type?(value, allow_time: allow_time)
+
+      float = value.to_f
+      float if float.is_a?(Float) && float.finite?
+    rescue StandardError
+      nil
+    end
+
+    # @api private
+    # @since 0.2.0
+    def finite_type?(value, allow_time:)
+      return false unless value.respond_to?(:to_f)
+
+      (allow_time && value.is_a?(Time)) || (value.is_a?(Numeric) && value.real?)
+    end
+
+    # @api private
+    # @since 0.2.0
+    def validate_write_expiry_options!(options)
+      expiry(options.fetch(:expires_in, expires_in), options[:expires_at])
     end
 
     # @api private
