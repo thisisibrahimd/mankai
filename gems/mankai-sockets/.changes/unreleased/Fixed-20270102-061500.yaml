@@ -1,0 +1,3 @@
+kind: Fixed
+body: Fix `Mankai::Sockets::Session` teardown when a channel disappears during disconnect, prevent `tick` from sending pings during `:awaiting_hello`, and stop `unsubscribe` from swallowing `KeyError` or skipping `:unsubscribe` instrumentation.
+time: 2027-01-02T06:15:00.000000000Z
