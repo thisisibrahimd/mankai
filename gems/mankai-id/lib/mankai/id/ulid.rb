@@ -89,6 +89,8 @@ module Mankai
         # @param random [#bytes, #rand, nil] the source of the 80 random bits (default:
         #   SecureRandom)
         # @return [String] a 26-character lowercase ULID
+        # @raise [ArgumentError] when `time` is not a `Time` or `random` is invalid or returns
+        #   out-of-range values
         # @raise [Mankai::ID::OverflowError] when the random part overflows within one
         #   millisecond, or the time does not fit in 48 bits
         #
@@ -98,7 +100,7 @@ module Mankai
           if time.nil? && random.nil?
             monotonic_generate
           else
-            encode((timestamp_ms(time || Time.now) << RANDOM_BITS) | random_value(random))
+            encode((timestamp_ms(time.nil? ? Time.now : time) << RANDOM_BITS) | random_value(random))
           end
         end
 
@@ -264,6 +266,10 @@ module Mankai
         # @api private
         # @since 0.1.0
         def timestamp_ms(time)
+          unless time.is_a?(Time)
+            raise ArgumentError, "time must be a Time, got #{time.inspect}"
+          end
+
           milliseconds = (time.to_r * 1000).floor
           unless milliseconds >= 0 && milliseconds <= MAX_TIMESTAMP
             raise OverflowError, "#{time.inspect} does not fit in #{TIME_BITS} bits of milliseconds"
@@ -275,18 +281,45 @@ module Mankai
         # @api private
         # @since 0.1.0
         def random_value(random)
-          bytes =
-            if random.nil?
-              SecureRandom.bytes(RANDOM_BYTES)
-            elsif random.respond_to?(:bytes)
-              random.bytes(RANDOM_BYTES)
-            elsif random.respond_to?(:rand)
-              return random.rand(1 << RANDOM_BITS)
-            else
-              raise ArgumentError, "random must respond to #bytes or #rand, got #{random.inspect}"
-            end
+          if random.nil?
+            decode_random_bytes(SecureRandom.bytes(RANDOM_BYTES))
+          elsif accepts_one_argument?(random, :bytes)
+            decode_random_bytes(random.bytes(RANDOM_BYTES))
+          elsif accepts_one_argument?(random, :rand)
+            validate_random_integer(random.rand(1 << RANDOM_BITS))
+          else
+            raise ArgumentError, "random must respond to #bytes or #rand, got #{random.inspect}"
+          end
+        end
 
-          bytes.each_byte.reduce(0) { |value, byte| (value << 8) | byte }
+        # @api private
+        # @since 0.2.0
+        def accepts_one_argument?(object, method_name)
+          return false unless object.respond_to?(method_name)
+
+          arity = object.method(method_name).arity
+          arity == 1 || arity.negative?
+        end
+
+        # @api private
+        # @since 0.2.0
+        def decode_random_bytes(bytes)
+          unless bytes.is_a?(String) && bytes.bytesize == RANDOM_BYTES
+            raise ArgumentError, "random#bytes must return a #{RANDOM_BYTES}-byte String, got #{bytes.inspect}"
+          end
+
+          high, low = bytes.unpack("Q>n")
+          (high << 16) | low
+        end
+
+        # @api private
+        # @since 0.2.0
+        def validate_random_integer(value)
+          unless value.is_a?(Integer) && value >= 0 && value <= MAX_RANDOM
+            raise ArgumentError, "random#rand must return an Integer in 0..#{MAX_RANDOM}, got #{value.inspect}"
+          end
+
+          value
         end
       end
     end

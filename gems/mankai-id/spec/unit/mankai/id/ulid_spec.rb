@@ -95,6 +95,52 @@ RSpec.describe Mankai::ID::ULID do
 
       expect(ulid_module.decode(ulid) & ((1 << 80) - 1)).to eq(0x01010101010101010101)
     end
+
+    it "rejects non-Time values for time: with ArgumentError" do
+      require "date"
+
+      ["2026-01-01", Date.today, 1_700_000_000, 1.5, Float::NAN, false, :now, Object.new].each do |bad_time|
+        expect { ulid_module.generate(time: bad_time) }
+          .to raise_error(ArgumentError, /time must be a Time/)
+        expect { ulid_module.generate(time: bad_time, random: Random.new(1)) }
+          .to raise_error(ArgumentError, /time must be a Time/)
+      end
+    end
+
+    it "rejects random: sources without #bytes or #rand with ArgumentError" do
+      [false, 42, "abc", Object.new].each do |bad_random|
+        expect { ulid_module.generate(time: time, random: bad_random) }
+          .to raise_error(ArgumentError, /random must respond to #bytes or #rand/)
+      end
+    end
+
+    it "rejects random#bytes returning non-Strings or the wrong byte count" do
+      ["\x00" * 9, "\x00" * 11, "\xff" * 16, "", nil, 123, ("\u00e9" * 10)].each do |bad_bytes|
+        source = Struct.new(:value) { def bytes(_n) = value }.new(bad_bytes)
+        expect { ulid_module.generate(time: time, random: source) }
+          .to raise_error(ArgumentError, /10-byte String/)
+      end
+    end
+
+    it "rejects random#rand returning negative, overflowing, or non-Integer values" do
+      [-1, 1 << 80, (1 << 80) + 1, 1.5, Float::NAN, "123", nil, false].each do |bad_value|
+        source = Struct.new(:value) { def rand(_limit) = value }.new(bad_value)
+        expect { ulid_module.generate(time: time, random: source) }
+          .to raise_error(ArgumentError, /Integer in 0\.\./)
+      end
+    end
+
+    it "accepts boundary values 0 and 2^80 - 1 from random#rand and random#bytes without corrupting timestamp" do
+      zero_rand = Struct.new(:v) { def rand(_limit) = v }.new(0)
+      max_rand = Struct.new(:v) { def rand(_limit) = v }.new((1 << 80) - 1)
+      max_bytes = Struct.new(:v) { def bytes(_n) = v }.new("\xff".b * 10)
+      expected_time = Time.at(Rational((time.to_r * 1000).floor, 1000)).utc
+
+      [zero_rand, max_rand, max_bytes].each do |source|
+        ulid = ulid_module.generate(time: time, random: source)
+        expect(ulid_module.time(ulid)).to eq(expected_time)
+      end
+    end
   end
 
   describe ".parse" do

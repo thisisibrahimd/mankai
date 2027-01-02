@@ -1,0 +1,3 @@
+kind: Fixed
+body: Validate `time:` is a `Time` and check `random:` output bounds and byte length in `Mankai::ID::ULID.generate` to prevent silent timestamp corruption and leaked `NoMethodError`.
+time: 2027-01-02T06:00:00.000000000Z
