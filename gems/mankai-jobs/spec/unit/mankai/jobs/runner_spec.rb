@@ -138,10 +138,16 @@ RSpec.describe Mankai::Jobs::Runner do
           super
         end
       end
+      forward_all = Class.new(parent) do
+        def call(...)
+          super
+        end
+      end
 
       expect(described_class.accepts?(parent.new, :envelope)).to be(true)
       expect(described_class.accepts?(child.new, :envelope)).to be(false)
       expect(described_class.accepts?(forwarding.new, :envelope)).to be(true)
+      expect(described_class.accepts?(forward_all.new, :envelope)).to be(true)
 
       child_runner = described_class.new(registry: Mankai::Jobs::Registry::Map.new("jobs.child" => child.new))
       outcome = child_runner.call(envelope("ok", job: "jobs.child"))
@@ -192,6 +198,11 @@ RSpec.describe Mankai::Jobs::Runner do
     outcome = runner.call(envelope("raise"))
     expect(outcome).to be_failed
     expect(outcome.error.class_name).to eq("ArgumentError")
+
+    job_class.retry_on StandardError, attempts: 5, wait: 1
+    failure_outcome = runner.call(envelope("fail"))
+    expect(failure_outcome).to be_failed
+    expect(failure_outcome.error.message).to eq(":nope")
   end
 
   it "treats perform-time SerializationError as a final failure without retrying" do

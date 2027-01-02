@@ -133,8 +133,8 @@ module Mankai
         # @api private
         # @since 0.1.0
         def around(envelope, &)
-          locale = envelope.metadata[KEY]
-          locale && !locale.to_s.empty? ? @i18n.with_locale(locale.to_sym, &) : yield
+          locale = envelope.metadata[KEY].to_s
+          locale.empty? ? yield : @i18n.with_locale(locale.to_sym, &)
         end
       end
     end

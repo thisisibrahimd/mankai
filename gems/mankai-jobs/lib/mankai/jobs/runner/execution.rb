@@ -84,12 +84,6 @@ module Mankai
         def outcome_for(exception)
           @raw_error = exception
           job ? decide(exception: exception) : Outcome.failed(envelope, ErrorInfo.from_exception(exception))
-        rescue StandardError => policy_error
-          log_error(
-            "retry policy failed",
-            job: envelope.job, id: envelope.id, error: policy_error.class.name, message: policy_error.message
-          )
-          final_failure(exception)
         end
 
         # @api private
@@ -249,6 +243,13 @@ module Mankai
           request = failure if failure.is_a?(Performable::Discard) || failure.is_a?(Performable::Retry)
           @runner.retry_policy.call(job: job, envelope: envelope, error: error, request: request,
             exception: exception, failure: failure)
+        rescue StandardError => policy_error
+          log_error(
+            "retry policy failed",
+            job: envelope.job, id: envelope.id, error: policy_error.class.name, message: policy_error.message
+          )
+          fallback_error = error || (exception ? ErrorInfo.from_exception(exception) : ErrorInfo.from_failure(failure))
+          Outcome.failed(envelope, fallback_error)
         end
 
         # "Not yet" rather than "failed": run again later without using up an attempt.
