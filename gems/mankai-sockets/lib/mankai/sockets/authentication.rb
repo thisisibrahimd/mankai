@@ -34,20 +34,45 @@ module Mankai
       #
       # @api private
       # @since 0.1.0
-      def call(request, token, session_id)
+      def call(request, token, session_id, &on_error)
         subject = token_subject(token)
         return Failure(CloseCode::UNAUTHORIZED) if token && !subject
 
-        identity = begin
-          @authenticator&.call(request, subject)
-        rescue StandardError => exception
-          yield exception if block_given?
-          return Failure(CloseCode::UNAUTHORIZED)
-        end
-        identity ? Success(identity) : anonymous(session_id)
+        identity = invoke_authenticator(request, subject, &on_error)
+        return Failure(CloseCode::UNAUTHORIZED) if identity.equal?(AUTH_ERROR)
+
+        resolve_identity(identity, session_id, &on_error)
       end
 
       private
+
+      # @api private
+      # @since 0.1.1
+      AUTH_ERROR = Object.new.freeze
+      private_constant :AUTH_ERROR
+
+      # @api private
+      # @since 0.1.1
+      def invoke_authenticator(request, subject)
+        @authenticator&.call(request, subject)
+      rescue StandardError => exception
+        yield exception if block_given?
+        AUTH_ERROR
+      end
+
+      # @api private
+      # @since 0.1.1
+      def resolve_identity(identity, session_id)
+        return anonymous(session_id) unless identity
+        return Success(identity) if identity.is_a?(Identity)
+
+        if block_given?
+          yield ConfigurationError.new(
+            "authenticator must return Mankai::Sockets::Identity or nil, got #{identity.class}"
+          )
+        end
+        Failure(CloseCode::UNAUTHORIZED)
+      end
 
       # @api private
       # @since 0.1.0

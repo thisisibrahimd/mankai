@@ -141,12 +141,13 @@ module Mankai
         # @since 0.1.0
         def flush
           drain_outbound
-          @mutex.synchronize do
-            next if @buffer.empty?
+          chunk = @mutex.synchronize { @buffer.empty? ? nil : @buffer.byteslice(0, READ_SIZE) }
+          return unless chunk
 
-            count = @io.write_nonblock(@buffer, exception: false)
-            @buffer.slice!(0, count) if count.is_a?(Integer)
-          end
+          count = @io.write_nonblock(chunk, exception: false)
+          return unless count.is_a?(Integer) && count.positive?
+
+          @mutex.synchronize { @buffer.slice!(0, count) unless @closed }
         rescue IOError, SystemCallError
           lost
         end

@@ -358,4 +358,31 @@ RSpec.describe Mankai::Sockets::Transport::Socket do
     io.close
     peer.close
   end
+
+  it "calls write_nonblock outside @mutex during flush so concurrent queries do not deadlock" do
+    locked_during_write = nil
+    buffered_during_write = nil
+    written = +"".b
+    custom_io = Object.new
+    server = described_class.new(io: custom_io, env: env, reactor: reactor, limits: limits)
+    custom_io.define_singleton_method(:write_nonblock) do |chunk, exception: true|
+      locked_during_write = server.instance_variable_get(:@mutex).locked?
+      buffered_during_write = server.buffered?
+      written << chunk.byteslice(0, 4)
+      4
+    end
+    custom_io.define_singleton_method(:close) { nil }
+    custom_io.define_singleton_method(:closed?) { false }
+
+    server.start(handler)
+    server.drain_outbound
+    server.instance_variable_get(:@buffer).clear
+    server.write("hello world".b)
+    server.flush
+
+    expect(locked_during_write).to be(false)
+    expect(buffered_during_write).to be(true)
+    expect(written).to eq("hell".b)
+    expect(server.instance_variable_get(:@buffer)).to eq("o world".b)
+  end
 end

@@ -194,4 +194,15 @@ RSpec.describe Mankai::Sockets::Server do
     expect(logged_server.running?).to be(true)
     logged_server.stop
   end
+
+  it "rejects non-String, empty, or invalid-encoding identity keys in #disconnect" do
+    bad_utf8 = "\xFF".dup.force_encoding("UTF-8")
+    utf16 = "user:1".encode("UTF-16BE")
+    identity = Mankai::Sockets::Identity.new(key: "user:1", value: 1)
+
+    [nil, "", 42, :user, identity, bad_utf8, utf16].each do |bad|
+      expect { server.disconnect(bad) }.to raise_error(ArgumentError, /identity_key/)
+    end
+    expect(backend.published).to be_empty
+  end
 end
