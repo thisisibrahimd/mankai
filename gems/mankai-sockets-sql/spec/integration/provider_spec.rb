@@ -58,4 +58,32 @@ RSpec.describe Mankai::Sockets::SQL do
   ensure
     small&.disconnect
   end
+
+  it "raises ConfigurationError when a gateway container key is missing or empty" do
+    dry_container = Class.new(Dry::System::Container)
+    missing_context = Mankai::Sockets::Context.new(
+      container: dry_container,
+      instrumenter: Mankai::Sockets::Instrumenter::NULL,
+      logger: logger,
+      clock: -> { Time.now.utc },
+      executor_threads: 4
+    )
+
+    ["db.missing", "", "."].each do |bad_key|
+      expect { described_class.backend(gateway: bad_key).call(missing_context) }
+        .to raise_error(Mankai::Sockets::ConfigurationError)
+    end
+
+    key_error_container = Object.new
+    key_error_container.define_singleton_method(:[]) { |key| raise KeyError, "missing #{key}" }
+    key_error_context = Mankai::Sockets::Context.new(
+      container: key_error_container,
+      instrumenter: Mankai::Sockets::Instrumenter::NULL,
+      logger: logger,
+      clock: -> { Time.now.utc },
+      executor_threads: 4
+    )
+    expect { described_class.backend(gateway: "db.missing").call(key_error_context) }
+      .to raise_error(Mankai::Sockets::ConfigurationError, /not registered/)
+  end
 end

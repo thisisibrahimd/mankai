@@ -48,4 +48,43 @@ RSpec.describe Mankai::Sockets::SQL::Migration do
     end
     expect(executed).to be(false)
   end
+
+  it "rejects unknown migration_dsl values" do
+    ["Kernel.system('id')", "ROM::SQL\nKernel.exit!", :Sequel, nil, ""].each do |bad_dsl|
+      expect { described_class.render(migration_dsl: bad_dsl) }
+        .to raise_error(Mankai::Sockets::ConfigurationError, /migration_dsl/)
+    end
+  end
+
+  it "rejects invalid and path-traversal gateway names without creating files" do
+    Dir.mktmpdir do |root|
+      [
+        "../../../escaped",
+        "../sockets",
+        "sockets/nested",
+        "sockets\\nested",
+        "Upper",
+        "123bad",
+        "",
+        :"../bad",
+        123,
+        false,
+        "bad\xff".dup.force_encoding("UTF-8")
+      ].each do |bad|
+        expect { described_class.install(root: root, out: StringIO.new, gateway: bad) }
+          .to raise_error(Mankai::Sockets::ConfigurationError, /invalid gateway/)
+      end
+      expect(Dir.children(root)).to be_empty
+    end
+  end
+
+  it "detects existing migrations when root contains Dir.glob metacharacters" do
+    Dir.mktmpdir("mankai[sockets]*?") do |root|
+      out = StringIO.new
+      first = described_class.install(root: root, out: out, now: Time.utc(2026, 1, 2, 3, 4, 5))
+      second = described_class.install(root: root, out: out, now: Time.utc(2026, 1, 2, 3, 4, 6))
+      expect(second).to eq(first)
+      expect(out.string).to include("already exists")
+    end
+  end
 end

@@ -35,13 +35,28 @@ module Mankai
         # @api private
         # @since 0.1.0
         def resolve_database(gateway, container)
-          gateway = container[gateway] if gateway.is_a?(String) && container
+          gateway = lookup_gateway(gateway, container) if gateway.is_a?(String) && container
           gateway = gateway.connection if gateway.respond_to?(:connection) && !gateway.is_a?(Sequel::Database)
           return gateway if gateway.is_a?(Sequel::Database)
 
           raise ConfigurationError,
             "gateway must be a container key, a gateway with #connection, or a Sequel::Database, " \
             "got #{gateway.inspect}"
+        end
+
+        # @api private
+        # @since 0.2.0
+        def lookup_gateway(key, container)
+          if key.empty? || key.split(".").empty?
+            raise ConfigurationError, "gateway container key must be a non-empty String, got #{key.inspect}"
+          end
+          if container.respond_to?(:key?) && !container.key?(key)
+            raise ConfigurationError, "gateway #{key.inspect} is not registered in the container"
+          end
+
+          container[key]
+        rescue KeyError
+          raise ConfigurationError, "gateway #{key.inspect} is not registered in the container"
         end
 
         # A second pool for polling, without the app's loggers. In-memory SQLite cannot share a

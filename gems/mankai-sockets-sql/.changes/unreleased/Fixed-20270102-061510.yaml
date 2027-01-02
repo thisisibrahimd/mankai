@@ -1,0 +1,3 @@
+kind: Fixed
+body: Allowlist `migration_dsl` to `ROM::SQL` or `Sequel` in `Mankai::Sockets::SQL::Migration.render`, validate `gateway:` against `/\A[a-z_][a-z0-9_]*\z/` and use `Dir.glob(..., base:)` in `Migration.install`, and raise `Mankai::Sockets::ConfigurationError` instead of `KeyError` when a gateway key is missing in `SQL::Factory.resolve_database`.
+time: 2027-01-02T06:15:10.000000000Z
