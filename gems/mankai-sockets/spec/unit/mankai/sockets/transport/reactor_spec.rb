@@ -176,4 +176,59 @@ RSpec.describe Mankai::Sockets::Transport::Reactor do
     io&.close unless io&.closed?
     peer&.close unless peer&.closed?
   end
+
+  it "pauses and resumes :r interest according to socket.read_paused?" do
+    io, peer = UNIXSocket.pair
+    pause_mutex = Mutex.new
+    paused = true
+    reads = Queue.new
+    settled = Queue.new
+    fake = Object.new
+    fake.define_singleton_method(:io) { io }
+    fake.define_singleton_method(:drain_outbound) {}
+    fake.define_singleton_method(:read_ready) { reads << io.read_nonblock(16, exception: false) }
+    fake.define_singleton_method(:flush) {}
+    fake.define_singleton_method(:buffered?) { false }
+    fake.define_singleton_method(:closed?) { io.closed? }
+    fake.define_singleton_method(:read_paused?) { pause_mutex.synchronize { paused } }
+    fake.define_singleton_method(:settle) { |_now| settled << true }
+
+    peer.write("ping")
+    reactor.register(fake)
+    expect(settled.pop(timeout: 2)).to be(true)
+    reactor.want_write(fake)
+    expect(settled.pop(timeout: 2)).to be(true)
+    expect(reads).to be_empty
+
+    pause_mutex.synchronize { paused = false }
+    reactor.want_write(fake)
+    expect(reads.pop(timeout: 2)).to eq("ping")
+  ensure
+    reactor.stop
+    io&.close unless io&.closed?
+    peer&.close unless peer&.closed?
+  end
+
+  it "closes a paused monitored socket on stop" do
+    io, peer = UNIXSocket.pair
+    settled = Queue.new
+    fake = Object.new
+    fake.define_singleton_method(:io) { io }
+    fake.define_singleton_method(:drain_outbound) {}
+    fake.define_singleton_method(:read_ready) {}
+    fake.define_singleton_method(:flush) {}
+    fake.define_singleton_method(:buffered?) { false }
+    fake.define_singleton_method(:closed?) { io.closed? }
+    fake.define_singleton_method(:read_paused?) { true }
+    fake.define_singleton_method(:settle) { |_now| settled << true }
+
+    reactor.register(fake)
+    expect(settled.pop(timeout: 2)).to be(true)
+    reactor.stop
+
+    expect(io).to be_closed
+  ensure
+    io&.close unless io&.closed?
+    peer&.close unless peer&.closed?
+  end
 end

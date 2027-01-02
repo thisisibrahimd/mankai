@@ -265,8 +265,20 @@ module Mankai
               @closing_sockets << socket
             end
           else
-            monitor.interests = socket.buffered? ? :rw : :r
+            monitor.interests = desired_interests(socket)
           end
+        end
+
+        # @api private
+        # @since 0.1.1
+        def desired_interests(socket)
+          reading = !(socket.respond_to?(:read_paused?) && socket.read_paused?)
+          writing = socket.buffered?
+          return :rw if reading && writing
+          return :r if reading
+          return :w if writing
+
+          nil
         end
 
         # @api private

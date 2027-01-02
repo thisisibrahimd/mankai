@@ -281,4 +281,47 @@ RSpec.describe Mankai::Sockets::Session do
     expect(socket.closes.first.code).to eq(1001)
     expect(instrumenter.events.count { |event| event.first == :disconnect }).to eq(1)
   end
+
+  it "closes with SLOW_CONSUMER when a broadcast overflows the mailbox byte budget" do
+    send_frame(type: "hello")
+    oversized = Mankai::Sockets::Broadcast.new(
+      stream: "chat:1", id: 1, payload: "x" * (limits.max_buffered_bytes + 1)
+    )
+    session.broadcast_received(oversized)
+    session.broadcast_received(oversized)
+    expect(socket.closes.map(&:code)).to eq([4008])
+  end
+
+  it "triggers read_paused? even on 0-byte text frames" do
+    entered = Queue.new
+    release = Queue.new
+    pool = Mankai::Sockets::Executor.new(threads: 1, on_error: ->(error) { raise error })
+    real_mailbox = Mankai::Sockets::Mailbox.new(executor: pool, high_water: 128)
+    small_limits = Mankai::Sockets::Limits.new(
+      max_frame_size: 1024, max_payload_size: 1024, max_subscriptions: 10,
+      max_buffered_bytes: 128, max_connections_per_identity: 5,
+      hello_timeout: 5, heartbeat_interval: 60
+    )
+    slow_auth = Object.new
+    slow_auth.define_singleton_method(:call) do |_request, _token, _id|
+      entered << true
+      release.pop
+      Dry::Monads::Success(Mankai::Sockets::Identity.new(key: "u1"))
+    end
+    paused_session = described_class.new(
+      id: "s-paused", socket: socket, mailbox: real_mailbox, request: Rack::Request.new({}),
+      authentication: slow_auth, channels: SocketsSpecHelpers::Fakes::Channels.new(channel),
+      hub: hub, sessions: sessions, limits: small_limits, instrumenter: instrumenter, clock: clock
+    )
+
+    paused_session.text_received(JSON.generate(type: "hello"))
+    expect(entered.pop(timeout: 2)).to be(true)
+
+    paused_session.text_received("")
+    paused_session.text_received("")
+    expect(paused_session).to be_read_paused
+  ensure
+    release << true
+    pool&.shutdown(2)
+  end
 end
