@@ -34,6 +34,11 @@ module Mankai
           @mutex = Mutex.new
           @writes = 0
           @pid = nil
+          @listener = nil
+          @starting_pid = nil
+          @start_cv = ConditionVariable.new
+          @cv_pid = Process.pid
+          @generation = 0
           @injected_quiet_db = quiet_db
           @quiet_db = quiet_db
           @trimmer = Trimmer.new(
@@ -88,33 +93,22 @@ module Mankai
         # @api public
         # @since 0.1.0
         def start
-          @mutex.synchronize do
-            next if @pid == Process.pid
+          pid = Process.pid
+          generation = claim_start(pid)
+          return unless generation
 
-            @pid = Process.pid
-            @quiet_db = build_quiet_db
-            @listener = build_listener
-            @trimmer.start
-            @listener.start
-          end
+          start_components(pid, generation)
+          nil
         end
 
         # @api public
         # @since 0.1.0
         def stop
-          listener, quiet_db = @mutex.synchronize do
-            @pid = nil
-            current_listener = @listener
-            @listener = nil
-            current_quiet = @quiet_db
-            @quiet_db = @injected_quiet_db
-            [current_listener, current_quiet]
-          end
+          listener, quiet_db = detach_for_stop(Process.pid)
           # Stopped outside the lock: a poll in progress takes it to read the watched streams, so
           # joining the listener while holding it would wait forever.
-          listener&.stop
-          @trimmer.stop
-          quiet_db.disconnect if quiet_db && !quiet_db.equal?(@db)
+          stop_resources(listener, quiet_db)
+          nil
         end
 
         # Runs a trim now.
@@ -134,6 +128,162 @@ module Mankai
         private
 
         # @api private
+        # @since 0.1.1
+        def claim_start(pid)
+          @mutex.synchronize do
+            reset_fork_state(pid)
+            return if @pid == pid
+
+            initial_gen = @generation
+            @start_cv.wait(@mutex) while @starting_pid == pid && @generation == initial_gen
+            return if @pid == pid || @generation != initial_gen
+
+            @starting_pid = pid
+            @generation
+          end
+        end
+
+        # @api private
+        # @since 0.1.1
+        def start_components(pid, generation)
+          quiet_db = build_quiet_db
+          return if stale_generation?(generation)
+
+          listener = build_listener(quiet_db)
+          listener.start
+          return if stale_generation?(generation)
+
+          @trimmer.start
+          trimmer_started = true
+          committed = commit_start(pid, generation, listener, quiet_db)
+        ensure
+          abort_start(pid, listener, quiet_db, trimmer_started) unless committed
+        end
+
+        # @api private
+        # @since 0.1.1
+        def stale_generation?(generation)
+          @mutex.synchronize { @generation != generation }
+        end
+
+        # @api private
+        # @since 0.1.1
+        def commit_start(pid, generation, listener, quiet_db)
+          @mutex.synchronize do
+            return false unless @generation == generation
+
+            @quiet_db = quiet_db
+            @listener = listener
+            @pid = pid
+            @starting_pid = nil if @starting_pid == pid
+            @start_cv.broadcast
+            true
+          end
+        end
+
+        # @api private
+        # @since 0.1.1
+        def abort_start(pid, listener, quiet_db, trimmer_started)
+          rollback_start(listener, quiet_db, trimmer_started)
+        ensure
+          release_start(pid)
+        end
+
+        # @api private
+        # @since 0.1.1
+        def release_start(pid)
+          @mutex.synchronize do
+            return unless @starting_pid == pid
+
+            @starting_pid = nil
+            @start_cv.broadcast
+          end
+        end
+
+        # @api private
+        # @since 0.1.1
+        def detach_for_stop(pid)
+          @mutex.synchronize do
+            @generation += 1
+            reset_cv_if_forked(pid)
+            owned = @pid == pid
+            current_listener = owned ? @listener : nil
+            current_quiet = owned ? @quiet_db : nil
+            @pid = nil
+            @listener = nil
+            @quiet_db = @injected_quiet_db
+            @start_cv.broadcast
+            [current_listener, current_quiet]
+          end
+        end
+
+        # @api private
+        # @since 0.1.1
+        def reset_fork_state(pid)
+          reset_cv_if_forked(pid)
+          @starting_pid = nil if @starting_pid && @starting_pid != pid
+          return unless @pid && @pid != pid
+
+          @pid = nil
+          @listener = nil
+          @quiet_db = @injected_quiet_db
+        end
+
+        # @api private
+        # @since 0.1.1
+        def reset_cv_if_forked(pid)
+          return if @cv_pid == pid
+
+          @starting_pid = nil
+          @start_cv = ConditionVariable.new
+          @cv_pid = pid
+        end
+
+        # @api private
+        # @since 0.1.1
+        def stop_resources(listener, quiet_db)
+          listener&.stop
+        ensure
+          stop_trimmer_and_disconnect(quiet_db)
+        end
+
+        # @api private
+        # @since 0.1.1
+        def stop_trimmer_and_disconnect(quiet_db)
+          @trimmer.stop
+        ensure
+          disconnect_if_owned(quiet_db)
+        end
+
+        # @api private
+        # @since 0.1.1
+        def rollback_start(listener, quiet_db, trimmer_started)
+          safe_cleanup { listener&.stop }
+          safe_cleanup { @trimmer.stop } if trimmer_started
+          safe_cleanup { disconnect_if_owned(quiet_db) }
+        end
+
+        # @api private
+        # @since 0.1.1
+        def safe_cleanup
+          yield
+        rescue StandardError => exception
+          @instrumenter.instrument(:error, exception: exception)
+        end
+
+        # @api private
+        # @since 0.1.1
+        def disconnect_if_owned(quiet_db)
+          quiet_db.disconnect if owned_quiet_db?(quiet_db)
+        end
+
+        # @api private
+        # @since 0.1.1
+        def owned_quiet_db?(quiet_db)
+          !quiet_db.nil? && !quiet_db.equal?(@db) && !quiet_db.equal?(@injected_quiet_db)
+        end
+
+        # @api private
         # @since 0.1.0
         def build_quiet_db
           return @injected_quiet_db if @injected_quiet_db
@@ -144,9 +294,9 @@ module Mankai
 
         # @api private
         # @since 0.1.0
-        def build_listener
+        def build_listener(quiet_db)
           Listener.new(
-            db: @quiet_db,
+            db: quiet_db,
             table: @table,
             hashes: -> { @mutex.synchronize { @names_by_hash.keys } },
             streams: ->(hash) { @mutex.synchronize { @names_by_hash.fetch(hash, []).dup } },

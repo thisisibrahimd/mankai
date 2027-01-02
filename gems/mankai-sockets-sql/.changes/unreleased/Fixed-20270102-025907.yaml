@@ -1,0 +1,3 @@
+kind: Fixed
+body: Make SQL::Backend#start retry-safe without holding its mutex across I/O, and prevent SQL::Backend#stop from disconnecting inherited parent or caller-owned quiet_db pools.
+time: 2027-01-02T02:59:07.454473289Z
