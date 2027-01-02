@@ -182,14 +182,15 @@ module Mankai
           hash = key_hash(key)
           attempts = 0
           retryable = !db.in_transaction?
-          begin
+          loop do
             attempts += 1
-            nil until update_once(hash, key, &)
-          rescue Sequel::SerializationFailure
-            raise unless retryable && attempts < UPDATE_ATTEMPTS
+            break if attempt_update(hash, key, attempts, retryable, &)
 
-            sleep(rand * 0.005 * attempts)
-            retry
+            if attempts >= UPDATE_ATTEMPTS
+              raise Sequel::SerializationFailure, "failed to update cache key #{key.inspect} after #{attempts} attempts"
+            end
+
+            sleep(rand * 0.005 * attempts) if retryable
           end
           wrote(1)
         end
@@ -228,6 +229,16 @@ module Mankai
         private
 
         # @api private
+        # @since 0.2.0
+        def attempt_update(hash, key, attempts, retryable, &)
+          update_once(hash, key, &)
+        rescue Sequel::SerializationFailure
+          raise unless retryable && attempts < UPDATE_ATTEMPTS
+
+          false
+        end
+
+        # @api private
         # @since 0.1.0
         def key_hash(key)
           Digest::SHA256.digest(key).unpack1("q>")
@@ -260,18 +271,20 @@ module Mankai
           end
         end
 
-        # Rows are written in key_hash order, so concurrent writes of the same keys take their
-        # locks in the same order.
+        # Rows are deduplicated by key_hash (keeping the last entry) and written in key_hash order,
+        # so PostgreSQL ON CONFLICT never sees duplicate target keys and concurrent writes take
+        # their locks in the same order.
         #
         # @api private
         # @since 0.1.0
         def upsert(rows)
-          rows = rows.sort_by { |row| row[:key_hash] }
+          deduped = rows.each_with_object({}) { |entry, unique| unique[entry[:key_hash]] = entry }.values
+          sorted = deduped.sort_by { |entry| entry[:key_hash] }
           if db.database_type == :mysql
-            dataset.on_duplicate_key_update(:key, :value, :byte_size, :created_at).multi_insert(rows)
+            dataset.on_duplicate_key_update(:key, :value, :byte_size, :created_at).multi_insert(sorted)
           else
             excluded = %i[key value byte_size created_at].to_h { |column| [column, Sequel[:excluded][column]] }
-            dataset.insert_conflict(target: :key_hash, update: excluded).multi_insert(rows)
+            dataset.insert_conflict(target: :key_hash, update: excluded).multi_insert(sorted)
           end
         end
 

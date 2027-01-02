@@ -1,0 +1,3 @@
+kind: Fixed
+body: Bound `UniqueConstraintViolation` retries in `Mankai::Cache::SQL::Store#update` against `UPDATE_ATTEMPTS` (preventing infinite loops in `REPEATABLE READ`/`SERIALIZABLE` transactions) and deduplicate `key_hash` rows in `#write_multi` before `ON CONFLICT DO UPDATE`.
+time: 2027-01-02T05:06:30.000000000Z
