@@ -1,0 +1,3 @@
+kind: Added
+body: Added `id_generator` and `library_jobs` provider settings; `library_jobs` maps reserved `mankai.*` job keys to container keys, resolves them freshly on every call, and skips slice key prefixes.
+time: 2027-01-02T00:16:47.426216553Z

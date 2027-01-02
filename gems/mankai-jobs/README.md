@@ -20,7 +20,7 @@ mankai-jobs follows these design choices:
 - **Arguments are plain JSON.** An optional dry-schema contract checks them when the job is enqueued
   and again before it runs. Other types need serializers that you opt in to.
 - **Jobs are found by job key, never by Ruby constant name.** Only keys under the jobs namespace
-  that resolve to a job can run.
+  or explicitly mapped in `library_jobs` that resolve to a job can run.
 - **Behavior is declared on the job class.** Retries, discards, and callbacks are visible in one
   place, and a replaceable `RetryPolicy` interprets them.
 - **Storage is a backend that you choose per environment.** Other gems can add backends.
@@ -157,8 +157,8 @@ The provider registers the following components:
 Give the provider a name that differs from the jobs namespace (`jobs`), so that its own components
 can never be mistaken for jobs. The examples use `queue`.
 
-An *envelope* is the stored form of a job: its ID, job key, arguments, queue, priority, attempts,
-metadata, and scheduled time.
+An *envelope* is the stored form of a job: its ID (a `job_` prefixed lowercase ULID by default),
+job key, arguments, queue, priority, attempts, metadata, and scheduled time.
 
 ### Provider settings
 
@@ -168,7 +168,7 @@ Set the following settings inside the provider's `configure` block:
 |---|---|---|
 | `backend` | `:memory` | The backend: `:memory`, `:inline`, or `:async`; a factory that responds to `call(context)`, such as `SQL.backend(...)`; or a backend object. |
 | `backend_options` | `{}` | Options for a built-in backend. See [Backends](#backends). |
-| `jobs_namespace` | `"jobs"` | The container namespace that jobs are resolved from. |
+| `jobs_namespace` | `"jobs"` | The container namespace that jobs are resolved from. Can't be `"mankai"` or start with `"mankai."`. |
 | `middleware` | `[]` | Perform middleware, outermost first. See [Middleware](#middleware). |
 | `enqueue_middleware` | `[]` | Enqueue middleware, outermost first. See [Middleware](#middleware). |
 | `log_jobs` | `true` | If `true`, logs the start and end of each job. |
@@ -179,6 +179,8 @@ Set the following settings inside the provider's `configure` block:
 | `capture_locale` | `false` | If `true`, runs each job in the locale it was enqueued in. Needs an `i18n` component. |
 | `recurring` | `{}` | Recurring task definitions. See [Recurring tasks](#recurring-tasks). |
 | `registry` | `nil` | The job registry. `nil` uses a registry that spans the app and its slices. |
+| `library_jobs` | `{}` | A hash mapping reserved `mankai.*` job keys to container keys for jobs shipped by other gems. See [Library jobs](#library-jobs). |
+| `id_generator` | `job_` + lowercase ULID | A callable (`#call`) that returns a non-empty string ID of at most 36 bytes. Defaults to time-ordered `job_` prefixed lowercase ULIDs generated with `mankai-id`. See [Job IDs](#job-ids). |
 | `logger_key` | `"logger"` | The container key of the logger. Without a logger, logs go to `$stdout`. |
 | `notifications_key` | `"notifications"` | The container key of the [events](#events) bus. Without a bus, no events are published. |
 | `i18n_key` | `"i18n"` | The container key of the I18n component that `capture_locale` uses. |
@@ -527,7 +529,7 @@ options:
 | `[:unknown_job, message]` | The key doesn't resolve to a job. |
 | `[:invalid_args, errors]` | The contract rejected the arguments. |
 | `[:unserializable_args, message]` | An argument isn't JSON-safe. |
-| `[:invalid_options, message]` | An enqueue option is invalid, for example both `at:` and `wait:`. |
+| `[:invalid_options, message]` | An enqueue option is invalid (for example, both `at:` and `wait:`), or `id_generator` returned a non-string, empty string, or string longer than 36 bytes. |
 | `[:cancelled, value]` | A `before_enqueue` callback or enqueue middleware cancelled the job. |
 | `[:callback_error, exception]` | A `before_enqueue` callback or enqueue middleware raised. Nothing is stored. |
 | `[:duplicate, existing_job_id]` | A unique job like it is still pending. |
@@ -538,6 +540,31 @@ request.
 
 An `after_enqueue` callback runs after the job is stored, so an error it raises doesn't fail the
 enqueue: the enqueuer logs it and passes it to the `error_reporter` with `status: :enqueued`.
+
+### Job IDs
+
+By default, each enqueued job gets a 30-character ID built with `mankai-id`: the prefix `job_`
+followed by a 26-character lowercase ULID, such as `job_01jf8x6r3k9q2m5v7w4y0z1a2b`. IDs generated
+in one process sort in enqueue order and stay unique across forked child processes.
+
+To choose a different format, set `config.id_generator` to any callable (`#call`) that returns a
+non-empty string of at most 36 bytes:
+
+```ruby
+# Plain lowercase ULIDs without a prefix
+config.id_generator = -> { Mankai::ID::ULID.generate }
+
+# Random UUIDs (the pre-0.3.0 format)
+require "securerandom"
+config.id_generator = -> { SecureRandom.uuid }
+```
+
+A non-callable `id_generator` raises `Mankai::Jobs::ConfigurationError` when the provider starts.
+If the generator returns a non-string, an empty string, or a string longer than 36 bytes at enqueue
+time, `enqueuer.call` returns `Failure[:invalid_options, message]`.
+
+Existing jobs stored with UUID IDs continue to work everywhere: claiming, running, lookups, retries,
+discards, and administration methods treat job IDs as opaque strings.
 
 ## Arguments
 
@@ -598,9 +625,45 @@ app provider's settings. The following table shows where each setting takes effe
 
 | Set on the app's provider | Set on each slice's provider |
 |---|---|
-| `middleware`, `log_jobs`, `retry_policy`, `error_reporter`, `recurring`, and the restoring half of `capture_locale` | `enqueue_middleware`, `queue_prefix`, `capture_locale`, and `serializers`, which apply when the slice enqueues |
+| `middleware`, `log_jobs`, `retry_policy`, `error_reporter`, `recurring`, and the restoring half of `capture_locale` | `enqueue_middleware`, `queue_prefix`, `capture_locale`, `id_generator`, `library_jobs`, and `serializers`, which apply when the slice enqueues |
 
-Use the same `serializers` on both providers, so that workers can load what the slice stored.
+Use the same `serializers` and `library_jobs` on both providers, so that workers can load and
+resolve what the slice stored.
+
+## Library jobs
+
+By default, the registry resolves only keys under `jobs_namespace`, so stored job keys can't reach
+arbitrary container components. Gems that ship their own jobs (such as workflow engines) can register
+them explicitly through the `library_jobs` provider setting:
+
+```ruby
+# config/providers/queue.rb
+Hanami.app.register_provider(:queue, namespace: true, from: :mankai_jobs, source: :jobs) do
+  configure do |config|
+    config.library_jobs = {
+      "mankai.workflows.task" => "workflows.jobs.task"
+    }
+  end
+end
+```
+
+Library jobs follow these rules:
+
+- **Reserved `mankai.` namespace:** Every key in `library_jobs` must be a non-empty string starting
+  with `mankai.`, and every value must be a non-empty string container key. `jobs_namespace` can't
+  equal `"mankai"` or start with `"mankai."`. Invalid entries raise `Mankai::Jobs::ConfigurationError`
+  when the provider starts, before any components are registered.
+- **Fresh per-call resolution:** The registry copies and freezes the map without mutating your hash,
+  and resolves the mapped container key fresh on every enqueue and perform. Because components aren't
+  looked up at boot or cached, the gem's provider can start after `queue`, and `Hanami.app.reload`
+  works in development.
+- **Must include `Performable`:** The resolved component must include `Mankai::Jobs::Performable`.
+  Any other object fails with `UnknownJobError` (`Failure[:unknown_job, message]` from the enqueuer).
+- **No slice key prefix:** Keys starting with `mankai.` aren't prefixed when enqueued from a slice
+  (for example, `"mankai.workflows.task"` stays `"mankai.workflows.task"`, not
+  `"admin:mankai.workflows.task"`). Inside a slice, the registry checks the slice's container first
+  and falls back to the app container (`slice.app`) so library providers registered on the app work
+  even under partial slice loading (`HANAMI_SLICES`).
 
 ## Middleware
 

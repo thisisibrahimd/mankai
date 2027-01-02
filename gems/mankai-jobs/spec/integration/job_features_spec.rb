@@ -373,7 +373,7 @@ RSpec.describe "job features" do
 
       s.enqueuer.call("jobs.x", {n: 1})
       s.backend.drain
-      expect(seen).to eq([[1, 0, 36]])
+      expect(seen).to eq([[1, 0, 30]])
       expect(s.enqueuer.call("jobs.x",
         {n: 1, envelope: "x"}).failure).to eq([:invalid_args, {envelope: ["is reserved"]}])
       expect(s.enqueuer.call("jobs.x", {"steps" => 1}).failure.first).to eq(:invalid_args)

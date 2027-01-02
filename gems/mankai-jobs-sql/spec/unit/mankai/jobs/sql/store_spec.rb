@@ -140,6 +140,42 @@ RSpec.describe Mankai::Jobs::SQL::Store do
       expect(store.admin.retry_failed([])).to eq(0)
     end
 
+    it "stores, runs, looks up, retries, and discards both prefixed ULID ids and legacy UUID ids" do
+      prefixed_id = enqueuer.call("jobs.echo", {n: 1, outcome: "fail"}).value!.id
+      expect(prefixed_id).to match(/\Ajob_[0-9a-hjkmnp-tv-z]{26}\z/)
+
+      uuid_retry = "550e8400-e29b-41d4-a716-446655440000"
+      uuid_discard = "550e8400-e29b-41d4-a716-446655440001"
+      uuid_ok = "550e8400-e29b-41d4-a716-446655440002"
+      uuids = [uuid_retry, uuid_discard, uuid_ok].each
+      uuid_builder = Mankai::Jobs::EnvelopeBuilder.new(
+        registry: stack.builder.registry, clock: stack.clock, id_generator: -> { uuids.next }
+      )
+      uuid_enqueuer = Mankai::Jobs::Enqueuer.new(builder: uuid_builder, backend: stack.backend)
+
+      expect(uuid_enqueuer.call("jobs.echo", {n: 2, outcome: "fail"}).value!.id).to eq(uuid_retry)
+      expect(uuid_enqueuer.call("jobs.echo", {n: 3, outcome: "fail"}).value!.id).to eq(uuid_discard)
+      expect(uuid_enqueuer.call("jobs.echo", {n: 4}).value!.id).to eq(uuid_ok)
+
+      expect(stack.backend.job(prefixed_id)).to include(id: prefixed_id, state: :ready)
+      expect(stack.backend.job(uuid_retry)).to include(id: uuid_retry, state: :ready)
+
+      DB[tables[:records]].where(uuid: [prefixed_id, uuid_retry, uuid_discard]).update(attempts: 2)
+      work_off(stack)
+
+      expect(stack.backend.job(uuid_ok)).to include(id: uuid_ok, state: :succeeded)
+      expect(stack.backend.failed_jobs.map { |job| job[:uuid] }).to contain_exactly(
+        prefixed_id, uuid_retry, uuid_discard
+      )
+
+      expect(stack.backend.retry_failed(prefixed_id, uuid_retry)).to eq(2)
+      expect(stack.backend.job(prefixed_id)).to include(id: prefixed_id, state: :ready)
+      expect(stack.backend.job(uuid_retry)).to include(id: uuid_retry, state: :ready)
+
+      expect(stack.backend.discard_failed(uuid_discard)).to eq(1)
+      expect(stack.backend.job(uuid_discard)).to be_nil
+    end
+
     it "marks discarded jobs finished without a failure" do
       enqueuer.call("jobs.echo", {n: 1, outcome: "discard"})
       work_off(stack)

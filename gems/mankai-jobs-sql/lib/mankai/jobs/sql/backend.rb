@@ -54,6 +54,37 @@ module Mankai
           end
         end
 
+        # The Sequel::Database on which transactional jobs commit: the app's gateway database,
+        # never the silent polling copy or a wake-up listener connection.
+        #
+        # @return [Sequel::Database]
+        #
+        # @api private
+        # @since 0.3.0
+        def transaction_database
+          store.db
+        end
+
+        # The configured `in_transaction` mode (`:join`, `:after_commit`, or `:raise`).
+        #
+        # @return [Symbol]
+        #
+        # @api private
+        # @since 0.3.0
+        def in_transaction_mode
+          store.in_transaction
+        end
+
+        # The configured `on_hung` mode (`:report` or `:restart`).
+        #
+        # @return [Symbol]
+        #
+        # @api private
+        # @since 0.3.0
+        def on_hung_mode
+          options[:on_hung] || Options::DEFAULTS[:on_hung]
+        end
+
         # @api public
         # @since 0.1.0
         def push(envelope)

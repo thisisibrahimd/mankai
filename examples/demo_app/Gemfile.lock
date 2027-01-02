@@ -6,6 +6,13 @@ PATH
       zeitwerk (~> 2.6)
 
 PATH
+  remote: ../../gems/mankai-id
+  specs:
+    mankai-id (0.1.0)
+      dry-monads (~> 1.6)
+      zeitwerk (~> 2.6)
+
+PATH
   remote: ../../gems/mankai-jobs-sql
   specs:
     mankai-jobs-sql (0.2.0)
@@ -24,6 +31,7 @@ PATH
       dry-schema (~> 1.13)
       dry-system (~> 1.1)
       fugit (~> 1.11)
+      mankai-id (~> 0.1)
       zeitwerk (~> 2.6)
 
 PATH
@@ -454,6 +462,7 @@ DEPENDENCIES
   hanami-webconsole (~> 3.0.0)
   i18n (~> 1.14)
   mankai-cache!
+  mankai-id!
   mankai-jobs!
   mankai-jobs-sql!
   mankai-sockets!
@@ -540,6 +549,7 @@ CHECKSUMS
   lumberjack (1.4.2) sha256=40de5ae46321380c835031bcc1370f13bba304d29f2b5f5bb152061a5a191b95
   mail (2.9.1) sha256=06574eca475253d6c18145dd70af80d0eb970182d55053497c5f4d797ea160e8
   mankai-cache (0.1.0)
+  mankai-id (0.1.0)
   mankai-jobs (0.2.0)
   mankai-jobs-sql (0.2.0)
   mankai-sockets (0.1.0)

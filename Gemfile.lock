@@ -39,6 +39,7 @@ PATH
       dry-schema (~> 1.13)
       dry-system (~> 1.1)
       fugit (~> 1.11)
+      mankai-id (~> 0.1)
       zeitwerk (~> 2.6)
 
 PATH

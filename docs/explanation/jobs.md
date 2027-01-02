@@ -42,16 +42,16 @@ end
 
 The job's container key, `jobs.send_welcome`, is its *job key*. You enqueue a job by its job key, and
 mankai-jobs finds the job by that key, never by its Ruby class name. It runs only keys under the
-`jobs` namespace that resolve to a job, so nobody can put an arbitrary class name in the queue and
-get it run.
+`jobs` namespace (or reserved `mankai.*` keys explicitly mapped in `library_jobs`) that resolve to a
+job, so nobody can put an arbitrary class name in the queue and get it run.
 
 ## The lifecycle
 
 A job passes through the following parts of mankai-jobs:
 
 - The *enqueuer* (`queue.enqueuer`) checks the job key and arguments, and builds an envelope.
-- An *envelope* is the stored form of a job: its ID, job key, arguments, queue, priority, attempts,
-  metadata, and scheduled time.
+- An *envelope* is the stored form of a job: its ID (a time-ordered `job_` prefixed lowercase ULID
+  by default), job key, arguments, queue, priority, attempts, metadata, and scheduled time.
 - The *backend* (`queue.backend`) stores envelopes and decides what runs them.
 - A *worker* is a process that takes due jobs from the backend and runs them.
 - The *runner* (`queue.runner`) runs one job: it resolves the job key, calls the job's `#call`, and

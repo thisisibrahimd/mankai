@@ -35,6 +35,9 @@ group :cli, :development, :test do
   gem "hanami-rspec", "~> 3.0.0"
 end
 
+# Time-ordered prefixed IDs (dependency of mankai-jobs).
+gem "mankai-id", path: "../../gems/mankai-id"
+
 # Background jobs. In the :cli group too, so `hanami jobs ...` commands are available.
 gem "mankai-jobs", path: "../../gems/mankai-jobs", group: [:default, :cli]
 gem "mankai-jobs-sql", path: "../../gems/mankai-jobs-sql", group: [:default, :cli]

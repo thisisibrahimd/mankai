@@ -4,7 +4,7 @@ module Mankai
   module Jobs
     # A request to run a job, as handed to and stored by a backend.
     #
-    # - `id`: a UUID, stable across retries
+    # - `id`: a unique job id (`job_` prefixed lowercase ULID by default), stable across retries
     # - `job`: the job's key, e.g. "jobs.send_welcome", or "admin:jobs.import" for a slice
     # - `args`: JSON-safe arguments with String keys
     # - `scheduled_at`: when the job becomes due, or nil for "now"

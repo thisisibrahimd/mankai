@@ -1,0 +1,3 @@
+kind: Added
+body: Exposed `Backend#transaction_database`, `Backend#in_transaction_mode`, and `Backend#on_hung_mode` (`@api private`) so sibling gems can join transactional job commits and inspect SQL backend modes.
+time: 2027-01-02T00:16:47.453095894Z

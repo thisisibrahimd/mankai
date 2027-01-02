@@ -491,7 +491,7 @@ backend.resume("mailers")
 backend.clear_queue("low")          # deletes a queue's ready jobs
 
 backend.job(id)                     # => {id:, job:, queue:, state:, attempts:, args:, output:, error:, ...}
-backend.failed_jobs(limit: 20)      # => [{id: 42, uuid: "8f1c…", job:, queue:, attempts:, error: {...}, ...}, ...]
+backend.failed_jobs(limit: 20)      # => [{id: 42, uuid: "job_01jf…", job:, queue:, attempts:, error: {...}, ...}, ...]
 backend.retry_failed(id1, id2)      # => the number of jobs retried
 backend.discard_failed(id1)         # => the number of jobs deleted
 backend.clear_finished(older_than: Time.now.utc - 86_400)
@@ -504,9 +504,10 @@ backend.schedule_recurring("nightly_report", job: "jobs.report", schedule: "ever
 backend.unschedule_recurring("nightly_report")
 ```
 
-The methods identify a job by its *job ID*: the `envelope.id` that the enqueuer returns, which is
-also the `:id` of `backend.job(id)`. In `failed_jobs` results, the job ID is in `:uuid`, and `:id` is
-the database row ID. `retry_failed` and `discard_failed` accept either ID. `failed_jobs` returns the
+The methods identify a job by its *job ID*: the `envelope.id` that the enqueuer returns (a `job_`
+prefixed lowercase ULID by default, or a UUID for jobs created before `0.3.0`), which is also the
+`:id` of `backend.job(id)`. In `failed_jobs` results, the job ID is in `:uuid`, and `:id` is the
+database row ID. `retry_failed` and `discard_failed` accept either ID. `failed_jobs` returns the
 newest failures first, 100 by default.
 
 The following example retries every failed `jobs.import` job:
