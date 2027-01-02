@@ -109,4 +109,56 @@ RSpec.describe Mankai::Sockets::Hub do
     expect(warnings.first.first).to include("invalid control message")
     expect(instrumenter.events.map(&:first)).to include(:error)
   end
+
+  it "ignores valid non-object JSON control payloads without raising" do
+    hub.start
+    listener = backend.subscriptions.last[1]
+
+    ["null", "[1]", "123", "true", '"disconnect"'].each do |payload|
+      expect do
+        listener.call(Mankai::Sockets::Broadcast.new(
+          stream: described_class::CONTROL_STREAM, id: 1, payload: payload
+        ))
+      end.not_to raise_error
+    end
+  end
+
+  it "calls backend.subscribe and unsubscribe outside @mutex and rolls back @streams on subscribe failure" do
+    reentrant_received = []
+    reentrant_backend = Class.new do
+      attr_reader :unsubscriptions
+
+      def initialize
+        @unsubscriptions = []
+        @fail_second = false
+      end
+
+      def subscribe(stream, listener)
+        if stream == "reentrant:1"
+          listener.call(Mankai::Sockets::Broadcast.new(stream: stream, id: 1, payload: "{}"))
+        elsif stream == "fail:2"
+          raise "subscribe boom"
+        end
+      end
+
+      def unsubscribe(stream, _listener)
+        @unsubscriptions << stream
+      end
+    end.new
+
+    live_hub = described_class.new(backend: reentrant_backend, sessions: sessions)
+    a = session.new(:a)
+    live_hub.add(a, [Mankai::Sockets::Stream.of("reentrant", 1)])
+    reentrant_received.concat(a.received)
+    expect(reentrant_received.size).to eq(1)
+
+    b = session.new(:b)
+    expect do
+      live_hub.add(b, [Mankai::Sockets::Stream.of("ok", 1), Mankai::Sockets::Stream.of("fail", 2)])
+    end.to raise_error(RuntimeError, "subscribe boom")
+
+    expect(live_hub.instance_variable_get(:@streams)).not_to have_key("ok:1")
+    expect(live_hub.instance_variable_get(:@streams)).not_to have_key("fail:2")
+    expect(reentrant_backend.unsubscriptions).to include("ok:1")
+  end
 end

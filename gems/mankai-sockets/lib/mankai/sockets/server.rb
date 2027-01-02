@@ -67,29 +67,75 @@ module Mankai
         @mutex.synchronize do
           next @session_factory if @pid == Process.pid
 
-          # Objects inherited from a parent process are dropped, never stopped.
-          sessions = Sessions.new
-          @sessions = sessions
-          @hub = Hub.new(backend: @backend, sessions: sessions, logger: @logger, instrumenter: @instrumenter)
-          @executor = Executor.new(threads: @executor_threads, on_error: ->(error) { report(error) })
-          @reactor = Transport::Reactor.new(
-            on_tick: ->(now) { sessions.each { |session| session.clock_ticked(now) } },
-            clock: @clock,
-            on_error: ->(error) { report(error) }
-          )
-          @session_factory = SessionFactory.new(
-            executor: @executor, reactor: @reactor,
-            authentication: @session_dependencies.authentication,
-            channels: @session_dependencies.channels,
-            hub: @hub, sessions: sessions, limits: @limits,
-            instrumenter: @instrumenter, clock: @clock
-          )
-          @backend.start
-          @hub.start
-          @pid = Process.pid
-          Logging.info(@logger, "server started", pid: @pid)
-          @session_factory
+          start_components
         end
+      end
+
+      # @api private
+      # @since 0.1.1
+      def start_components
+        # Objects inherited from a parent process are dropped, never stopped.
+        sessions = Sessions.new
+        hub = Hub.new(backend: @backend, sessions: sessions, logger: @logger, instrumenter: @instrumenter)
+        backend_started = false
+        executor = nil
+        reactor = nil
+
+        @backend.start
+        backend_started = true
+        hub.start
+        executor = Executor.new(threads: @executor_threads, on_error: ->(error) { report(error) })
+        reactor = build_reactor(sessions)
+
+        @sessions = sessions
+        @hub = hub
+        @executor = executor
+        @reactor = reactor
+        @session_factory = build_session_factory(sessions, hub, executor, reactor)
+        @pid = Process.pid
+        Logging.info(@logger, "server started", pid: @pid)
+        @session_factory
+      rescue StandardError
+        cleanup_failed_start(executor, reactor, backend_started)
+        raise
+      end
+
+      # @api private
+      # @since 0.1.1
+      def build_reactor(sessions)
+        Transport::Reactor.new(
+          on_tick: ->(now) { sessions.each { |session| session.clock_ticked(now) } },
+          clock: @clock,
+          on_error: ->(error) { report(error) }
+        )
+      end
+
+      # @api private
+      # @since 0.1.1
+      def build_session_factory(sessions, hub, executor, reactor)
+        SessionFactory.new(
+          executor: executor, reactor: reactor,
+          authentication: @session_dependencies.authentication,
+          channels: @session_dependencies.channels,
+          hub: hub, sessions: sessions, limits: @limits,
+          instrumenter: @instrumenter, clock: @clock
+        )
+      end
+
+      # @api private
+      # @since 0.1.1
+      def cleanup_failed_start(executor, reactor, backend_started)
+        safely { executor&.shutdown(SHUTDOWN_TIMEOUT) }
+        safely { reactor&.stop }
+        safely { @backend.stop } if backend_started
+      end
+
+      # @api private
+      # @since 0.1.1
+      def safely
+        yield
+      rescue StandardError
+        nil
       end
 
       # @api private

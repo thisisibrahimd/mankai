@@ -136,4 +136,28 @@ RSpec.describe Mankai::Sockets::Server do
     expect(reactor).to have_received(:stop).once
     expect(backend.stops).to eq(1)
   end
+
+  it "does not spawn executor or reactor when backend.start fails" do
+    allow(backend).to receive(:start).and_raise(RuntimeError, "backend down")
+    expect(Mankai::Sockets::Executor).not_to receive(:new)
+    expect(Mankai::Sockets::Transport::Reactor).not_to receive(:new)
+
+    expect { server.adopt(Object.new, {}) }.to raise_error(RuntimeError, "backend down")
+    expect(server.running?).to be(false)
+  end
+
+  it "cleans up executor and backend when reactor startup fails and remains retry-safe" do
+    fake_executor = instance_double(Mankai::Sockets::Executor, shutdown: nil)
+    allow(Mankai::Sockets::Executor).to receive(:new).and_return(fake_executor)
+    allow(Mankai::Sockets::Transport::Reactor).to receive(:new).and_raise(RuntimeError, "reactor boom")
+
+    expect { server.adopt(Object.new, {}) }.to raise_error(RuntimeError, "reactor boom")
+    expect(fake_executor).to have_received(:shutdown).once
+    expect(backend.stops).to eq(1)
+    expect(server.running?).to be(false)
+
+    allow(Mankai::Sockets::Transport::Reactor).to receive(:new).and_return(double(stop: nil))
+    expect { server.adopt(Object.new, {}) }.not_to raise_error
+    expect(server.running?).to be(true)
+  end
 end
