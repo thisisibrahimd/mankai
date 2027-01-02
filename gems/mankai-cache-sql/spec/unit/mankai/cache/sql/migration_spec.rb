@@ -49,4 +49,36 @@ RSpec.describe Mankai::Cache::SQL::Migration do
     expect { described_class.render(migration_dsl: "Kernel.system('id')") }
       .to raise_error(Mankai::Cache::ConfigurationError, /migration_dsl/)
   end
+
+  it "rejects invalid and path-traversal gateway names without creating files" do
+    Dir.mktmpdir do |root|
+      [
+        "../../../escaped",
+        "../cache",
+        "cache/nested",
+        "cache\\nested",
+        "Upper",
+        "123bad",
+        "",
+        :"../bad",
+        123,
+        false,
+        "bad\xff".dup.force_encoding("UTF-8")
+      ].each do |bad|
+        expect { described_class.install(root: root, out: StringIO.new, gateway: bad) }
+          .to raise_error(Mankai::Cache::ConfigurationError, /invalid gateway/)
+      end
+      expect(Dir.children(root)).to be_empty
+    end
+  end
+
+  it "detects existing migrations when root contains Dir.glob metacharacters" do
+    Dir.mktmpdir("mankai[cache]*?") do |root|
+      out = StringIO.new
+      first = described_class.install(root: root, out: out, now: Time.utc(2026, 1, 2, 3, 4, 5))
+      second = described_class.install(root: root, out: out, now: Time.utc(2026, 1, 2, 3, 4, 6))
+      expect(second).to eq(first)
+      expect(out.string).to include("already exists")
+    end
+  end
 end
