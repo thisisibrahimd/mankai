@@ -44,6 +44,40 @@ RSpec.describe Mankai::Cache::ProviderSource do
   it "needs a path for the file store outside a Hanami app" do
     expect { container { |config| config.store = :file }["cache"] }
       .to raise_error(Mankai::Cache::ConfigurationError, /path/)
+    expect {
+      container { |config|
+        config.store = :file
+        config.store_options = {path: nil}
+      }["cache"]
+    }.to raise_error(Mankai::Cache::ConfigurationError, /path/)
+    expect {
+      container { |config|
+        config.store = :file
+        config.store_options = {path: ""}
+      }["cache"]
+    }.to raise_error(Mankai::Cache::ConfigurationError, /path/)
+  end
+
+  it "defaults nil or omitted :file path to Hanami.app.root/tmp/cache when inside a Hanami app" do
+    dir = Dir.mktmpdir("mankai-hanami")
+    fake_app = double(root: Pathname.new(dir))
+    stub_const("Hanami", Module.new)
+    allow(Hanami).to receive_messages(app?: true, app: fake_app)
+
+    cache = container { |config|
+      config.store = :file
+      config.store_options = {path: nil}
+    }["cache"]
+    expect(cache.store.path).to eq(File.expand_path(File.join(dir, "tmp", "cache")))
+
+    expect {
+      container { |config|
+        config.store = :file
+        config.store_options = {path: ""}
+      }["cache"]
+    }.to raise_error(Mankai::Cache::ConfigurationError, /path/)
+  ensure
+    FileUtils.rm_rf(dir)
   end
 
   it "takes a store object or a factory called with the container" do
