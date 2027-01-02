@@ -12,6 +12,12 @@ module Mankai
         # @api private
         # @since 0.1.0
         class ForkedChildren
+          # Seconds to wait after SIGQUIT before escalating to SIGKILL in #terminate.
+          #
+          # @api private
+          # @since 0.3.0
+          TERMINATE_TIMEOUT = 5
+
           # @param build [#call] builds a process from a Spec, in the child
           # @param boot_timeout [Numeric] seconds a child has to register itself before it is killed
           #   and replaced (e.g. stuck loading the app)
@@ -20,11 +26,12 @@ module Mankai
           #   store's database)
           # @param fork_lock [Mutex] held around each fork, and by the supervisor's threads while
           #   they use the database
+          # @param terminate_timeout [Numeric] seconds to wait for SIGQUIT before SIGKILL
           #
           # @api private
           # @since 0.1.0
           def initialize(build:, store:, logger:, on_error:, boot_timeout:, databases: [store.db],
-                         fork_lock: Mutex.new)
+                         fork_lock: Mutex.new, terminate_timeout: TERMINATE_TIMEOUT)
             @build = build
             @store = store
             @databases = databases
@@ -32,6 +39,7 @@ module Mankai
             @logger = logger
             @on_error = on_error
             @boot_timeout = boot_timeout
+            @terminate_timeout = terminate_timeout
             @children = {} # pid => spec
             @booting = {} # pid => monotonic start time, until the child registers
           end
@@ -80,18 +88,20 @@ module Mankai
             end
           end
 
-          # Children exit at once; their in-flight jobs are released by the supervisor.
+          # Children exit at once; their in-flight jobs are released by the supervisor. Escalates
+          # to SIGKILL if a child does not exit within `@terminate_timeout` seconds.
           #
           # @api private
           # @since 0.1.0
           def terminate
             signal("QUIT")
-            @children.each_key do |pid|
-              ::Process.wait(pid)
-            rescue Errno::ECHILD
-              nil
+            wait_for_exit(@terminate_timeout)
+            unless @children.empty?
+              signal("KILL")
+              reap_blocking
             end
             @children.clear
+            @booting.clear
           end
 
           private
@@ -99,6 +109,11 @@ module Mankai
           # @api private
           # @since 0.1.0
           def run_child(spec, supervisor_id)
+            # Clear inherited supervisor traps immediately so a signal during boot never hangs
+            # the child waiting on the parent's sleeper.
+            trap("TERM") { exit!(0) }
+            trap("INT") { exit!(0) }
+            trap("QUIT") { exit!(0) }
             process = @build.call(spec, supervisor_id: supervisor_id)
             process.watch_supervisor(::Process.ppid)
             trap("TERM") { process.stop }
@@ -113,9 +128,46 @@ module Mankai
           end
 
           # @api private
+          # @since 0.3.0
+          def wait_for_exit(timeout)
+            deadline = monotonic + timeout
+            loop do
+              reap_known_pids
+              break if @children.empty? || monotonic >= deadline
+
+              sleep [0.05, deadline - monotonic].min.clamp(0.005, 0.05)
+            end
+          end
+
+          # @api private
+          # @since 0.3.0
+          def reap_known_pids
+            @children.keys.each do |pid|
+              waited_pid, = wait_child_nonblock(pid)
+              next unless waited_pid
+
+              @children.delete(pid)
+              @booting.delete(pid)
+            end
+          end
+
+          # @api private
+          # @since 0.3.0
+          def reap_blocking
+            @children.each_key do |pid|
+              ::Process.waitpid(pid)
+            rescue Errno::ECHILD
+              nil
+            end
+          end
+
+          # @api private
           # @since 0.1.0
           def kill_stuck_booting(supervisor_id)
-            @booting.each do |pid, started|
+            @booting.keys.each do |pid|
+              started = @booting[pid]
+              next unless started
+
               if @store.processes.find(pid: pid, supervisor_id: supervisor_id)
                 @booting.delete(pid)
               elsif monotonic - started > @boot_timeout
@@ -137,23 +189,34 @@ module Mankai
           # @since 0.1.0
           def reap(supervisor_id, warn:)
             exited = []
-            loop do
-              pid, status = ::Process.waitpid2(-1, ::Process::WNOHANG)
-              break unless pid
+            @children.keys.each do |pid|
+              waited_pid, status = wait_child_nonblock(pid)
+              next unless waited_pid
 
-              spec = @children.delete(pid) or next
+              spec = @children.delete(pid)
+              @booting.delete(pid)
               fail_jobs_of(pid, status, supervisor_id)
-              if warn
-                Jobs::Logging.warn(
-                  @logger, "process exited",
-                  kind: spec.kind, pid: pid, status: status.inspect
-                )
-              end
+              log_child_exit(spec, pid, status) if warn
               exited << spec
             end
             exited
+          end
+
+          # @api private
+          # @since 0.3.0
+          def wait_child_nonblock(pid)
+            ::Process.waitpid2(pid, ::Process::WNOHANG)
           rescue Errno::ECHILD
-            exited
+            [pid, nil]
+          end
+
+          # @api private
+          # @since 0.3.0
+          def log_child_exit(spec, pid, status)
+            Jobs::Logging.warn(
+              @logger, "process exited",
+              kind: spec.kind, pid: pid, status: status.inspect
+            )
           end
 
           # A child that exited without deregistering (crash, KILL, out of memory) leaves its row

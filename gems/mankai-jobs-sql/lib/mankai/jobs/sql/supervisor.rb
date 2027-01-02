@@ -91,12 +91,28 @@ module Mankai
           until stopped?
             @sleeper.sleep(1)
             handle_signals
-            unless stopped?
-              @children.replace_dead(supervisor_id: id)
-            end
+            replace_dead_children unless stopped?
           end
+        ensure
+          stop_children
+        end
+
+        # @api private
+        # @since 0.3.0
+        def replace_dead_children
+          @children.replace_dead(supervisor_id: id)
+        rescue StandardError => exception
+          log_error(exception)
+        end
+
+        # @api private
+        # @since 0.3.0
+        def stop_children
+          return if @children.empty?
 
           @immediate ? terminate_immediately : terminate_gracefully
+        rescue StandardError => exception
+          log_error(exception)
         end
 
         # Stopping on purpose (TERM past the timeout, or QUIT) is not a crash: children that did not
