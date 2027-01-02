@@ -478,4 +478,57 @@ RSpec.describe Mankai::Cache do
         .to raise_error(Mankai::Cache::SerializationError, /65535/)
     end
   end
+
+  describe "fetch, read_multi, and fetch_multi edge cases" do
+    it "does not resurrect an expired stale entry when race_condition_ttl and skip_nil: true receive nil" do
+      cache.write("item", "stale", expires_in: 10)
+      clock.advance(11)
+
+      result = cache.fetch("item", race_condition_ttl: 30, skip_nil: true) { |_key| nil }
+      expect(result).to be_nil
+      expect(cache.read("item")).to be_nil
+      expect(cache.exist?("item")).to be(false)
+    end
+
+    it "rejects unknown keyword options on fetch and fetch_multi on both hits and misses before running blocks" do
+      cache.write("hit", "cached")
+      ran = false
+
+      expect { cache.fetch("hit", expire_in: 60) { ran = true } }.to raise_error(ArgumentError, /expire_in/)
+      expect { cache.fetch("miss", expire_in: 60) { ran = true } }.to raise_error(ArgumentError, /expire_in/)
+      expect { cache.fetch_multi("hit", expire_in: 60) { ran = true } }.to raise_error(ArgumentError, /expire_in/)
+      expect { cache.fetch_multi("miss", expire_in: 60) { ran = true } }.to raise_error(ArgumentError, /expire_in/)
+      expect(ran).to be(false)
+    end
+
+    it "preserves colliding keys and checks each key's version independently in read_multi and fetch_multi" do
+      cache.write("a", "val")
+      expect(cache.read_multi("a", :a)).to eq("a" => "val", :a => "val")
+
+      calls = []
+      fetched = cache.fetch_multi("a", :a) do |key|
+        calls << key
+        "computed"
+      end
+      expect(fetched).to eq("a" => "val", :a => "val")
+      expect(calls).to be_empty
+      expect(cache.read("a")).to eq("val")
+
+      v1 = Struct.new(:cache_key, :cache_version).new("book/1", "1")
+      v2 = Struct.new(:cache_key, :cache_version).new("book/1", "2")
+      cache.write(v2, "second")
+      expect(cache.read_multi(v1, v2)).to eq(v2 => "second")
+    end
+
+    it "invokes the fetch_multi block only once for duplicate missing keys" do
+      calls = []
+      result = cache.fetch_multi("miss", "miss", "other") do |key|
+        calls << key
+        "val:#{key}"
+      end
+
+      expect(calls).to eq(["miss", "other"])
+      expect(result).to eq("miss" => "val:miss", "other" => "val:other")
+    end
+  end
 end
