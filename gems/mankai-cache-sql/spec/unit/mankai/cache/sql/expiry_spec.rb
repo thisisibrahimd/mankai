@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 RSpec.describe Mankai::Cache::SQL::Expiry do
-  subject(:expiry) do
+  let(:expiry) do
     described_class.new(
       dataset: dataset,
       max_age: 60,

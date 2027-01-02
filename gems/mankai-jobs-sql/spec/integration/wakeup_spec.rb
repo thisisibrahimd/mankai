@@ -32,7 +32,7 @@ RSpec.describe "SQL wake-ups" do
       skip "#{DB.database_type} has no cross-process wake-ups" unless remote
 
       connect = remote.instance_variable_get(:@connect)
-      expect { 3.times { connect.call.disconnect } }.not_to(change { Sequel::DATABASES.size })
+      expect { 3.times { connect.call.disconnect } }.not_to change(Sequel::DATABASES, :size)
     end
 
     it "shares one mechanism between the backend's stores" do
@@ -164,77 +164,76 @@ RSpec.describe "SQL wake-ups" do
       thread&.join(10)
     end
   end
-end
 
-RSpec.describe "SQL wake-ups on PostgreSQL", if: DB.database_type == :postgres do
-  let(:echo_job) { Class.new(Mankai::Jobs::Job) { define_method(:call) { |**| Success() } } }
-  let(:events) { [] }
-  let(:recorder) do
-    recorded = events
-    Object.new.tap { |o| o.define_singleton_method(:event) { |name, **payload| recorded << [name, payload] } }
-  end
-  let(:connect) { -> { Sequel.connect(DATABASE_URL, max_connections: 1) } }
-  let(:notify) { Mankai::Jobs::SQL::Wakeup::Notify.new(channel: "jobs_ready", connect: connect) }
-  let(:stack) do
-    build_stack({"jobs.echo" => echo_job.new}, wakeup: Mankai::Jobs::SQL::Wakeup::Mechanism.new(remote: notify))
-  end
-  let(:heard) { Queue.new }
+  describe "on PostgreSQL", if: DB.database_type == :postgres do
+    let(:events) { [] }
+    let(:recorder) do
+      recorded = events
+      Object.new.tap { |o| o.define_singleton_method(:event) { |name, **payload| recorded << [name, payload] } }
+    end
+    let(:connect) { -> { Sequel.connect(DATABASE_URL, max_connections: 1) } }
+    let(:notify) { Mankai::Jobs::SQL::Wakeup::Notify.new(channel: "jobs_ready", connect: connect) }
+    let(:stack) do
+      build_stack({"jobs.echo" => echo_job.new}, wakeup: Mankai::Jobs::SQL::Wakeup::Mechanism.new(remote: notify))
+    end
+    let(:heard) { Queue.new }
 
-  def start_listener(**options)
-    Mankai::Jobs::SQL::Wakeup::Notify::Receiver.new(
-      channel: "jobs_ready", connect: connect, process_id: 7, events: recorder, **options
-    ).start(->(queues) { heard << queues }).tap { |listener| eventually { listener.healthy? } }
-  end
+    def start_listener(**options)
+      Mankai::Jobs::SQL::Wakeup::Notify::Receiver.new(
+        channel: "jobs_ready", connect: connect, process_id: 7, events: recorder, **options
+      ).start(->(queues) { heard << queues }).tap { |listener| eventually { listener.healthy? } }
+    end
 
-  it "sends one notification for a batch, when it commits" do
-    listener = start_listener
-    stack.enqueuer.call_many(Array.new(1000) { |n| ["jobs.echo", {}, {queue: n.even? ? "a" : "b"}] })
+    it "sends one notification for a batch, when it commits" do
+      listener = start_listener
+      stack.enqueuer.call_many(Array.new(1000) { |n| ["jobs.echo", {}, {queue: n.even? ? "a" : "b"}] })
 
-    expect(heard.pop(timeout: 5)).to eq(%w[a b])
-    expect(heard.pop(timeout: 1.5)).to be_nil
-  ensure
-    listener&.stop
-  end
+      expect(heard.pop(timeout: 5)).to eq(%w[a b])
+      expect(heard.pop(timeout: 1.5)).to be_nil
+    ensure
+      listener&.stop
+    end
 
-  it "sends nothing when the transaction rolls back" do
-    listener = start_listener
-    DB.transaction(rollback: :always) { stack.enqueuer.call("jobs.echo") }
+    it "sends nothing when the transaction rolls back" do
+      listener = start_listener
+      DB.transaction(rollback: :always) { stack.enqueuer.call("jobs.echo") }
 
-    expect(heard.pop(timeout: 1.5)).to be_nil
-  ensure
-    listener&.stop
-  end
+      expect(heard.pop(timeout: 1.5)).to be_nil
+    ensure
+      listener&.stop
+    end
 
-  it "wakes within a fraction of a second of another connection's commit" do
-    listener = start_listener
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    stack.enqueuer.call("jobs.echo", {}, queue: "mailers")
+    it "wakes within a fraction of a second of another connection's commit" do
+      listener = start_listener
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      stack.enqueuer.call("jobs.echo", {}, queue: "mailers")
 
-    expect(heard.pop(timeout: 5)).to eq(%w[mailers])
-    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 0.5
-  ensure
-    listener&.stop
-  end
+      expect(heard.pop(timeout: 5)).to eq(%w[mailers])
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 0.5
+    ensure
+      listener&.stop
+    end
 
-  it "reports a killed listening connection, reconnects and reports the recovery" do
-    listener = start_listener(min_backoff: 0.05)
-    pids = DB.fetch("SELECT pid FROM pg_stat_activity WHERE query LIKE 'LISTEN%' AND pid <> pg_backend_pid()").map(:pid)
-    pids.each { |pid| DB.get(Sequel.function(:pg_terminate_backend, pid)) }
+    it "reports a killed listening connection, reconnects and reports the recovery" do
+      listener = start_listener(min_backoff: 0.05)
+      pids = DB.fetch("SELECT pid FROM pg_stat_activity WHERE query LIKE 'LISTEN%' AND pid <> pg_backend_pid()").map(:pid)
+      pids.each { |pid| DB.get(Sequel.function(:pg_terminate_backend, pid)) }
 
-    eventually { events.map(&:first) == %i[wakeup_lost wakeup_restored] }
-    expect(events.first.last).to include(process_id: 7, mechanism: :notify)
-    expect(listener.healthy?).to be(true)
-    expect(heard.pop(timeout: 1)).to eq([]) # the loss woke the worker for any queue
-    stack.enqueuer.call("jobs.echo")
-    expect(heard.pop(timeout: 5)).to eq(%w[default])
-  ensure
-    listener&.stop
-  end
+      eventually { events.map(&:first) == %i[wakeup_lost wakeup_restored] }
+      expect(events.first.last).to include(process_id: 7, mechanism: :notify)
+      expect(listener.healthy?).to be(true)
+      expect(heard.pop(timeout: 1)).to eq([]) # the loss woke the worker for any queue
+      stack.enqueuer.call("jobs.echo")
+      expect(heard.pop(timeout: 5)).to eq(%w[default])
+    ensure
+      listener&.stop
+    end
 
-  it "keeps payloads short" do
-    expect(Mankai::Jobs::SQL::Wakeup::Notify.payload(%w[a b])).to eq("a,b")
-    expect(Mankai::Jobs::SQL::Wakeup::Notify.payload(["x" * 7001])).to eq("")
-    expect(Mankai::Jobs::SQL::Wakeup::Notify.payload(["a,b"])).to eq("")
-    expect(Mankai::Jobs::SQL::Wakeup::Notify.queues("")).to eq([])
+    it "keeps payloads short" do
+      expect(Mankai::Jobs::SQL::Wakeup::Notify.payload(%w[a b])).to eq("a,b")
+      expect(Mankai::Jobs::SQL::Wakeup::Notify.payload(["x" * 7001])).to eq("")
+      expect(Mankai::Jobs::SQL::Wakeup::Notify.payload(["a,b"])).to eq("")
+      expect(Mankai::Jobs::SQL::Wakeup::Notify.queues("")).to eq([])
+    end
   end
 end

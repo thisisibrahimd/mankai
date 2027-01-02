@@ -18,7 +18,7 @@ module Mankai
         check_id!(id)
         check_channel!(channel)
         raise ArgumentError, "subscription params must be a Hash" unless params.is_a?(Hash)
-        unless streams.is_a?(Array) && streams.all? { |stream| stream.is_a?(Stream) }
+        unless streams.is_a?(Array) && streams.all?(Stream)
           raise ArgumentError, "subscription streams must be an Array of Streams"
         end
 

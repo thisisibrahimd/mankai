@@ -34,3 +34,52 @@ Performance:
 
 RSpec:
   Enabled: true
+
+# Hanakai's shared RuboCop config disables Metrics/MethodLength and Metrics/BlockLength;
+# mirror that for specs so multi-assertion and lifecycle/concurrency examples stay readable.
+RSpec/ExampleLength:
+  Enabled: false
+
+RSpec/MultipleExpectations:
+  Enabled: false
+
+RSpec/MultipleMemoizedHelpers:
+  Max: 10
+
+# Integration, feature, request, hardening, and cross-file tooling specs test scenarios
+# across multiple collaborators rather than a single class matching a 1:1 file path.
+RSpec/DescribeClass:
+  Exclude:
+    - "**/spec/integration/**/*.rb"
+    - "**/spec/**/integration_spec.rb"
+    - "**/spec/requests/**/*.rb"
+    - "**/spec/features/**/*.rb"
+    - "**/spec/system/**/*.rb"
+    - "tools/hardening/spec/**/*.rb"
+    - "tools/principles/spec/**/*.rb"
+    # Cross-class feature/contract unit specs:
+    - "gems/mankai-jobs/spec/unit/mankai/jobs/job_ids_spec.rb"
+    - "gems/mankai-jobs/spec/unit/mankai/jobs/library_jobs_spec.rb"
+    - "gems/mankai-jobs-sql/spec/unit/mankai/jobs/sql/timezone_spec.rb"
+    - "gems/mankai-sockets/spec/unit/mankai/sockets/value_objects_spec.rb"
+
+RSpec/SpecFilePathFormat:
+  Exclude:
+    - "**/spec/integration/**/*.rb"
+    - "**/spec/requests/**/*.rb"
+    - "**/spec/features/**/*.rb"
+    - "**/spec/system/**/*.rb"
+    - "examples/demo_app/spec/**/*.rb"
+    - "tools/hardening/spec/**/*.rb"
+    - "tools/principles/spec/**/*.rb"
+
+RSpec/AroundBlock:
+  Exclude:
+    # Tests Mankai::Jobs::Job.around callback DSL, not an RSpec around hook.
+    - "gems/mankai-jobs/spec/integration/job_features_spec.rb"
+
+RSpec/RemoveConst:
+  Exclude:
+    # Dynamically loaded cli.rb / autoload fixture defines constants that must be torn down.
+    - "gems/mankai-jobs/spec/unit/mankai/jobs/cli_spec.rb"
+    - "gems/mankai-sockets/spec/integration/provider_source_spec.rb"

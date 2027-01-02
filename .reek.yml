@@ -1,14 +1,45 @@
 # Reek configuration for Mankai.
 #
-# All default Reek smell detectors stay enabled. Pre-existing warnings are
-# tracked in the ratchet baseline at tools/quality/reek_baseline.yml and
-# checked via `make lint/reek` (and `make lint/quality` / `make lint/all`).
+# Pre-existing warnings are tracked in the ratchet baseline at
+# tools/quality/reek_baseline.yml and checked via `make lint/reek`
+# (and `make lint/quality` / `make lint/all`).
 #
 # Run Reek directly on any file or directory:
 #   bundle exec reek gems/mankai-jobs/lib
 #
 # Strict burndown run (ignores the baseline):
 #   QUALITY_STRICT=1 make lint/quality
+
+detectors:
+  # Default 5 flags short, clear Ruby methods; 12 catches genuinely long methods
+  # alongside RuboCop's Metrics/AbcSize (25) and Metrics/CyclomaticComplexity (12).
+  TooManyStatements:
+    max_statements: 12
+
+  # Default 1 flags two-call patterns like before/after timestamps or hash lookups;
+  # 2 catches 3+ repeated expressions worth extracting.
+  DuplicateMethodCall:
+    max_calls: 2
+
+  # Idiomatic Ruby keyword-argument initializers commonly accept 4-5 kwargs.
+  LongParameterList:
+    max_params: 5
+
+  # Stateful stores, runners, and supervisors legitimately hold 5-6 collaborators.
+  TooManyInstanceVariables:
+    max_instance_variables: 6
+
+directories:
+  # Hanami demo app boilerplate subclasses (Action, View, Relation, Repo, etc.)
+  # and framework action callbacks (#handle) are self-evident.
+  "examples/demo_app":
+    IrresponsibleModule:
+      enabled: false
+  "examples/demo_app/app/actions":
+    FeatureEnvy:
+      enabled: false
+    UtilityFunction:
+      enabled: false
 
 exclude_paths:
   - .bundle

@@ -5,11 +5,11 @@ require "stringio"
 
 RSpec.describe Mankai::Jobs::SQL::Supervisor::ForkedChildren do
   let(:fork_lock) { Mutex.new }
-  let(:database) { double("database") }
+  let(:database) { instance_double(Sequel::Database) }
   let(:spec) { Mankai::Jobs::SQL::Supervisor::Spec.new(kind: :worker, options: {}) }
   let(:children) do
     described_class.new(
-      build: ->(*, **) {}, store: double("store"), logger: Logger.new(StringIO.new),
+      build: ->(*, **) {}, store: instance_double(Mankai::Jobs::SQL::Store), logger: Logger.new(StringIO.new),
       on_error: ->(_error) {}, boot_timeout: 5, databases: [database], fork_lock: fork_lock
     )
   end
@@ -51,8 +51,8 @@ RSpec.describe Mankai::Jobs::SQL::Supervisor::ForkedChildren do
   end
 
   it "reaps only known child PIDs and removes reaped PIDs from @booting", if: Process.respond_to?(:fork) do
-    processes = double("processes", find: nil)
-    store = double("store", processes: processes)
+    processes = instance_double(Mankai::Jobs::SQL::ProcessRegistry, find: nil)
+    store = instance_double(Mankai::Jobs::SQL::Store, processes: processes)
     managed = described_class.new(
       build: ->(*, **) {}, store: store, logger: Logger.new(StringIO.new),
       on_error: ->(_error) {}, boot_timeout: 5, databases: [database], fork_lock: fork_lock
@@ -75,10 +75,10 @@ RSpec.describe Mankai::Jobs::SQL::Supervisor::ForkedChildren do
 
     status = instance_double(Process::Status, inspect: "#<Process::Status: pid 4242 exit 1>")
     allow(Process).to receive(:waitpid2).and_call_original
-    expect(Process).not_to receive(:waitpid2).with(-1, anything)
     allow(Process).to receive(:waitpid2).with(4242, Process::WNOHANG).and_return([4242, status])
 
     exited = managed.send(:reap, "s1", warn: false)
+    expect(Process).not_to have_received(:waitpid2).with(-1, anything)
     expect(exited).to eq([spec])
     expect(managed).to be_empty
     expect(managed.instance_variable_get(:@booting)).to be_empty
@@ -100,9 +100,9 @@ RSpec.describe Mankai::Jobs::SQL::Supervisor::ForkedChildren do
   end
 
   it "purges stale PIDs when Process.waitpid2 raises Errno::ECHILD" do
-    database = double("database")
-    processes = double("processes", find: nil)
-    store = double("store", processes: processes)
+    database = instance_double(Sequel::Database)
+    processes = instance_double(Mankai::Jobs::SQL::ProcessRegistry, find: nil)
+    store = instance_double(Mankai::Jobs::SQL::Store, processes: processes)
     managed = described_class.new(
       build: ->(*, **) {}, store: store, logger: Logger.new(StringIO.new),
       on_error: ->(_error) {}, boot_timeout: 5, databases: [database], fork_lock: fork_lock
@@ -120,10 +120,10 @@ RSpec.describe Mankai::Jobs::SQL::Supervisor::ForkedChildren do
   end
 
   it "replaces dead children and reports the error when fail_jobs_of hits a transient DB error" do
-    database = double("database")
-    processes = double("processes")
+    database = instance_double(Sequel::Database)
+    processes = instance_double(Mankai::Jobs::SQL::ProcessRegistry)
     allow(processes).to receive(:find).and_raise(Sequel::DatabaseDisconnectError, "db down")
-    store = double("store", processes: processes)
+    store = instance_double(Mankai::Jobs::SQL::Store, processes: processes)
     errors = []
     managed = described_class.new(
       build: ->(*, **) {}, store: store, logger: Logger.new(StringIO.new),
@@ -153,7 +153,7 @@ RSpec.describe Mankai::Jobs::SQL::Supervisor::ForkedChildren do
         ready_w.close
         Queue.new.pop
       },
-      store: double("store"), logger: Logger.new(StringIO.new),
+      store: instance_double(Mankai::Jobs::SQL::Store), logger: Logger.new(StringIO.new),
       on_error: ->(_error) {}, boot_timeout: 5, databases: [DB],
       fork_lock: fork_lock, terminate_timeout: 0.1
     )
@@ -183,7 +183,7 @@ RSpec.describe Mankai::Jobs::SQL::Supervisor::ForkedChildren do
         ready_w.close
         Queue.new.pop
       },
-      store: double("store"), logger: Logger.new(StringIO.new),
+      store: instance_double(Mankai::Jobs::SQL::Store), logger: Logger.new(StringIO.new),
       on_error: ->(_error) {}, boot_timeout: 5, databases: [DB],
       fork_lock: fork_lock, terminate_timeout: 2.0
     )

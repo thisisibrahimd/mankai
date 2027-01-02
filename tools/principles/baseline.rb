@@ -52,7 +52,7 @@ module Mankai
           # CI fails on any new violation AND on any stale entry that has already been fixed.
 
         YAML
-        body = map.empty? ? "{}\n" : YAML.dump(map, line_width: -1).sub(/\A---\n/, "")
+        body = map.empty? ? "{}\n" : YAML.dump(map, line_width: -1).delete_prefix("---\n")
         @path.write("#{header}#{body}")
       end
     end

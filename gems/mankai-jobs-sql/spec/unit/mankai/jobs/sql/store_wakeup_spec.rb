@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-RSpec.describe Mankai::Jobs::SQL::Store, "wake-up signals" do
+RSpec.describe Mankai::Jobs::SQL::Store do
   let(:recording_wakeup) do
     Class.new do
       attr_reader :signals

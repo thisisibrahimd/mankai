@@ -18,6 +18,8 @@ RSpec.describe "Mankai::Jobs::CLI" do
     end
   end
 
+  let(:cli_cleanup) { [] }
+
   before do
     registered = registrations
     command_base = fake_command_class
@@ -44,12 +46,14 @@ RSpec.describe "Mankai::Jobs::CLI" do
 
     stub_const("Hanami", fake_hanami)
 
-    @cli_already_defined = Mankai::Jobs.const_defined?(:CLI, false)
-    load SPEC_ROOT.join("..", "lib", "mankai", "jobs", "cli.rb").to_s unless @cli_already_defined
+    unless Mankai::Jobs.const_defined?(:CLI, false)
+      cli_cleanup << :remove
+      load SPEC_ROOT.join("..", "lib", "mankai", "jobs", "cli.rb").to_s
+    end
   end
 
   after do
-    Mankai::Jobs.send(:remove_const, :CLI) if !@cli_already_defined && Mankai::Jobs.const_defined?(:CLI, false)
+    Mankai::Jobs.send(:remove_const, :CLI) if cli_cleanup.include?(:remove) && Mankai::Jobs.const_defined?(:CLI, false)
   end
 
   describe "command registration" do

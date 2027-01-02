@@ -26,7 +26,7 @@ module Mankai
         @same_origin = allowed == :same_origin
         @origins = if @same_origin
                      []
-                   elsif allowed.is_a?(Array) && allowed.all? { |pattern| pattern.is_a?(String) }
+                   elsif allowed.is_a?(Array) && allowed.all?(String)
                      allowed.map { |pattern| parse_pattern(pattern) }
                    else
                      raise ConfigurationError,

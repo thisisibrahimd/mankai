@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-RSpec.describe "SQL processes" do
+RSpec.describe Mankai::Jobs::SQL::Processes do
   let(:performed) { Queue.new }
 
   let(:job_class) do
@@ -71,7 +71,8 @@ RSpec.describe "SQL processes" do
     run_in_thread(supervisor) do
       worker_id = eventually { DB[tables[:processes]].where(kind: "worker").get(:id) }
       DB[tables[:processes]].where(id: worker_id).delete # heartbeat notices, the worker stops
-      eventually(timeout: 10) { DB[tables[:processes]].where(kind: "worker").exclude(id: worker_id).count == 1 }
+      replaced = eventually(timeout: 10) { DB[tables[:processes]].where(kind: "worker").exclude(id: worker_id).count == 1 }
+      expect(replaced).to be(true)
     end
   end
 
@@ -157,16 +158,16 @@ RSpec.describe "SQL processes" do
     aborted = backend(dispatchers: []).supervisor(mode: :async, only: [:worker])
     aborted_children = aborted.instance_variable_get(:@children)
     allow(aborted_children).to receive(:start).and_raise(RuntimeError, "boom during start")
-    allow(aborted_children).to receive(:empty?).and_return(false)
-    expect(aborted_children).to receive(:stop)
+    allow(aborted_children).to receive_messages(empty?: false, stop: nil)
     expect { aborted.send(:work) }.to raise_error(RuntimeError, "boom during start")
+    expect(aborted_children).to have_received(:stop)
 
     failing_stop = backend(dispatchers: []).supervisor(mode: :async, only: [:worker])
     failing_children = failing_stop.instance_variable_get(:@children)
     allow(failing_children).to receive(:stop).and_raise(Sequel::DatabaseDisconnectError, "db lost")
-    allow(failing_children).to receive(:empty?).and_return(false)
-    expect(failing_children).to receive(:terminate)
+    allow(failing_children).to receive_messages(empty?: false, terminate: nil)
     expect { failing_stop.send(:terminate_gracefully) }.to raise_error(Sequel::DatabaseDisconnectError, "db lost")
+    expect(failing_children).to have_received(:terminate)
   end
 
   it "retains previously loaded dynamic recurring tasks in Scheduler across transient DB errors" do

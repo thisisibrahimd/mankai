@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 RSpec.describe Mankai::Jobs::SQL::Record do
+  subject(:record) { described_class.new(row) }
+
   let(:now) { Time.utc(2026, 1, 1, 12) }
   let(:row) do
     {
@@ -10,8 +12,6 @@ RSpec.describe Mankai::Jobs::SQL::Record do
       unique_key: "jobs.x/1", unique_period: nil
     }
   end
-
-  subject(:record) { described_class.new(row) }
 
   it "reads columns, treating ones missing from older schemas as nil" do
     expect(record).to have_attributes(id: 7, queue: "default", preserve_finished: nil, output: nil)

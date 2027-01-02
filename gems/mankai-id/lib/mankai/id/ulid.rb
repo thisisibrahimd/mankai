@@ -16,6 +16,7 @@ module Mankai
     #
     # @api public
     # @since 0.1.0
+    # :reek:TooManyConstants { max_constants: 10 }
     module ULID
       extend Dry::Monads[:result]
 
@@ -118,7 +119,7 @@ module Mankai
           return Failure(:not_lowercase) if str.match?(/[A-Z]/)
 
           str.each_byte do |byte|
-            return Failure(:invalid_character) if DECODING[byte].nil?
+            return Failure(:invalid_character) unless DECODING[byte]
           end
           return Failure(:overflow) if DECODING[str.getbyte(0)] > 7
 
@@ -248,7 +249,7 @@ module Mankai
             end
 
             milliseconds = timestamp_ms(Time.now)
-            if @last_ms.nil? || milliseconds > @last_ms
+            if !@last_ms || milliseconds > @last_ms
               @last_ms = milliseconds
               @last_random = random_value(nil)
             else
@@ -310,6 +311,7 @@ module Mankai
 
         # @api private
         # @since 0.1.0
+        # :reek:ManualDispatch
         def responds_to?(object, method_name)
           object.respond_to?(method_name)
         rescue NoMethodError
@@ -351,10 +353,7 @@ module Mankai
         # @api private
         # @since 0.1.0
         def kind?(value, klass)
-          case value
-          when klass then true
-          else false
-          end
+          Module.instance_method(:===).bind_call(klass, value)
         end
 
         # @api private

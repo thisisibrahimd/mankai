@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 RSpec.describe Mankai::Sockets::SQL::Listener do
-  subject(:listener) do
+  let(:listener) do
     described_class.new(
       db: DB, table: table, hashes: -> { hashes }, streams: ->(hash) { names[hash] },
       on_message: ->(broadcast) { received << broadcast }, polling_interval: 0.01,

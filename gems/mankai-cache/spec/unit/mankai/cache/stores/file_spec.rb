@@ -53,11 +53,23 @@ RSpec.describe Mankai::Cache::Stores::File do
     digest = Digest::SHA256.hexdigest("n")
     lock_path = File.join(dir, digest[0, 2], digest[2, 2], "#{digest}.lock")
     locks = 0
-    allow_any_instance_of(File).to receive(:flock).and_wrap_original do |original, *args|
-      locks += 1
-      # Cleanup deletes the file after this process opened it, before it locks it.
-      File.delete(lock_path) if locks == 1
-      original.call(*args)
+    allow(File).to receive(:open).and_wrap_original do |open_orig, *open_args, **open_kwargs, &blk|
+      stub_lock = lambda do |file|
+        if open_args.first == lock_path
+          allow(file).to receive(:flock).and_wrap_original do |flock_orig, *flock_args|
+            locks += 1
+            # Cleanup deletes the file after this process opened it, before it locks it.
+            File.delete(lock_path) if locks == 1
+            flock_orig.call(*flock_args)
+          end
+        end
+        file
+      end
+      if blk
+        open_orig.call(*open_args, **open_kwargs) { |file| blk.call(stub_lock.call(file)) }
+      else
+        stub_lock.call(open_orig.call(*open_args, **open_kwargs))
+      end
     end
 
     store.update("n") { |data| [(Integer(data || "0") + 1).to_s, nil] }
@@ -68,7 +80,7 @@ RSpec.describe Mankai::Cache::Stores::File do
 
   it "increments safely from several processes" do
     path = dir
-    pids = 4.times.map do
+    pids = Array.new(4) do
       fork do
         child = described_class.new(path: path)
         50.times { child.update("n") { |data| [(Integer(data || "0") + 1).to_s, nil] } }
@@ -231,10 +243,22 @@ RSpec.describe Mankai::Cache::Stores::File do
 
   it "recovers when clear removes the directory during update locking" do
     locks = 0
-    allow_any_instance_of(File).to receive(:flock).and_wrap_original do |original, *args|
-      locks += 1
-      store.clear if locks == 1
-      original.call(*args)
+    allow(File).to receive(:open).and_wrap_original do |open_orig, *open_args, **open_kwargs, &blk|
+      stub_lock = lambda do |file|
+        if open_args.first.to_s.end_with?(".lock")
+          allow(file).to receive(:flock).and_wrap_original do |flock_orig, *flock_args|
+            locks += 1
+            store.clear if locks == 1
+            flock_orig.call(*flock_args)
+          end
+        end
+        file
+      end
+      if blk
+        open_orig.call(*open_args, **open_kwargs) { |file| blk.call(stub_lock.call(file)) }
+      else
+        stub_lock.call(open_orig.call(*open_args, **open_kwargs))
+      end
     end
 
     store.update("counter") { |data| [(Integer(data || "0") + 1).to_s, nil] }

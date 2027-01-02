@@ -6,7 +6,7 @@ RSpec.describe Mankai::Sockets::Executor do
     queue = Queue.new
     executor.post { queue << :a }
     executor.post { queue << :b }
-    expect(2.times.map { queue.pop }).to contain_exactly(:a, :b)
+    expect(Array.new(2) { queue.pop }).to contain_exactly(:a, :b)
     executor.shutdown(1)
   end
 

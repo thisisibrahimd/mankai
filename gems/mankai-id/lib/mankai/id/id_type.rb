@@ -107,7 +107,10 @@ module Mankai
       # @api public
       # @since 0.1.0
       def ==(other)
-        other.is_a?(IdType) && other.prefix == prefix && other.delimiter == delimiter
+        case other
+        when IdType then [prefix, delimiter] == [other.prefix, other.delimiter]
+        else false
+        end
       end
       alias_method :eql?, :==
 

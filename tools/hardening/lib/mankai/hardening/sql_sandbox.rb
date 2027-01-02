@@ -54,7 +54,7 @@ module Mankai
 
       def setup
         @db = Sequel.connect(@url, **self.class.connection_options(@url, max_connections: @max_connections))
-        apply_schema!
+        apply_schema
         self
       end
 
@@ -68,10 +68,10 @@ module Mankai
         end
       end
 
-      def reset!
+      def reset
         case @schema
         when :jobs
-          Mankai::Jobs::SQL::Tables.new.to_h.values.reverse.each { |table| @db[table].delete }
+          Mankai::Jobs::SQL::Tables.new.to_h.values.reverse_each { |table| @db[table].delete }
         when :cache
           @db[Mankai::Cache::SQL::Store::DEFAULT_TABLE].delete
         when :sockets
@@ -93,7 +93,7 @@ module Mankai
 
       private
 
-      def apply_schema!
+      def apply_schema
         case @schema
         when :jobs
           require "mankai/jobs/sql"

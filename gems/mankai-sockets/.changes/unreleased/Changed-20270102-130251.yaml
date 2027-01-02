@@ -1,0 +1,3 @@
+kind: Changed
+body: 'Use yield in Session#post and Class-argument #all? checks in OriginPolicy, Session, and Subscription.'
+time: 2027-01-02T13:02:51.773657566Z

@@ -107,9 +107,9 @@ module Mankai
 
       # @api private
       # @since 0.1.0
-      def post(bytes: 0, &block)
+      def post(bytes: 0)
         @mailbox.post(bytes: bytes) do
-          block.call unless @state == :closed
+          yield unless @state == :closed
         end
       end
 
@@ -260,7 +260,7 @@ module Mankai
       # @since 0.1.0
       def valid_result?(subscription, result)
         streams = result.is_a?(Hash) ? result[:streams] : nil
-        unless streams.is_a?(Array) && streams.all? { |stream| stream.is_a?(Stream) }
+        unless streams.is_a?(Array) && streams.all?(Stream)
           reject(subscription.id, "invalid")
           return false
         end

@@ -36,7 +36,7 @@ RSpec.describe Mankai::Cache::SQL::Store do
   end
 
   it "increments safely from many threads" do
-    stores = 4.times.map { described_class.new(db: DB, expiry: :inline) }
+    stores = Array.new(4) { described_class.new(db: DB, expiry: :inline) }
     threads = stores.map do |each_store|
       Thread.new { 25.times { each_store.update("n") { |data| [(Integer(data || "0") + 1).to_s, nil] } } }
     end
@@ -45,7 +45,7 @@ RSpec.describe Mankai::Cache::SQL::Store do
   end
 
   it "increments new keys safely when the first increments race" do
-    stores = 4.times.map { described_class.new(db: DB, expiry: :inline) }
+    stores = Array.new(4) { described_class.new(db: DB, expiry: :inline) }
     20.times do |i|
       gate = Queue.new
       threads = stores.map do |each_store|
@@ -57,36 +57,39 @@ RSpec.describe Mankai::Cache::SQL::Store do
       stores.size.times { gate << true }
       threads.each(&:join)
     end
-    expect(20.times.map { |i| store.read("race#{i}") }).to all(eq("4"))
+    expect(Array.new(20) { |i| store.read("race#{i}") }).to all(eq("4"))
   end
 
   it "retries an update that the database aborted as a deadlock" do
+    fault_store = described_class.new(db: DB, expiry: :inline, clock: clock)
     calls = 0
-    allow(store).to receive(:update_once).and_wrap_original do |original, *args, &block|
+    allow(fault_store).to receive(:update_once).and_wrap_original do |original, *args, &block|
       calls += 1
       raise Sequel::SerializationFailure, "Deadlock found" if calls == 1
 
       original.call(*args, &block)
     end
-    store.update("n") { |data| [(Integer(data || "0") + 1).to_s, nil] }
-    expect(store.read("n")).to eq("1")
+    fault_store.update("n") { |data| [(Integer(data || "0") + 1).to_s, nil] }
+    expect(fault_store.read("n")).to eq("1")
     expect(calls).to eq(2)
   end
 
   it "raises a deadlock inside the caller's transaction instead of retrying" do
-    allow(store).to receive(:update_once).and_raise(Sequel::SerializationFailure, "Deadlock found")
+    fault_store = described_class.new(db: DB, expiry: :inline, clock: clock)
+    allow(fault_store).to receive(:update_once).and_raise(Sequel::SerializationFailure, "Deadlock found")
     expect do
-      DB.transaction { store.update("n") { |data| [data, nil] } }
+      DB.transaction { fault_store.update("n") { |data| [data, nil] } }
     end.to raise_error(Sequel::SerializationFailure)
-    expect(store).to have_received(:update_once).once
+    expect(fault_store).to have_received(:update_once).once
   end
 
   it "bounds retries and raises SerializationFailure when update_once keeps hitting insert conflicts" do
-    allow(store).to receive(:update_once).and_return(false)
+    fault_store = described_class.new(db: DB, expiry: :inline, clock: clock)
+    allow(fault_store).to receive(:update_once).and_return(false)
     expect do
-      DB.transaction { store.update("stuck") { |data| [data || "1", nil] } }
-    end.to raise_error(Sequel::SerializationFailure, /after #{described_class::UPDATE_ATTEMPTS} attempts/)
-    expect(store).to have_received(:update_once).exactly(described_class::UPDATE_ATTEMPTS).times
+      DB.transaction { fault_store.update("stuck") { |data| [data || "1", nil] } }
+    end.to raise_error(Sequel::SerializationFailure, /after #{described_class::UPDATE_ATTEMPTS} attempts/o)
+    expect(fault_store).to have_received(:update_once).exactly(described_class::UPDATE_ATTEMPTS).times
   end
 
   it "deduplicates identical key_hash entries in write_multi keeping the last value" do

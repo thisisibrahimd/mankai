@@ -37,7 +37,7 @@ RSpec.describe Mankai::Cache::Stores::Memory do
   end
 
   it "increments safely from many threads" do
-    threads = 8.times.map do
+    threads = Array.new(8) do
       Thread.new { 100.times { store.update("n") { |data| [(Integer(data || "0") + 1).to_s, nil] } } }
     end
     threads.each(&:join)

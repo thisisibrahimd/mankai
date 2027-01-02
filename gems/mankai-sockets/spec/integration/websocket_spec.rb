@@ -68,10 +68,10 @@ RSpec.describe "a real websocket" do
     )
   end
 
-  def wait_for
+  def wait_for(context = nil)
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 3
     until yield
-      raise "condition not met: #{@messages.inspect} closes=#{@closes.inspect}" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      raise "condition not met: #{context}" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
 
       sleep 0.01
     end
@@ -90,10 +90,10 @@ RSpec.describe "a real websocket" do
     driver = WebSocket::Driver.client(client_socket, protocols: [Mankai::Sockets::Protocol::SUBPROTOCOL])
     driver.headers["Origin"] = "http://127.0.0.1"
     driver.headers["Cookie"] = "user=7"
-    @messages = []
-    @closes = []
-    driver.on(:message) { |event| @messages << JSON.parse(event.data) }
-    driver.on(:close) { |event| @closes << event.code }
+    messages = []
+    closes = []
+    driver.on(:message) { |event| messages << JSON.parse(event.data) }
+    driver.on(:close) { |event| closes << event.code }
     driver.start
 
     pump = lambda do
@@ -103,22 +103,22 @@ RSpec.describe "a real websocket" do
     wait_for { pump.call; driver.ready_state == 1 }
 
     driver.text(JSON.generate(type: "hello"))
-    wait_for { pump.call; @messages.any? { |message| message["type"] == "welcome" } }
+    wait_for(messages) { pump.call; messages.any? { |message| message["type"] == "welcome" } }
 
     driver.text(JSON.generate(type: "subscribe", id: "s1", channel: "chat", params: {room: 1}))
-    wait_for { pump.call; @messages.any? { |message| message["type"] == "subscribed" } }
+    wait_for(messages) { pump.call; messages.any? { |message| message["type"] == "subscribed" } }
 
     driver.text(JSON.generate(type: "action", id: "s1", name: "speak", data: {body: "hi"}, ref: "r1"))
-    wait_for do
+    wait_for(messages) do
       pump.call
-      @messages.any? { |message| message["type"] == "message" } &&
-        @messages.any? { |message| message["type"] == "ack" }
+      messages.any? { |message| message["type"] == "message" } &&
+        messages.any? { |message| message["type"] == "ack" }
     end
-    expect(@messages.map { |message| message["type"] }).to include("welcome", "subscribed", "message", "ack")
-    expect(@messages.find { |message| message["type"] == "message" }["data"]).to eq("body" => "hi")
+    expect(messages.map { |message| message["type"] }).to include("welcome", "subscribed", "message", "ack")
+    expect(messages.find { |message| message["type"] == "message" }["data"]).to eq("body" => "hi")
 
     server.stop
-    wait_for { pump.call; @closes.include?(1001) }
+    wait_for(closes) { pump.call; closes.include?(1001) }
   ensure
     driver&.close
     socket&.close

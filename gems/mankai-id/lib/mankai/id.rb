@@ -88,9 +88,17 @@ module Mankai
       return Failure(:invalid_length) if str.length <= ULID::LENGTH
 
       parse_prefix(str[0, str.length - ULID::LENGTH], delimiter).bind do |prefix|
-        ULID.parse(str[-ULID::LENGTH..]).fmap do |value|
-          Id.new(prefix: utf8_copy(prefix), delimiter: utf8_copy(delimiter), ulid: value)
-        end
+        parse_with_prefix(str, prefix, delimiter)
+      end
+    end
+
+    # Parses the ULID tail and builds an {Id} for a validated prefix.
+    #
+    # @api private
+    # @since 0.1.0
+    def self.parse_with_prefix(str, prefix, delimiter)
+      ULID.parse(str[-ULID::LENGTH..]).fmap do |value|
+        Id.new(prefix: utf8_copy(prefix), delimiter: utf8_copy(delimiter), ulid: value)
       end
     end
 
@@ -128,21 +136,19 @@ module Mankai
     # @since 0.1.0
     def self.validate_prefix!(prefix)
       unless prefix.is_a?(String)
-        raise ConfigurationError,
-          "prefix must be a String of 1 to 63 lowercase ASCII letters (a-z), got #{prefix.inspect}"
+        invalid_config!("prefix must be a String of 1 to 63 lowercase ASCII letters (a-z), got", prefix)
       end
       unless utf8_compatible?(prefix)
-        raise ConfigurationError,
-          "prefix must be a valid UTF-8 or ASCII String, " \
-          "got #{prefix.encoding.name} encoding: #{prefix.inspect}"
+        invalid_config!(
+          "prefix must be a valid UTF-8 or ASCII String, got #{prefix.encoding.name} encoding:",
+          prefix
+        )
       end
       if prefix.empty? || prefix.length > 63
-        raise ConfigurationError,
-          "prefix must be 1 to 63 characters, got #{prefix.length}: #{prefix.inspect}"
+        invalid_config!("prefix must be 1 to 63 characters, got #{prefix.length}:", prefix)
       end
       unless prefix.match?(PREFIX_FORMAT)
-        raise ConfigurationError,
-          "prefix must contain only lowercase ASCII letters (a-z), got #{prefix.inspect}"
+        invalid_config!("prefix must contain only lowercase ASCII letters (a-z), got", prefix)
       end
 
       prefix
@@ -158,25 +164,32 @@ module Mankai
     # @api private
     # @since 0.1.0
     def self.validate_delimiter!(delimiter)
-      unless delimiter.is_a?(String)
-        raise ConfigurationError, "delimiter must be a String, got #{delimiter.inspect}"
-      end
+      invalid_config!("delimiter must be a String, got", delimiter) unless delimiter.is_a?(String)
       unless utf8_compatible?(delimiter)
-        raise ConfigurationError,
-          "delimiter must be a valid UTF-8 or ASCII String, " \
-          "got #{delimiter.encoding.name} encoding: #{delimiter.inspect}"
+        invalid_config!(
+          "delimiter must be a valid UTF-8 or ASCII String, got #{delimiter.encoding.name} encoding:",
+          delimiter
+        )
       end
       if delimiter.length > MAX_DELIMITER_LENGTH
-        raise ConfigurationError,
-          "delimiter must be at most #{MAX_DELIMITER_LENGTH} characters, " \
-          "got #{delimiter.length}: #{delimiter.inspect}"
+        invalid_config!(
+          "delimiter must be at most #{MAX_DELIMITER_LENGTH} characters, got #{delimiter.length}:",
+          delimiter
+        )
       end
       if delimiter.match?(/[\s[:cntrl:]]/)
-        raise ConfigurationError,
-          "delimiter must not contain whitespace or control characters, got #{delimiter.inspect}"
+        invalid_config!("delimiter must not contain whitespace or control characters, got", delimiter)
       end
 
       delimiter
+    end
+
+    # Raises {ConfigurationError} formatting the offending value once.
+    #
+    # @api private
+    # @since 0.1.0
+    def self.invalid_config!(message, value)
+      raise ConfigurationError, "#{message} #{value.inspect}"
     end
 
     # Extracts and validates the prefix from the portion of an id before the ULID.

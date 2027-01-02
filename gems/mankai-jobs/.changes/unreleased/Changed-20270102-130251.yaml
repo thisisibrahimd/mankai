@@ -1,0 +1,3 @@
+kind: Changed
+body: Extract Runner::KEYWORD_PARAM_TYPES constant to avoid per-iteration array allocations in Runner.accepts?.
+time: 2027-01-02T13:02:51.748679685Z

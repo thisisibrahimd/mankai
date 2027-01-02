@@ -43,8 +43,9 @@ RSpec.describe Mankai::Sockets::Endpoint do
   it "adopts a hijacked socket and returns the hijack response" do
     io = StringIO.new
     request_env = env("rack.hijack?" => true, "rack.hijack" => -> { io })
-    expect(server).to receive(:adopt).with(io, request_env)
+    allow(server).to receive(:adopt)
     expect(endpoint.call(request_env)).to eq([-1, {}, []])
+    expect(server).to have_received(:adopt).with(io, request_env)
   end
 
   it "closes the hijacked IO when server.adopt raises" do

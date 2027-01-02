@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 RSpec.describe Mankai::Jobs::Enqueuer do
+  subject(:enqueuer) { described_class.new(builder: builder, backend: backend) }
+
   let(:clock) { FakeClock.new }
 
   let(:welcome_job) do
@@ -37,8 +39,6 @@ RSpec.describe Mankai::Jobs::Enqueuer do
   end
   let(:builder) { Mankai::Jobs::EnvelopeBuilder.new(registry: registry, clock: clock, id_generator: -> { "uuid-1" }) }
   let(:backend) { Mankai::Jobs::Backends::Memory.new(runner: nil, clock: clock) }
-
-  subject(:enqueuer) { described_class.new(builder: builder, backend: backend) }
 
   it "builds an envelope from the job's settings and pushes it" do
     result = enqueuer.call("jobs.welcome", {user_id: 42})
