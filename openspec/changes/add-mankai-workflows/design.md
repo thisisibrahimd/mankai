@@ -98,11 +98,13 @@ mid-task.
 
 - **Five-stage lifecycle (principles 9 & 13):**
   - `prepare` registers all 16 `mankai.workflows.*` events on `notifications` up front (via
-    thread-safe `Instrumenter#register`, with zero-cost `Instrumenter::NULL` when absent).
-  - `start` validates configuration idempotently (0 threads, 0 DB queries, 0 extra pools) and
-    registers `workflows` (the client) plus the library job components.
-  - `stop` releases only resources owned by the provider; it never stops or disconnects a shared
-    `jobs_backend` or `transaction_database`.
+    thread-safe `Instrumenter#register`, with zero-cost `Instrumenter::NULL` when absent), without
+    caching a null `Instrumenter` if `notifications` is registered between `prepare` and `start`.
+  - `start` resets memoized collaborators so retries after a `ConfigurationError` rebuild cleanly,
+    validates configuration idempotently (0 threads, 0 DB queries, 0 extra pools), and registers
+    `workflows` (the client) plus the library job components.
+  - `stop` is idempotent and releases only resources owned by the provider; it never stops or
+    disconnects a shared `jobs_backend` or `transaction_database`.
 - **Explicit `library_jobs` wiring (principles 1, 3 & 9):** Apps configure
   `config.library_jobs = Mankai::Workflows::LIBRARY_JOBS` in `config/providers/queue.rb`. This keeps
   `Registry::Library` immutable after boot and lets lazy-booted workers (`hanami jobs start`)
@@ -133,7 +135,8 @@ the workflow. Instead:
   the activity. A stale or duplicate job updates nothing and exits.
 - On error, `Mankai::Workflows::RetryPolicy` (implementing `:constant`, `:linear`, and
   `:exponential` backoff with configurable `delay`, `max_delay`, and seconds-range `jitter` directly
-  rather than coupling to `@api private` `Mankai::Jobs::Backoff`) decides:
+  rather than coupling to `@api private` `Mankai::Jobs::Backoff`, validating finite non-negative
+  reals and capping extreme exponents) decides:
   - when attempts remain, re-enqueue with `wait:` in the same transaction as `attempt + 1`
   - otherwise, record `ActivityFailed` and enqueue a workflow task
 - Errors in the engine itself still raise, and mankai-jobs retries them. The attempt guard makes
@@ -166,8 +169,14 @@ interrupting `Timeout.timeout` as the default, which is unsafe for arbitrary cod
 | `workflow_timers` | PK `(run_id, seq)`; `fire_at`, `status` |
 
 - **JSON columns are `text`,** as in mankai-jobs-sql. All SQL uses Sequel's query DSL with bound
-  parameters (zero `Sequel.lit`), and `table_prefix` is validated against `/\A[a-z_][a-z0-9_]*\z/`
-  (`migration_dsl` against `%w[ROM::SQL Sequel]`; zero `eval` in `Migration.apply`).
+  parameters (zero `Sequel.lit`), and `table_prefix` is validated in valid UTF-8/ASCII against
+  `/\A[a-z_][a-z0-9_]*\z/` (`migration_dsl` against `%w[ROM::SQL Sequel]`; zero `eval` in
+  `Migration.apply`). All SQL timestamps normalize to UTC (`.getutc`) so non-UTC host timezones
+  with `Sequel.database_timezone = nil` never drift.
+- **Boundary validation:** JSON payloads reject circular references, excessive nesting depth,
+  invalid UTF-8/non-ASCII-compatible encodings, and non-finite floats (while allowing acyclic
+  shared DAGs); durations, timeouts, and retry delays reject `NaN`, `±Infinity`, `Complex`, and
+  overflow integers (`10**400`).
 - **Conflicting inserts don't raise.** They use `insert_conflict(:ignore)`, or
   `on_duplicate_key_update` on MySQL, as `semaphores.rb` does, so a unique violation never
   aborts the caller's transaction on PostgreSQL.

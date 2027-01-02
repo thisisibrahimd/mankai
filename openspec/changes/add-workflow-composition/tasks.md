@@ -33,8 +33,8 @@
 ## 6. Extensibility, search, and contracts
 
 - [ ] 6.1 Implement `notify` (via pre-registered `mankai.workflows.custom` event), thread-safe payload codec (`CodecError`, bounded inflate guidance, `Hanami::Settings` key docs), and the three interceptor chains (`Data.define` `InterceptorContext`), and verify specs for `specs/workflows/extensibility`
-- [ ] 6.2 Implement memo and declared search attributes with `list(where:)` (Sequel DSL only, zero `Sequel.lit`, key-presence checks, declared-key validation), extend both RSpec `store_examples.rb` and Minitest `store_contract.rb` + test kit helpers for Phase 2, and verify specs on the matrix
-- [ ] 6.3 Document the codec, interceptors, search, and README event/defaults parity, verify YARD `@api`/`@since`, add changelog fragments for both gems, and verify `make lint/all` and `make test/all`
+- [ ] 6.2 Implement memo and declared search attributes with `list(where:)` (Sequel DSL only, zero `Sequel.lit`, key-presence checks, UTC timestamp normalization for `workflow_updates.created_at`/`heartbeat_at`/`time_value`, declared-key validation), extend both RSpec `store_examples.rb` and Minitest `store_contract.rb` + test kit helpers + `tools/hardening/` (async token & search filter fuzzing, heartbeat lock-free IO, futures interleaving) for Phase 2, and verify specs on the matrix
+- [ ] 6.3 Document the codec, interceptors, search, and README event/defaults parity, verify YARD `@api`/`@since`, add changelog fragments for both gems, and verify `make lint/all`, `make test/hardening`, and `make test/all`
 
 ## 7. Integration
 

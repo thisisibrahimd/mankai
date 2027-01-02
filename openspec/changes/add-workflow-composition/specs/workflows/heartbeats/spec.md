@@ -34,17 +34,20 @@ raise `Mankai::Workflows::CancelledError` (`< Mankai::Workflows::Error`) inside 
   activity stops
 
 ### Requirement: Async completion
-An activity SHALL be able to finish without returning a result, and hand out a completion token.
-`complete_activity(token, result)` and `fail_activity(token, problem)` SHALL resolve it later.
-Tokens SHALL be at least 256 random bits, stored only as SHA-256 digests under a unique index,
-compared timing-safely where compared in Ruby, invalidated when the activity times out or the run
-closes, and valid for one completion. Non-String or malformed tokens SHALL return
-`Failure(:invalid_token)` rather than raising `NoMethodError`.
+An activity SHALL be able to finish without returning a result and hand out a one-time completion
+token. `complete_activity(token, result)` and `fail_activity(token, problem)` SHALL resolve it
+later, returning `Failure(:invalid_token)` when already used, timed out, or malformed.
 
 #### Scenario: Completing from a webhook
 - **WHEN** an activity hands its token to a payment provider, and the provider's webhook calls
   `complete_activity(token, {"paid" => true})`
 - **THEN** the workflow receives `Success({"paid" => true})`
+
+### Requirement: Async completion token security
+Completion tokens SHALL carry at least 256 random bits, be stored only as SHA-256 digests under a
+unique index, be compared timing-safely in Ruby, and be invalidated on timeout or run close.
+Non-String or malformed tokens SHALL return `Failure(:invalid_token)` without raising
+`NoMethodError`.
 
 #### Scenario: Reusing or presenting a malformed token
 - **WHEN** a token that has already been used, timed out, or is non-String/malformed is presented

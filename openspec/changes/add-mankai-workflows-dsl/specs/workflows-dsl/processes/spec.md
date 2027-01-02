@@ -24,21 +24,25 @@ setting allows that process kind for that document type.
 - **WHEN** a listed document contains `run: shell`, and `processes` doesn't allow it
 - **THEN** boot raises a configuration error naming the document and the task
 
-### Requirement: Running allowed processes securely
-Allowed processes SHALL run as activities, with `stdin`, `arguments`, `environment` and the kind's
-own options, enforcing secure defaults:
-- `Process.spawn` SHALL use `unsetenv_others: true` (passing only explicit `environment` entries,
-  never inheriting worker `ENV` secrets), `pgroup: true` with `SIGTERM`/`SIGKILL` (or
-  `docker rm -f`) cleanup on timeout/cancellation, and configurable `stdout`/`stderr` byte caps.
-- `run: shell` SHALL execute via explicit argv arrays (`command` + `arguments`) and SHALL reject
-  shell-string commands unless explicitly opted in per document (`allow_shell_string: true`).
-- `run: container` SHALL reject `--privileged`, host volume mounts, and `--network=host` by
-  default, enforcing configured image allowlists and CPU/memory limits.
-Their output SHALL follow `return`: `stdout` (the default), `stderr`, `code`, `all` or `none`.
+### Requirement: Running allowed processes
+Allowed processes SHALL run as activities with `stdin`, `arguments`, `environment`, and kind-specific
+options, returning output according to `return` (`stdout` default, `stderr`, `code`, `all`, or
+`none`). `run: shell` SHALL execute explicit argv arrays and reject shell-string commands unless
+opted in per document (`allow_shell_string: true`).
 
 #### Scenario: Returning the exit code
 - **WHEN** an allowed shell task runs `["sh", "-c", "exit 3"]` (or explicit argv) with `return: code`
-- **THEN** the task output is `3` and the child process never receives worker `ENV` secrets
+- **THEN** the task output is `3`
+
+### Requirement: Process isolation & resource defaults
+`Process.spawn` SHALL use `unsetenv_others: true` (never inheriting worker `ENV` secrets),
+`pgroup: true` with `SIGTERM`/`SIGKILL` (or `docker rm -f`) cleanup on timeout/cancellation, and
+`stdout`/`stderr` byte caps. `run: container` SHALL reject `--privileged`, host mounts, and
+`--network=host` by default and enforce image allowlists and CPU/memory limits.
+
+#### Scenario: Worker environment secrets stay isolated
+- **WHEN** an allowed shell or container task inspects its environment variables
+- **THEN** only explicitly declared `environment` entries are visible, never worker `ENV` secrets
 
 ### Requirement: Script languages
 `run: script` SHALL support `js` and `python`, run by the configured interpreters, from `code` or a

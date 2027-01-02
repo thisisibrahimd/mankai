@@ -7,20 +7,27 @@ priority, the CLI, and use outside Hanami.
 
 ## ADDED Requirements
 
-### Requirement: Provider lifecycle and explicit library_jobs
-A `workflows` provider source SHALL implement `prepare`, `start`, and `stop`:
-- `prepare` SHALL register all `mankai.workflows.*` events on `notifications` up front when present.
-- `start` SHALL validate configuration idempotently (spawning zero threads and running zero DB
-  queries), register the client as `workflows` and the library job components, and verify read-only
-  that the jobs provider's `library_jobs` maps `Mankai::Workflows::LIBRARY_JOBS` (raising an
-  actionable `Mankai::Workflows::ConfigurationError` showing the exact `config/providers/queue.rb`
-  line to add if missing).
-- `stop` SHALL release only resources owned by the provider and SHALL NEVER stop or disconnect a
-  shared `jobs_backend` or `transaction_database`.
+### Requirement: Provider lifecycle
+The `workflows` provider SHALL implement `prepare`, `start`, and `stop`:
+- `prepare` SHALL register `mankai.workflows.*` on `notifications` when present, without caching a
+  null instrumenter if `notifications` registers later.
+- `start` SHALL reset memoized collaborators, validate config idempotently (0 threads, 0 DB
+  queries), and register `workflows` and library job components.
+- `stop` SHALL be idempotent and never close a shared `jobs_backend` or `transaction_database`.
 
 #### Scenario: Injecting the client
 - **WHEN** an action includes `Deps["workflows"]`
 - **THEN** it receives the client
+
+#### Scenario: Late notifications registration and retry after ConfigurationError
+- **WHEN** `prepare` runs before `notifications` is registered, `start` fails on invalid config, and
+  `start` is retried after fixing config and registering `notifications`
+- **THEN** `start` succeeds with 0 threads spawned and registers all `mankai.workflows.*` events
+
+### Requirement: Explicit library_jobs wiring
+At `start`, the provider SHALL verify read-only that the jobs provider's `library_jobs` maps
+`Mankai::Workflows::LIBRARY_JOBS`, raising an actionable `Mankai::Workflows::ConfigurationError`
+showing the exact `config/providers/queue.rb` line to add if missing.
 
 #### Scenario: Missing library_jobs wiring in queue provider
 - **WHEN** `:workflows` starts without `Mankai::Workflows::LIBRARY_JOBS` configured on `:queue`
@@ -103,17 +110,10 @@ jobs start`. Using workflows SHALL need no extra Procfile line.
 - **THEN** workflows start, wait, run activities and complete
 
 ### Requirement: CLI
-`hanami workflows` SHALL offer these commands:
-- `install`, which is strictly additive: it writes an editable, idempotent SQL migration and prints
-  the provider/settings/queue snippets without modifying `config/app.rb`, `config/providers/`,
-  `config/settings.rb`, or `config/routes.rb`
-- `list`, `show`, `history`, `export`
-- `cancel`, `terminate`
-- `retry`, which starts a new run for a closed workflow id; `--input` takes a strict JSON object
-  (rejecting malformed JSON or non-Hash values with an actionable error), and omitting it reuses the
-  latest run's recorded input
-
-Every command that changes state SHALL require the workflow id as an argument.
+`hanami workflows` SHALL provide `install`, `list`, `show`, `history`, `export`, `cancel`,
+`terminate`, and `retry`. `install` SHALL be strictly additive—writing an editable, idempotent SQL
+migration and printing setup snippets without editing `config/`. Every state-changing command SHALL
+require the workflow id argument; `retry --input` SHALL parse strict JSON objects only.
 
 #### Scenario: Exporting a history
 - **WHEN** an operator runs `hanami workflows export order-7 > order-7.json`
@@ -123,9 +123,10 @@ Every command that changes state SHALL require the workflow id as an argument.
 - **WHEN** an operator runs `hanami workflows retry order-7` after its only run faulted
 - **THEN** a new run starts with that run's input, and the command prints the new run id
 
-#### Scenario: Retrying an open run
-- **WHEN** an operator runs `hanami workflows retry order-7` while a run is open
-- **THEN** the command fails with `already_started`, and no run starts
+#### Scenario: Retrying an open run or with invalid JSON input
+- **WHEN** an operator runs `hanami workflows retry order-7` while a run is open, or passes non-Hash
+  JSON to `--input`
+- **THEN** the command fails with `already_started` or an actionable validation error, and no run starts
 
 ### Requirement: Use outside Hanami
 The gems SHALL work without Hanami loaded (zero `hanami` runtime dependency in gemspecs; optional

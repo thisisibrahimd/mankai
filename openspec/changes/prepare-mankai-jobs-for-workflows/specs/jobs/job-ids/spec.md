@@ -22,12 +22,9 @@ Default job ids from one process SHALL sort in the order the jobs were enqueued.
 - **THEN** sorting their ids as strings gives the enqueue order
 
 ### Requirement: Configurable generator
-The jobs provider SHALL accept an `id_generator` setting: a callable (`#call`) that returns a
+The jobs provider SHALL accept an `id_generator` setting: a callable (`#call`) returning a
 non-empty id `String` of at most 36 bytes. A non-callable `id_generator` SHALL raise
-`Mankai::Jobs::ConfigurationError` at boot. At enqueue time, if the generator returns a non-`String`,
-an empty `String`, or a string longer than 36 bytes, `Enqueuer#call` SHALL return
-`Failure[:invalid_options, message]` stating the 36-character limit (honouring `Enqueuer#call`'s
-total `Result` contract without leaking `NoMethodError`).
+`Mankai::Jobs::ConfigurationError` at boot.
 
 #### Scenario: Plain ULIDs without a prefix
 - **WHEN** an app sets `id_generator` to a callable that returns lowercase ULIDs
@@ -37,13 +34,18 @@ total `Result` contract without leaking `NoMethodError`).
 - **WHEN** an app sets `id_generator` to an object that does not respond to `#call`
 - **THEN** starting the provider raises `Mankai::Jobs::ConfigurationError`
 
-#### Scenario: An id that is too long or wrong type
-- **WHEN** the generator returns a 40-character string or `nil`
-- **THEN** `enqueuer.call` returns `Failure[:invalid_options, message]` stating the 36-character limit
-
 #### Scenario: Distinct monotonic ids after fork
 - **WHEN** a process constructs the provider and forks a child, and both parent and child enqueue jobs
 - **THEN** parent and child produce distinct, valid `job_` ULID ids without collisions
+
+### Requirement: Invalid generated ids fail safely
+If `id_generator` returns a non-`String`, an empty `String`, invalid UTF-8/NUL bytes, or a string
+longer than 36 bytes at enqueue time, `Enqueuer#call` SHALL return
+`Failure[:invalid_options, message]` stating the limit without leaking `NoMethodError`.
+
+#### Scenario: An id that is too long or wrong type
+- **WHEN** the generator returns a 40-character string or `nil`
+- **THEN** `enqueuer.call` returns `Failure[:invalid_options, message]` stating the 36-character limit
 
 ### Requirement: Earlier ids remain valid
 Jobs stored with UUID ids before this change SHALL keep working: they're claimed, run, retried,

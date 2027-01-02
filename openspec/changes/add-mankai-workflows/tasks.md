@@ -36,11 +36,11 @@
 - [ ] 6.1 Write the editable, idempotent migration template and installer (validating `table_prefix` against `/\A[a-z_][a-z0-9_]*\z/` and `migration_dsl` against `%w[ROM::SQL Sequel]`, building `Migration.apply` without `eval`) and verify the generated migration runs on SQLite
 - [ ] 6.2 Implement the SQL store on `transaction_database` (Sequel DSL only, zero `Sequel.lit`, locking, conflict-safe inserts, open-run table, retention deletes) and verify the shared store examples on SQLite
 - [ ] 6.3 Implement `Mankai::Workflows::SQL::Diagnostics::MissingTables` and `hanami_diagnostics.rb` with unit specs (`spec/unit/mankai/workflows/sql/diagnostics_spec.rb`)
-- [ ] 6.4 Add crash tests (raise after events written before job finishes), racing-worker tests, duplicate-activity/late-result tests, and pre-fork construction + `Process.fork` regression specs, and verify with `make db/up && make test/matrix`
+- [ ] 6.4 Add crash tests (raise after events written before job finishes), racing-worker tests, duplicate-activity/late-result tests, pre-fork construction + `Process.fork` regression specs, and `tools/hardening/` coverage (adversarial inputs, stateful store/replay model, lock-free IO, provider late-notifications/retry contract, post-fork & non-UTC TZ matrix), then verify with `make test/hardening` and `make db/up && make test/matrix`
 
 ## 7. Hanami integration
 
-- [ ] 7.1 Implement `ProviderSource` (`prepare` upfront event registration, retry-safe `start` with 0 threads/DB queries, explicit `library_jobs` read-only check, `in_transaction_mode == :join` & `on_hung_mode == :report` checks, optional `config.store`, slice boundary support, and `stop` that never closes shared resources) and verify specs for `specs/workflows/hanami-integration`
+- [ ] 7.1 Implement `ProviderSource` (`prepare` upfront event registration without caching a null instrumenter, retry-safe `start` resetting memoized collaborators with 0 threads/DB queries, explicit `library_jobs` read-only check, `in_transaction_mode == :join` & `on_hung_mode == :report` checks, optional `config.store`, slice boundary support, and idempotent `stop` that never closes shared resources) and verify specs for `specs/workflows/hanami-integration`
 - [ ] 7.2 Implement the strictly additive `hanami workflows` CLI (`install`, `list`, `show`, `history`, `export`, `cancel`, `terminate`, `retry` with strict JSON `--input`) and verify CLI specs
 - [ ] 7.3 Add an onboarding workflow and thin activities (delegating business logic to `Dry::Operation`, `# auto_register: false` base classes) to the demo app, with specs using the test environment, and verify `make test/demo`
 
