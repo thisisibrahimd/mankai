@@ -298,11 +298,10 @@ module Mankai
             envelope = record.to_envelope
             run = -> { @runner.call(envelope, interrupted: -> { stopped? }, monitor: @monitor) }
 
-            if @transaction_store && @runner.respond_to?(:transactional?) && @runner.transactional?(envelope)
-              outcome, finished = @transaction_store.finish_within_transaction(record, &run)
-              store.finish(record, outcome) unless finished
+            if transactional?(envelope)
+              perform_transactional(record, run)
             else
-              store.finish(record, run.call)
+              store.finish(record, run.call, process_id: id, claim_id: record.claim_id)
             end
           rescue StandardError => exception
             # The job may have run, but its outcome could not be recorded while this process still
@@ -310,6 +309,23 @@ module Mankai
             # a fresh process; deregistering releases the claim so the job runs again.
             log_error(exception)
             stop
+          end
+
+          # @api private
+          # @since 0.3.0
+          def transactional?(envelope)
+            !@transaction_store.nil? && @runner.respond_to?(:transactional?) && @runner.transactional?(envelope)
+          end
+
+          # @api private
+          # @since 0.3.0
+          def perform_transactional(record, run)
+            outcome, finished = @transaction_store.finish_within_transaction(
+              record, process_id: id, claim_id: record.claim_id, &run
+            )
+            return if finished || outcome.nil? || outcome.succeeded?
+
+            store.finish(record, outcome, process_id: id, claim_id: record.claim_id)
           end
 
           # @api private

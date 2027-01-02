@@ -1,0 +1,3 @@
+kind: Fixed
+body: Enforce claim ownership (claim_id and process_id) in SQL::Store claim mutations and prevent Workers from marking rolled-back transactional jobs succeeded
+time: 2027-01-02T02:59:49.389533146Z

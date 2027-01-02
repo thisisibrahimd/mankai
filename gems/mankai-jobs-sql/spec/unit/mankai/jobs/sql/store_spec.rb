@@ -283,6 +283,261 @@ RSpec.describe Mankai::Jobs::SQL::Store do
     end
   end
 
+  describe "claim ownership enforcement" do
+    let(:succeeded) { Mankai::Jobs::Outcome.succeeded(nil) }
+
+    def register_worker(name)
+      store.processes.register(kind: :worker, name: name, pid: Process.pid, hostname: "h")
+    end
+
+    it "rejects stale finish after release and re-claim by another worker" do
+      enqueuer.call("jobs.echo", {n: 1})
+      worker_a = register_worker("worker-a")
+      worker_b = register_worker("worker-b")
+
+      record_a = store.claim(["*"], 1, worker_a).first
+      expect(record_a).to have_attributes(process_id: worker_a, claim_id: a_kind_of(Integer))
+
+      store.release_claims(worker_a)
+      record_b = store.claim(["*"], 1, worker_b).first
+      expect(record_b.claim_id).not_to eq(record_a.claim_id)
+      expect(record_b.process_id).to eq(worker_b)
+
+      expect(store.finish(record_a, succeeded)).to be(false)
+      expect(store.finish(record_a, succeeded, process_id: worker_a, claim_id: record_a.claim_id)).to be(false)
+      expect(DB[tables[:claimed]].first).to include(id: record_b.claim_id, job_id: record_b.id, process_id: worker_b)
+      expect(store.admin.counts).to include(claimed: 1, finished: 0, ready: 0)
+      expect(DB[tables[:records]].where(id: record_b.id).get(:outcome)).to be_nil
+
+      expect(store.finish(record_b, succeeded)).to be(true)
+      expect(store.admin.counts).to include(claimed: 0, finished: 1)
+    end
+
+    it "rejects stale finish after re-claim by the same process_id (ABA claim_id check)" do
+      enqueuer.call("jobs.echo", {n: 1})
+      worker = register_worker("worker-a")
+
+      first_claim = store.claim(["*"], 1, worker).first
+      store.release_claims(worker)
+      second_claim = store.claim(["*"], 1, worker).first
+
+      expect(second_claim.process_id).to eq(worker)
+      expect(second_claim.claim_id).not_to eq(first_claim.claim_id)
+
+      expect(store.finish(first_claim, succeeded)).to be(false)
+      expect(store.finish(first_claim, succeeded, process_id: worker, claim_id: first_claim.claim_id)).to be(false)
+      expect(DB[tables[:claimed]].first).to include(id: second_claim.claim_id, process_id: worker)
+      expect(store.admin.counts).to include(claimed: 1, finished: 0)
+
+      expect(store.finish(second_claim, succeeded)).to be(true)
+      expect(store.admin.counts).to include(claimed: 0, finished: 1)
+    end
+
+    it "rejects stale finish after the claim was pruned, re-dispatched, and re-claimed" do
+      enqueuer.call("jobs.echo", {n: 1})
+      worker_a = register_worker("worker-a")
+      record_a = store.claim(["*"], 1, worker_a).first
+
+      stack.clock.advance(301)
+      expect(store.processes.prune(alive_threshold: 300)).to eq(1)
+      stack.clock.advance(30)
+      expect(store.dispatch_scheduled).to eq(1)
+
+      worker_b = register_worker("worker-b")
+      record_b = store.claim(["*"], 1, worker_b).first
+
+      expect(store.finish(record_a, succeeded)).to be(false)
+      expect(DB[tables[:claimed]].first).to include(id: record_b.claim_id, process_id: worker_b)
+      expect(store.admin.counts).to include(claimed: 1, finished: 0)
+
+      expect(store.finish(record_b, succeeded)).to be(true)
+      expect(store.admin.counts).to include(claimed: 0, finished: 1)
+    end
+
+    it "returns false when the claim row no longer exists" do
+      enqueuer.call("jobs.echo", {n: 1})
+      worker = register_worker("worker-a")
+      record = store.claim(["*"], 1, worker).first
+      DB[tables[:claimed]].where(id: record.claim_id).delete
+
+      expect(store.finish(record, succeeded)).to be(false)
+      expect(store.finish(record, succeeded, process_id: worker, claim_id: record.claim_id)).to be(false)
+      expect(store.admin.counts).to include(claimed: 0, finished: 0)
+    end
+
+    it "rejects explicit wrong process_id including nil against a live worker claim" do
+      enqueuer.call("jobs.echo", {n: 1})
+      worker_a = register_worker("worker-a")
+      worker_b = register_worker("worker-b")
+      record = store.claim(["*"], 1, worker_a).first
+
+      expect(store.finish(record, succeeded, process_id: worker_b)).to be(false)
+      expect(store.finish(record, succeeded, process_id: nil)).to be(false)
+      expect(DB[tables[:claimed]].first).to include(id: record.claim_id, process_id: worker_a)
+      expect(store.admin.counts).to include(claimed: 1, finished: 0)
+    end
+
+    it "remains backward compatible with manual Record.new(row) without claim metadata" do
+      enqueuer.call("jobs.echo", {n: 1})
+      worker = register_worker("worker-a")
+      store.claim(["*"], 1, worker)
+
+      manual = Mankai::Jobs::SQL::Record.new(DB[tables[:records]].first)
+      expect(store.finish(manual, succeeded)).to be(true)
+      expect(store.admin.counts).to include(claimed: 0, finished: 1)
+    end
+
+    it "does not steal a live worker's claim during a release_claims TOCTOU race" do
+      enqueuer.call("jobs.echo", {n: 1})
+      stale_pid = register_worker("stale")
+      live_pid = register_worker("live")
+      record = store.claim(["*"], 1, stale_pid).first
+
+      live_claim_id = nil
+      swapped = false
+      allow(store).to receive(:transaction).and_wrap_original do |original, **kwargs, &block|
+        unless swapped
+          swapped = true
+          DB[tables[:claimed]].where(id: record.claim_id).delete
+          live_claim_id = DB[tables[:claimed]].insert(
+            job_id: record.id, process_id: live_pid, created_at: stack.clock.now
+          )
+        end
+        original.call(**kwargs, &block)
+      end
+
+      expect(store.release_claims(stale_pid)).to eq(0)
+      expect(DB[tables[:claimed]].first).to include(id: live_claim_id, job_id: record.id, process_id: live_pid)
+      expect(count(:ready)).to eq(0)
+    end
+
+    it "does not steal a newer claim for the same process_id during a release_claims TOCTOU race" do
+      enqueuer.call("jobs.echo", {n: 1})
+      stale_pid = register_worker("stale")
+      record = store.claim(["*"], 1, stale_pid).first
+
+      newer_claim_id = nil
+      swapped = false
+      allow(store).to receive(:transaction).and_wrap_original do |original, **kwargs, &block|
+        unless swapped
+          swapped = true
+          DB[tables[:claimed]].where(id: record.claim_id).delete
+          newer_claim_id = DB[tables[:claimed]].insert(
+            job_id: record.id, process_id: stale_pid, created_at: stack.clock.now
+          )
+        end
+        original.call(**kwargs, &block)
+      end
+
+      expect(store.release_claims(stale_pid)).to eq(0)
+      expect(DB[tables[:claimed]].first).to include(id: newer_claim_id, job_id: record.id, process_id: stale_pid)
+      expect(count(:ready)).to eq(0)
+    end
+
+    it "skips rescuer and leaves live claim intact when re-claimed before rescue iteration" do
+      rescuer_calls = []
+      custom_stack = build_stack(
+        {"jobs.echo" => echo_job.new},
+        rescuer: lambda { |envelope, error|
+          rescuer_calls << envelope.id
+          Mankai::Jobs::Outcome.failed(envelope, Mankai::Jobs::ErrorInfo.from_exception(error))
+        }
+      )
+      custom_stack.enqueuer.call("jobs.echo", {n: 1})
+      dead_pid = custom_stack.store.processes.register(kind: :worker, name: "dead", pid: 1, hostname: "h")
+      live_pid = custom_stack.store.processes.register(kind: :worker, name: "live", pid: 2, hostname: "h")
+      dead_record = custom_stack.store.claim(["*"], 1, dead_pid).first
+
+      live_claim_id = nil
+      claimed_table = DB[tables[:claimed]]
+      allow(custom_stack.store).to receive(:rescue_claims).and_wrap_original do |original, scope, err|
+        racing_scope = Object.new
+        racing_scope.define_singleton_method(:select_map) do |*args|
+          rows = scope.select_map(*args)
+          claimed_table.where(id: dead_record.claim_id).delete
+          live_claim_id = claimed_table.insert(
+            job_id: dead_record.id, process_id: live_pid, created_at: custom_stack.clock.now
+          )
+          rows
+        end
+        original.call(racing_scope, err)
+      end
+
+      error = Mankai::Jobs::ProcessMissingError.new("dead")
+      expect(custom_stack.store.rescue_claims_of(dead_pid, error)).to eq(0)
+      expect(rescuer_calls).to be_empty
+      expect(DB[tables[:claimed]].first).to include(id: live_claim_id, job_id: dead_record.id, process_id: live_pid)
+      expect(count(:failed)).to eq(0)
+      expect(count(:scheduled)).to eq(0)
+    end
+
+    it "does not steal a live claim when re-claimed during rescuer execution" do
+      live_pid = nil
+      dead_record = nil
+      live_claim_id = nil
+      rescuer_calls = 0
+
+      custom_stack = build_stack(
+        {"jobs.echo" => echo_job.new},
+        rescuer: lambda { |envelope, error|
+          rescuer_calls += 1
+          DB[tables[:claimed]].where(id: dead_record.claim_id).delete
+          live_claim_id = DB[tables[:claimed]].insert(
+            job_id: dead_record.id, process_id: live_pid, created_at: Time.utc(2026, 1, 1, 12)
+          )
+          Mankai::Jobs::Outcome.failed(envelope, Mankai::Jobs::ErrorInfo.from_exception(error))
+        }
+      )
+      custom_stack.enqueuer.call("jobs.echo", {n: 1})
+      dead_pid = custom_stack.store.processes.register(kind: :worker, name: "dead", pid: 1, hostname: "h")
+      live_pid = custom_stack.store.processes.register(kind: :worker, name: "live", pid: 2, hostname: "h")
+      dead_record = custom_stack.store.claim(["*"], 1, dead_pid).first
+
+      error = Mankai::Jobs::ProcessMissingError.new("dead")
+      expect(custom_stack.store.rescue_claims_of(dead_pid, error)).to eq(0)
+      expect(rescuer_calls).to eq(1)
+      expect(DB[tables[:claimed]].first).to include(id: live_claim_id, job_id: dead_record.id, process_id: live_pid)
+      expect(count(:failed)).to eq(0)
+      expect(count(:scheduled)).to eq(0)
+    end
+
+    it "rescues process_id: nil orphans normally and refuses to steal when re-claimed mid-rescue" do
+      enqueuer.call("jobs.echo", {n: 1})
+      worker = register_worker("worker")
+      record = store.claim(["*"], 1, worker).first
+      DB[tables[:claimed]].where(id: record.claim_id).update(process_id: nil)
+
+      expect(store.rescue_orphaned_claims).to eq(1)
+      expect(count(:claimed)).to eq(0)
+      expect(count(:scheduled)).to eq(1)
+
+      # Now test mid-rescue re-claim of a process_id: nil orphan
+      live_pid = nil
+      orphan_record = nil
+      live_claim_id = nil
+      custom_stack = build_stack(
+        {"jobs.echo" => echo_job.new},
+        rescuer: lambda { |envelope, error|
+          DB[tables[:claimed]].where(id: orphan_record.claim_id).delete
+          live_claim_id = DB[tables[:claimed]].insert(
+            job_id: orphan_record.id, process_id: live_pid, created_at: Time.utc(2026, 1, 1, 12)
+          )
+          Mankai::Jobs::Outcome.failed(envelope, Mankai::Jobs::ErrorInfo.from_exception(error))
+        }
+      )
+      custom_stack.enqueuer.call("jobs.echo", {n: 2})
+      live_pid = custom_stack.store.processes.register(kind: :worker, name: "live", pid: 2, hostname: "h")
+      orphan_record = custom_stack.store.claim(["*"], 1, live_pid).first
+      DB[tables[:claimed]].where(id: orphan_record.claim_id).update(process_id: nil)
+
+      expect(custom_stack.store.rescue_orphaned_claims).to eq(0)
+      expect(DB[tables[:claimed]].first).to include(
+        id: live_claim_id, job_id: orphan_record.id, process_id: live_pid
+      )
+      expect(count(:failed)).to eq(0)
+    end
+  end
+
   describe "recurring runs" do
     it "enqueues a task once per run time" do
       envelope = stack.builder.call("jobs.echo", {n: 1}).value!

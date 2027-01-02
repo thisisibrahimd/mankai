@@ -26,6 +26,13 @@ module Mankai
         # @since 0.1.0
         IN_TRANSACTION_MODES = %i[join after_commit raise].freeze
 
+        # Sentinel distinguishing an omitted process_id from an explicit nil (orphaned claims).
+        #
+        # @api private
+        # @since 0.3.0
+        UNSPECIFIED = Object.new.freeze
+        private_constant :UNSPECIFIED
+
         # @api private
         # @since 0.1.0
         attr_reader :database, :semaphores, :processes, :admin, :recurring_tasks
@@ -141,37 +148,36 @@ module Mankai
         def claim(queues, limit, process_id)
           return [] if limit <= 0
 
-          job_ids = []
+          claimed = []
           ready_datasets(queues).each do |dataset|
             break if limit <= 0
 
-            claimed = claim_from(dataset, limit, process_id)
-            limit -= claimed.size
-            job_ids.concat(claimed)
+            batch = claim_from(dataset, limit, process_id)
+            limit -= batch.size
+            claimed.concat(batch)
           end
-          return [] if job_ids.empty?
+          return [] if claimed.empty?
 
-          event(:claim, process_id: process_id, size: job_ids.size)
-          # Keep claim order (queue order, then priority).
-          position = job_ids.each_with_index.to_h
-          records(table(:records).where(id: job_ids)).sort_by { |record| position.fetch(record.id) }
+          event(:claim, process_id: process_id, size: claimed.size)
+          claimed_records(claimed, process_id)
         end
 
         # Records how a claimed job ended. Only the holder of the claim can finish a job: if the
-        # claim is gone (released or failed by another process), this does nothing.
+        # claim is gone (released, stolen, or failed by another process), this does nothing.
         #
         # @param record [Record] the job record, as returned by #claim
         # @param outcome [Mankai::Jobs::Outcome]
+        # @param process_id [Integer, nil] expected owner process id; defaults to record.process_id
+        # @param claim_id [Integer, nil] expected jobs_claimed id; defaults to record.claim_id
         # @return [Boolean] whether this call finished the job
         #
         # @api private
         # @since 0.1.0
-        def finish(record, outcome)
+        def finish(record, outcome, process_id: UNSPECIFIED, claim_id: nil)
           finished = transaction do
-            claim = table(:claimed).where(job_id: record.id).for_update.first
-            next false unless claim
+            deleted = claim_scope(record, process_id: process_id, claim_id: claim_id).delete
+            next false if deleted.zero?
 
-            table(:claimed).where(id: claim[:id]).delete
             apply_outcome(record, outcome)
             true
           end
@@ -186,22 +192,28 @@ module Mankai
         # its completion commit together. Anything else rolls the job's writes back and leaves
         # the claim for the caller to finish with #finish.
         #
-        # @return [Array(Outcome, Boolean)] the outcome, and whether the job was finished here
+        # @param record [Record] the job record, as returned by #claim
+        # @param process_id [Integer, nil] expected owner process id; defaults to record.process_id
+        # @param claim_id [Integer, nil] expected jobs_claimed id; defaults to record.claim_id
+        # @return [Array(Outcome, Boolean)] the outcome (or nil if claim was already lost), and
+        #   whether the job was finished here
         #
         # @api private
         # @since 0.1.0
-        def finish_within_transaction(record)
+        def finish_within_transaction(record, process_id: UNSPECIFIED, claim_id: nil)
           outcome = nil
           # Never retried: the block runs the job.
           finished = transaction(retriable: false) do
+            scope = claim_scope(record, process_id: process_id, claim_id: claim_id)
+            raise Sequel::Rollback unless scope.any?
+
             outcome = yield
             raise Sequel::Rollback unless outcome.succeeded?
 
-            claim = table(:claimed).where(job_id: record.id).for_update.first
-            # The claim was taken away (the process was pruned): undo the run, it is not ours.
-            raise Sequel::Rollback unless claim
+            # Atomic locking delete verifies ownership against current committed state even under
+            # REPEATABLE READ; undo the run if the claim was lost or stolen during yield.
+            raise Sequel::Rollback if scope.delete.zero?
 
-            table(:claimed).where(id: claim[:id]).delete
             apply_outcome(record, outcome)
             true
           end
@@ -218,16 +230,8 @@ module Mankai
         # @api private
         # @since 0.1.0
         def release_claims(process_id)
-          released = table(:claimed).where(process_id: process_id).select_map(:job_id).count do |job_id|
-            transaction do
-              claim = table(:claimed).where(job_id: job_id).for_update.first
-              next false unless claim
-
-              record = find_record(job_id)
-              table(:claimed).where(id: claim[:id]).delete
-              make_ready([record], now)
-              true
-            end
+          released = table(:claimed).where(process_id: process_id).select_map(%i[id job_id]).count do |claim_id, job_id|
+            release_claim(claim_id, job_id, process_id)
           end
           event(:release_claims, process_id: process_id, size: released) if released.positive?
           released
@@ -243,12 +247,14 @@ module Mankai
         # @api private
         # @since 0.1.0
         def rescue_claims(scope, error)
-          outcomes = scope.select_map(:job_id).filter_map do |job_id|
+          outcomes = scope.select_map(%i[id job_id process_id]).filter_map do |claim_id, job_id, process_id|
+            next unless table(:claimed).where(id: claim_id, job_id: job_id, process_id: process_id).any?
+
             record = find_record(job_id)
             next unless record
 
             outcome = @rescuer.call(record.to_envelope, error)
-            outcome if finish(record, outcome)
+            outcome if finish(record, outcome, process_id: process_id, claim_id: claim_id)
           end
           report_rescued(outcomes, error)
           outcomes.size
@@ -627,6 +633,18 @@ module Mankai
           {}
         end
 
+        # Keeps claim order (queue order, then priority) and attaches claim ownership metadata.
+        #
+        # @api private
+        # @since 0.3.0
+        def claimed_records(claimed, process_id)
+          claim_ids = claimed.to_h
+          position = claimed.each_with_index.to_h { |(job_id, _), index| [job_id, index] }
+          table(:records).where(id: claim_ids.keys).all
+            .map { |row| Record.new(row, claim_id: claim_ids.fetch(row[:id]), process_id: process_id) }
+            .sort_by { |record| position.fetch(record.id) }
+        end
+
         # @api private
         # @since 0.1.0
         def claim_from(dataset, limit, process_id)
@@ -634,11 +652,50 @@ module Mankai
             rows = skip_locked(dataset.order(:priority, :job_id).limit(limit).select(:id, :job_id)).all
             next [] if rows.empty?
 
-            current = now
-            claims = rows.map { |row| {job_id: row[:job_id], process_id: process_id, created_at: current} }
-            table(:claimed).multi_insert(claims)
+            claimed = insert_claims(rows.map { |row| row[:job_id] }, process_id)
             table(:ready).where(id: rows.map { |row| row[:id] }).delete
-            rows.map { |row| row[:job_id] }
+            claimed
+          end
+        end
+
+        # @api private
+        # @since 0.3.0
+        def insert_claims(job_ids, process_id)
+          current = now
+          rows = job_ids.map { |job_id| {job_id: job_id, process_id: process_id, created_at: current} }
+          table(:claimed).multi_insert(rows)
+          claim_ids = table(:claimed).where(job_id: job_ids, process_id: process_id).select_hash(:job_id, :id)
+          job_ids.map { |job_id| [job_id, claim_ids.fetch(job_id)] }
+        end
+
+        # Scopes a jobs_claimed query to the specific job, claim id, and process id.
+        #
+        # @api private
+        # @since 0.3.0
+        def claim_scope(record, process_id: UNSPECIFIED, claim_id: nil)
+          scope = table(:claimed).where(job_id: record.id)
+          effective_claim_id = claim_id.nil? ? record.claim_id : claim_id
+          scope = scope.where(id: effective_claim_id) unless effective_claim_id.nil?
+
+          if process_id.equal?(UNSPECIFIED)
+            scope = scope.where(process_id: record.process_id) unless record.process_id.nil?
+          else
+            scope = scope.where(process_id: process_id)
+          end
+          scope
+        end
+
+        # @api private
+        # @since 0.3.0
+        def release_claim(claim_id, job_id, process_id)
+          transaction do
+            next false if table(:claimed).where(id: claim_id, job_id: job_id, process_id: process_id).delete.zero?
+
+            record = find_record(job_id)
+            next false unless record
+
+            make_ready([record], now)
+            true
           end
         end
 
