@@ -53,14 +53,11 @@ module Mankai
       # @api public
       # @since 0.1.0
       def call(job_key, args = {}, **options)
-        builder.call(job_key, args, **options).bind do |envelope|
-          job = builder.registry.fetch(envelope.job)
-          prepare(job, envelope).bind do |prepared|
-            push { instrumenter.instrument(:enqueue, envelope: prepared) { backend.push(prepared) } }.bind do |pushed|
-              next Failure[:duplicate, pushed.existing_id] if pushed.is_a?(Unique::Duplicate)
+        prepare_request(job_key, args, options).bind do |job, prepared|
+          push { instrumenter.instrument(:enqueue, envelope: prepared) { backend.push(prepared) } }.bind do |pushed|
+            next Failure[:duplicate, pushed.existing_id] if pushed.is_a?(Unique::Duplicate)
 
-              Success(after_enqueue(job, pushed))
-            end
+            Success(after_enqueue(job, pushed))
           end
         end
       end
@@ -74,13 +71,10 @@ module Mankai
       #
       # @api public
       # @since 0.1.0
-      def call_many(requests) # rubocop:disable Metrics/AbcSize
+      def call_many(requests)
         prepared = []
         requests.each do |job_key, args = {}, options = {}|
-          result = builder.call(job_key, args, **options).bind do |envelope|
-            job = builder.registry.fetch(envelope.job)
-            prepare(job, envelope).fmap { |prepared| [job, prepared] }
-          end
+          result = prepare_request(job_key, args, options)
           return result if result.failure?
 
           prepared << result.value!
@@ -96,6 +90,38 @@ module Mankai
       end
 
       private
+
+      # @api private
+      # @since 0.3.0
+      ALLOWED_OPTIONS = %i[queue priority at wait].freeze
+      private_constant :ALLOWED_OPTIONS
+
+      # @api private
+      # @since 0.3.0
+      def prepare_request(job_key, args, options)
+        validate_options(options).bind do
+          builder.call(job_key, args, **options).bind do |envelope|
+            job = builder.registry.fetch(envelope.job)
+            prepare(job, envelope).bind do |prepared|
+              builder.revalidate(prepared, original: envelope).fmap do |final|
+                final_job = final.job == envelope.job ? job : builder.registry.fetch(final.job)
+                [final_job, final]
+              end
+            end
+          end
+        end
+      end
+
+      # @api private
+      # @since 0.3.0
+      def validate_options(options)
+        return Failure[:invalid_options, "options must be a Hash, got #{options.class}"] unless options.is_a?(Hash)
+
+        unknown = options.keys - ALLOWED_OPTIONS
+        return Success() if unknown.empty?
+
+        Failure[:invalid_options, "unknown enqueue options: #{unknown.map(&:inspect).join(", ")}"]
+      end
 
       # @api private
       # @since 0.1.0
