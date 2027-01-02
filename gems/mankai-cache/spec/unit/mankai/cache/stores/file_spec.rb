@@ -157,4 +157,134 @@ RSpec.describe Mankai::Cache::Stores::File do
     expect(store.read(cache.key_for("pre_epoch"))).to be_nil
     expect(cache.read("forever")).to eq("c")
   end
+
+  it "rejects nil, blank, NUL-byte, non-String, and invalid-encoding paths with ConfigurationError" do
+    invalid_paths = [
+      nil,
+      "",
+      "   ",
+      123,
+      false,
+      :cache,
+      "#{dir}\0bad",
+      Pathname.new(""),
+      "#{dir}/bad".encode("UTF-16BE"),
+      "#{dir}/\xFF".dup.force_encoding("UTF-8"),
+      "#{dir}/\xFF".b,
+      "~mankai_nonexistent_user_xyz/cache"
+    ]
+
+    invalid_paths.each do |bad|
+      expect { described_class.new(path: bad) }.to raise_error(Mankai::Cache::ConfigurationError, /path/)
+    end
+  end
+
+  it "accepts a valid Pathname and freezes the expanded path" do
+    pathname_store = described_class.new(path: Pathname.new(dir))
+    expect(pathname_store.path).to eq(File.expand_path(dir))
+    expect(pathname_store.path).to be_frozen
+  end
+
+  it "cleans up expired and leftover files when path contains glob metacharacters" do
+    tricky = File.join(dir, "[cache]{1,2}*?")
+    FileUtils.mkdir_p(tricky)
+    tricky_store = described_class.new(path: tricky)
+
+    tricky_store.write("expired", "old", expires_at: 10.0)
+    tricky_store.write("live", "new", expires_at: 10_000.0)
+    digest = Digest::SHA256.hexdigest("live")
+    stale = File.join(tricky, digest[0, 2], digest[2, 2], "#{digest}.stale.tmp")
+    File.write(stale, "tmp")
+    old_time = Time.at(10)
+    File.utime(old_time, old_time, stale)
+
+    expect(tricky_store.cleanup(50.0 + described_class::LEFTOVER_AGE)).to eq(1)
+    expect(tricky_store.read("expired")).to be_nil
+    expect(tricky_store.read("live")).to eq("new")
+    expect(File).not_to exist(stale)
+  end
+
+  it "ignores symlinked and non-hex subdirectories during cleanup" do
+    outside = Dir.mktmpdir("mankai-outside")
+    victim = File.join(outside, "keep.txt")
+    File.write(victim, "precious")
+    old_time = Time.at(10)
+    File.utime(old_time, old_time, victim)
+
+    level1 = File.join(dir, "ab")
+    FileUtils.mkdir_p(level1)
+    File.symlink(outside, File.join(level1, "cd"))
+    File.symlink(outside, File.join(dir, "ef"))
+    non_hex = File.join(level1, "notes")
+    FileUtils.mkdir_p(non_hex)
+    note = File.join(non_hex, "readme.txt")
+    File.write(note, "keep")
+    File.utime(old_time, old_time, note)
+
+    store.cleanup(50.0 + described_class::LEFTOVER_AGE)
+
+    expect(File).to exist(victim)
+    expect(File).to exist(note)
+  ensure
+    FileUtils.rm_rf(outside)
+  end
+
+  it "recovers when clear removes the directory during update locking" do
+    locks = 0
+    allow_any_instance_of(File).to receive(:flock).and_wrap_original do |original, *args|
+      locks += 1
+      store.clear if locks == 1
+      original.call(*args)
+    end
+
+    store.update("counter") { |data| [(Integer(data || "0") + 1).to_s, nil] }
+    expect(locks).to eq(2)
+    expect(store.read("counter")).to eq("1")
+  end
+
+  it "propagates Errno::ENOENT raised inside the update block without retrying" do
+    calls = 0
+    expect do
+      store.update("counter") do |_data|
+        calls += 1
+        raise Errno::ENOENT, "missing user file"
+      end
+    end.to raise_error(Errno::ENOENT, /missing user file/)
+    expect(calls).to eq(1)
+  end
+
+  it "bounds retries when lock acquisition persistently fails with ENOENT" do
+    digest = Digest::SHA256.hexdigest("dangling")
+    level = File.join(dir, digest[0, 2], digest[2, 2])
+    FileUtils.mkdir_p(level)
+    File.symlink(File.join(dir, "no_such_dir", "target"), File.join(level, "#{digest}.lock"))
+
+    expect { store.update("dangling") { |_data| ["v", nil] } }.to raise_error(Errno::ENOENT)
+  end
+
+  it "recovers when clear removes the directory between temp write and rename" do
+    renames = 0
+    allow(File).to receive(:rename).and_wrap_original do |original, src, dst|
+      renames += 1
+      if renames == 1
+        store.clear
+        raise Errno::ENOENT, "cleared"
+      end
+      original.call(src, dst)
+    end
+
+    expect(store.write("a", "1", expires_at: nil)).to be(true)
+    expect(renames).to eq(2)
+    expect(store.read("a")).to eq("1")
+  end
+
+  it "creates cache entries and lock files with 0600 permissions" do
+    store.update("secret") { |_data| ["value", nil] }
+    digest = Digest::SHA256.hexdigest("secret")
+    entry = File.join(dir, digest[0, 2], digest[2, 2], digest)
+    lock = "#{entry}.lock"
+
+    expect(File.stat(entry).mode & 0o777).to eq(0o600)
+    expect(File.stat(lock).mode & 0o777).to eq(0o600)
+  end
 end

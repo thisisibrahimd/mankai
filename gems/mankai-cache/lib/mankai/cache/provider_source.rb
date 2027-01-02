@@ -166,7 +166,7 @@ module Mankai
       # @since 0.1.0
       def store_options(name)
         options = config.store_options
-        return options unless name == :file && !options.key?(:path)
+        return options unless name == :file && (!options.key?(:path) || options[:path].nil?)
 
         unless defined?(::Hanami.app?) && ::Hanami.app?
           raise ConfigurationError, "the :file store needs a path: set store_options = {path: ...}"
