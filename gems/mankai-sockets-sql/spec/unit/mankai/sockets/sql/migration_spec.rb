@@ -50,7 +50,8 @@ RSpec.describe Mankai::Sockets::SQL::Migration do
   end
 
   it "rejects unknown migration_dsl values" do
-    ["Kernel.system('id')", "ROM::SQL\nKernel.exit!", :Sequel, nil, ""].each do |bad_dsl|
+    evil_subclass = Class.new(String) { def to_s = "Kernel.exit!" }.new("ROM::SQL")
+    ["Kernel.system('id')", "ROM::SQL\nKernel.exit!", :Sequel, nil, "", evil_subclass].each do |bad_dsl|
       expect { described_class.render(migration_dsl: bad_dsl) }
         .to raise_error(Mankai::Sockets::ConfigurationError, /migration_dsl/)
     end
@@ -63,9 +64,13 @@ RSpec.describe Mankai::Sockets::SQL::Migration do
         "../sockets",
         "sockets/nested",
         "sockets\\nested",
+        "sockets\0",
+        "sockets\n",
+        "sockets".encode("UTF-16BE"),
         "Upper",
         "123bad",
         "",
+        :"",
         :"../bad",
         123,
         false,

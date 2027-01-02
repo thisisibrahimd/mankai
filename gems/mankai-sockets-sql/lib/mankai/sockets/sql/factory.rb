@@ -47,8 +47,8 @@ module Mankai
         # @api private
         # @since 0.2.0
         def lookup_gateway(key, container)
-          if key.empty? || key.split(".").empty?
-            raise ConfigurationError, "gateway container key must be a non-empty String, got #{key.inspect}"
+          if !key.encoding.ascii_compatible? || !key.valid_encoding? || key.empty? || key.split(".").empty?
+            raise ConfigurationError, "gateway container key must be a valid non-empty String, got #{key.inspect}"
           end
           if container.respond_to?(:key?) && !container.key?(key)
             raise ConfigurationError, "gateway #{key.inspect} is not registered in the container"

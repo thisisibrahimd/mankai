@@ -69,13 +69,23 @@ RSpec.describe Mankai::Sockets::SQL do
       executor_threads: 4
     )
 
-    ["db.missing", "", "."].each do |bad_key|
+    ["db.missing", "", ".", "db.\xff".dup.force_encoding("UTF-8"), "db.gateway".encode("UTF-16BE")].each do |bad_key|
       expect { described_class.backend(gateway: bad_key).call(missing_context) }
         .to raise_error(Mankai::Sockets::ConfigurationError)
     end
 
+    nil_container_context = Mankai::Sockets::Context.new(
+      container: nil,
+      instrumenter: Mankai::Sockets::Instrumenter::NULL,
+      logger: logger,
+      clock: -> { Time.now.utc },
+      executor_threads: 4
+    )
+    expect { described_class.backend(gateway: "db.gateway").call(nil_container_context) }
+      .to raise_error(Mankai::Sockets::ConfigurationError)
+
     key_error_container = Object.new
-    key_error_container.define_singleton_method(:[]) { |key| raise KeyError, "missing #{key}" }
+    key_error_container.define_singleton_method(:[]) { |key| raise Dry::Core::Container::KeyError, "missing #{key}" }
     key_error_context = Mankai::Sockets::Context.new(
       container: key_error_container,
       instrumenter: Mankai::Sockets::Instrumenter::NULL,

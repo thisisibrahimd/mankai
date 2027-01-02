@@ -21,6 +21,7 @@ module Mankai
         # @api private
         # @since 0.2.0
         ALLOWED_DSLS = %w[ROM::SQL Sequel].freeze
+        private_constant :ALLOWED_DSLS
 
         # @api private
         # @since 0.2.0
@@ -36,14 +37,15 @@ module Mankai
         # @api public
         # @since 0.1.0
         def render(table: :sockets_messages, migration_dsl: "ROM::SQL")
-          unless ALLOWED_DSLS.include?(migration_dsl)
+          dsl = ALLOWED_DSLS.find { |allowed| migration_dsl.instance_of?(String) && allowed == migration_dsl }
+          unless dsl
             raise ConfigurationError,
               "invalid migration_dsl #{migration_dsl.inspect}; use #{ALLOWED_DSLS.inspect}"
           end
 
           validated = Options.validate_table!(table)
           ERB.new(File.read(TEMPLATE), trim_mode: "-").result_with_hash(
-            table: validated, migration_dsl: migration_dsl
+            table: validated, migration_dsl: dsl
           )
         end
 
