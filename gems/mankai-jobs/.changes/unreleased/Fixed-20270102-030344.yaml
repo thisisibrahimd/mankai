@@ -1,0 +1,3 @@
+kind: Fixed
+body: Harden Serializer against cycles, excessive nesting depth, non-UTF-8/binary strings, mutable string leakage, and malformed loader payloads; add missing stdlib time/date requires in Serializers; and preserve JSON-safe values for Dry::Schema.JSON coercions in EnvelopeBuilder#validate.
+time: 2027-01-02T03:03:44.083529074Z

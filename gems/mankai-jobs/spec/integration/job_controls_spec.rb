@@ -161,6 +161,19 @@ RSpec.describe "job controls: unique, snooze, timeout, output, preserve, transac
       s = stack({"jobs.x" => unique_job({by: :missing}).new})
       expect(s.enqueuer.call("jobs.x", {}).failure.first).to eq(:invalid_options)
     end
+
+    it "fails with :unserializable_args when a :by callable returns cyclic, overly deep, binary, or invalid UTF-8 values" do
+      cyclic = []
+      cyclic << cyclic
+      too_deep = (Mankai::Jobs::Serializer::MAX_DEPTH + 1).times.reduce(1) { |acc, _| {"a" => acc} }
+      invalid_utf8 = "\xC3\x28".dup.force_encoding(Encoding::UTF_8)
+
+      [cyclic, too_deep, "\xFF".b, invalid_utf8].each do |bad_value|
+        s = stack({"jobs.x" => unique_job({by: ->(_args) { bad_value }}).new})
+        expect(s.enqueuer.call("jobs.x", {}).failure.first).to eq(:unserializable_args)
+        expect(s.backend.enqueued).to be_empty
+      end
+    end
   end
 
   describe "snooze" do
@@ -294,6 +307,27 @@ RSpec.describe "job controls: unique, snooze, timeout, output, preserve, transac
       outcome = stack({"jobs.x" => klass.new}).tap { _1.enqueuer.call("jobs.x", {}) }.backend.drain.first
       expect([outcome.status, outcome.output]).to eq([:succeeded, nil])
       expect(log.string).to include("not recording output job=jobs.x")
+    end
+
+    it "logs and skips cyclic, overly deep, binary, and invalid UTF-8 outputs without retrying" do
+      cyclic = []
+      cyclic << cyclic
+      too_deep = (Mankai::Jobs::Serializer::MAX_DEPTH + 1).times.reduce(1) { |acc, _| {"a" => acc} }
+      invalid_utf8 = "\xC3\x28".dup.force_encoding(Encoding::UTF_8)
+
+      [cyclic, too_deep, "\xFF".b, invalid_utf8].each do |bad_output|
+        log.truncate(0)
+        log.rewind
+        klass = job do
+          config.record_output = true
+          config.max_attempts = 3
+          define_method(:call) { |**| Success(bad_output) }
+        end
+
+        outcome = stack({"jobs.x" => klass.new}).tap { _1.enqueuer.call("jobs.x", {}) }.backend.drain.first
+        expect([outcome.status, outcome.output]).to eq([:succeeded, nil])
+        expect(log.string).to include("not recording output job=jobs.x")
+      end
     end
   end
 

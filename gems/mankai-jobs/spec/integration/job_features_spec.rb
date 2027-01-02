@@ -551,6 +551,173 @@ RSpec.describe "job features" do
 
       expect(stack({"jobs.x" => job}).runner.call(envelope).error.message).to match(/no serializer "symbol"/)
     end
+
+    it "fails with SerializationError when a stored tagged payload is malformed at perform time" do
+      s = stack({"jobs.x" => job}, serializers: Mankai::Jobs::Serializers::ALL)
+      envelope = Mankai::Jobs::Envelope.new(
+        id: "bad-1", job: "jobs.x", args: {"at" => {"_mankai_jobs" => "time", "value" => "not-a-time"}},
+        queue: "default", priority: 0, scheduled_at: nil, attempts: 0, enqueued_at: clock.now, concurrency: nil
+      )
+
+      outcome = s.runner.call(envelope)
+      expect(outcome.status).to eq(:failed)
+      expect(outcome.error.class_name).to eq("Mankai::Jobs::SerializationError")
+    end
+
+    it "round-trips Dry::Schema.JSON coercions end-to-end under the default strict serializer" do
+      stripped_string = Dry::Types["strict.string"].constructor(&:strip)
+      default_role = Dry::Types["strict.string"].default("member")
+      received = []
+
+      coercing = Class.new(Mankai::Jobs::Job) do
+        contract do
+          required(:on).filled(:date)
+          required(:at).filled(:time)
+          required(:dt).filled(:date_time)
+          required(:amount).filled(:decimal)
+          required(:kind).filled(:symbol)
+          required(:flag).value(:bool)
+          optional(:note).maybe(:string)
+          required(:name).filled(stripped_string)
+          optional(:role).filled(default_role)
+          required(:meta).hash
+          required(:dates).array(:date)
+          required(:nested).hash do
+            required(:due).filled(:date)
+            optional(:label).filled(:string)
+          end
+          required(:items).array(:hash) do
+            required(:price).filled(:decimal)
+          end
+        end
+
+        define_method(:call) do |**args|
+          received << args
+          Success(args)
+        end
+      end.new
+
+      s = stack({"jobs.x" => coercing})
+      envelope = s.enqueuer.call(
+        "jobs.x",
+        {
+          on: "2027-01-02",
+          at: "2027-01-02T03:04:05Z",
+          dt: "2027-01-02T03:04:05+02:00",
+          amount: "19.99",
+          kind: "daily",
+          flag: false,
+          note: nil,
+          name: "  Ada  ",
+          meta: {a: 1},
+          dates: ["2027-04-05"],
+          nested: {due: "2027-02-03", secret: "drop"},
+          items: [{price: "1.50", unused: true}],
+          extra: "drop"
+        }
+      ).value!
+
+      expect(JSON.parse(JSON.generate(envelope.args))).to eq(envelope.args)
+      expect(envelope.args).not_to have_key("extra")
+      expect(envelope.args["nested"]).not_to have_key("secret")
+      expect(envelope.args["items"].first).not_to have_key("unused")
+
+      # Simulate a JSON storage round trip (as SQL backends do) before running.
+      stored = envelope.with(args: JSON.parse(JSON.generate(envelope.args)))
+      outcome = s.runner.call(stored)
+      expect(outcome.status).to eq(:succeeded)
+      expect(received.first).to eq(
+        on: Date.new(2027, 1, 2),
+        at: Time.utc(2027, 1, 2, 3, 4, 5),
+        dt: DateTime.iso8601("2027-01-02T03:04:05+02:00"),
+        amount: BigDecimal("19.99"),
+        kind: :daily,
+        flag: false,
+        note: nil,
+        name: "Ada",
+        role: "member",
+        meta: {"a" => 1},
+        dates: [Date.new(2027, 4, 5)],
+        nested: {due: Date.new(2027, 2, 3)},
+        items: [{price: BigDecimal("1.50")}]
+      )
+      expect(s.enqueuer.call("jobs.x", {on: "not-a-date", amount: "abc"}).failure.first).to eq(:invalid_args)
+    end
+
+    it "round-trips Dry::Schema.JSON coercions when Serializers::ALL is configured" do
+      received = []
+      coercing = Class.new(Mankai::Jobs::Job) do
+        contract do
+          required(:on).filled(:date)
+          required(:at).filled(:time)
+          required(:dt).filled(:date_time)
+          required(:amount).filled(:decimal)
+          required(:kind).filled(:symbol)
+        end
+
+        define_method(:call) do |**args|
+          received << args
+          Success()
+        end
+      end.new
+
+      s = stack({"jobs.x" => coercing}, serializers: Mankai::Jobs::Serializers::ALL)
+      envelope = s.enqueuer.call(
+        "jobs.x",
+        {
+          on: Date.new(2027, 1, 2),
+          at: Time.utc(2027, 1, 2, 3, 4, 5),
+          dt: "2027-01-02T03:04:05+02:00",
+          amount: BigDecimal("19.99"),
+          kind: :daily,
+          extra: "drop"
+        }
+      ).value!
+
+      expect(JSON.parse(JSON.generate(envelope.args))).to eq(envelope.args)
+      expect(envelope.args["on"]).to eq("_mankai_jobs" => "date", "value" => "2027-01-02")
+      expect(envelope.args["dt"]).to eq("2027-01-02T03:04:05+02:00")
+      expect(envelope.args).not_to have_key("extra")
+
+      s.backend.drain
+      expect(received.first).to eq(
+        on: Date.new(2027, 1, 2),
+        at: Time.utc(2027, 1, 2, 3, 4, 5),
+        dt: DateTime.iso8601("2027-01-02T03:04:05+02:00"),
+        amount: BigDecimal("19.99"),
+        kind: :daily
+      )
+    end
+
+    it "supports duck-typed custom contracts and rejects reserved keys they introduce" do
+      result_struct = Struct.new(:success?, :failure?, :errors, :to_h)
+      custom_contract = lambda do |input|
+        result_struct.new(true, false, {}, {on: Date.iso8601(input.fetch("on"))})
+      end
+      received = []
+      custom_job = Class.new(Mankai::Jobs::Job) do
+        define_singleton_method(:contract) { custom_contract }
+        define_method(:call) do |**args|
+          received << args
+          Success()
+        end
+      end.new
+
+      s = stack({"jobs.x" => custom_job})
+      envelope = s.enqueuer.call("jobs.x", {on: "2027-05-06", extra: "drop"}).value!
+      expect(envelope.args).to eq("on" => "2027-05-06")
+      expect(s.backend.drain.first.status).to eq(:succeeded)
+      expect(received).to eq([{on: Date.new(2027, 5, 6)}])
+
+      reserved_contract = ->(_input) { result_struct.new(true, false, {}, {"_mankai_jobs" => "evil"}) }
+      bad_job = Class.new(Mankai::Jobs::Job) do
+        define_singleton_method(:contract) { reserved_contract }
+        def call(**)
+          Success()
+        end
+      end.new
+      expect(stack({"jobs.bad" => bad_job}).enqueuer.call("jobs.bad", {}).failure.first).to eq(:unserializable_args)
+    end
   end
 
   describe "logging" do
