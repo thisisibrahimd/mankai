@@ -7,13 +7,20 @@ once, and routes them to subscribed runs.
 
 ## ADDED Requirements
 
-### Requirement: CloudEvent values & size bounds
+### Requirement: CloudEvent values
 Events SHALL be immutable `Data.define` CloudEvents 1.0 values (`data` and `extensions` copied via
-`dup.freeze`) with `id`, `source`, `type`, `time`, `subject`, `datacontenttype`, `dataschema`,
-`data` and extension attributes. `type` and `source` SHALL be required and validated with
-`dry-schema` key-presence checks (`hash.key?`). Non-Hash/non-CloudEvent inputs, oversized payloads
-(configurable `max_event_bytes`), or excess extension attributes SHALL return
-`Failure[:invalid_event, errors]` rather than raising `NoMethodError`.
+`dup.freeze`) with `id`, `source`, `type`, `time` (normalized to UTC `.getutc`), `subject`,
+`datacontenttype`, `dataschema`, `data`, and extension attributes.
+
+#### Scenario: Building a valid CloudEvent
+- **WHEN** a caller emits a Hash with valid `source`, `type`, and `data`
+- **THEN** the engine builds a frozen `CloudEvent` value with UTC `time`
+
+### Requirement: CloudEvent validation & size bounds
+`type` and `source` SHALL be required and validated with `dry-schema` key-presence checks
+(`hash.key?`). Non-Hash/non-CloudEvent inputs, invalid UTF-8/NUL bytes, oversized payloads
+(`max_event_bytes`), or excess extensions SHALL return `Failure[:invalid_event, errors]` without
+raising `NoMethodError`.
 
 #### Scenario: An event missing its type or malformed
 - **WHEN** a caller emits an event without `type`, passes a non-Hash, or exceeds `max_event_bytes`

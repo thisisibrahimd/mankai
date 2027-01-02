@@ -20,8 +20,8 @@
 ## 4. Schedules
 
 - [ ] 4.1 Implement schedule declarations (pure Ruby boot validation, zero DB queries in `start`, slice-qualified names), fork-safe non-destructive upsert on first `schedule_tick` (skipping stale rows with structured warning), `hanami workflows schedules sync [--prune]` / `client.sync_schedules`, `cron`/`every`/`after` triggers, `overlap` policy (`:skip` default, `:allow` opt-in, no catch-up), and pre-registered `mankai.workflows.schedule.triggered`/`.skipped` notifications, and verify specs for `specs/workflows/schedules` (including `HANAMI_SLICES` partial loading) using the test environment's virtual clock
-- [ ] 4.2 Implement `on` schedules, plus `pause_schedule`/`resume_schedule` (`Success(Schedule)` / `Failure(:not_found)`) in the client and CLI, extend both RSpec `store_examples.rb` and Minitest `store_contract.rb` + test kit helpers, and verify their specs
-- [ ] 4.3 Document schedules and README defaults/events 1:1 parity, verify YARD `@api`/`@since`, add changelog fragments for both gems, and verify `make lint/all` and `make test/all`
+- [ ] 4.2 Implement `on` schedules, plus `pause_schedule`/`resume_schedule` (`Success(Schedule)` / `Failure(:not_found)`) in the client and CLI, extend both RSpec `store_examples.rb` and Minitest `store_contract.rb` + test kit helpers + `tools/hardening/` (CloudEvent/matcher fuzzing, deduplication/quorum stateful model, schedule UTC TZ matrix & fork-safe sync), and verify their specs
+- [ ] 4.3 Document schedules and README defaults/events 1:1 parity, verify YARD `@api`/`@since`, add changelog fragments for both gems, and verify `make lint/all`, `make test/hardening`, and `make test/all`
 
 ## 5. Integration
 

@@ -28,14 +28,14 @@
 ## 5. Events, provider lifecycle & lifecycle CloudEvents
 
 - [ ] 5.1 Implement the bounded jq matcher, `listen` (strategies, `read`, `foreach`), `emit` and `schedule`, and verify specs for `specs/workflows-dsl/events`
-- [ ] 5.2 Implement `ProviderSource` (`prepare` upfront event registration, zero-DB `start`, `stop` releasing caches/libjq/listeners) and lifecycle CloudEvents published via pre-registered `mankai.workflows_dsl.lifecycle_event` (opt-in intake delivery defaulting to `false` with loop cap), and verify specs for `specs/workflows-dsl/lifecycle-events`
+- [ ] 5.2 Implement `ProviderSource` (`prepare` upfront event registration without caching a null instrumenter, retry-safe zero-DB `start`, idempotent `stop` releasing caches/libjq/listeners) and lifecycle CloudEvents published via pre-registered `mankai.workflows_dsl.lifecycle_event` (opt-in intake delivery defaulting to `false` with loop cap), and verify specs for `specs/workflows-dsl/lifecycle-events`
 
 ## 6. Conformance, testing helpers & docs
 
 - [ ] 6.1 Run the CTK with cucumber against the memory and SQL stores, with explicit skips via Cucumber tags mapped to the coverage table (never RSpec `xit`), ship both RSpec and Minitest test helpers, and verify specs for `specs/workflows-dsl/conformance`
-- [ ] 6.2 Add a replay corpus of recorded document histories, and verify that CI replays it on every change to the interpreter
+- [ ] 6.2 Add a replay corpus of recorded document histories and `tools/hardening/` coverage (YAML/jq adversarial fuzzing, SSRF/redirect/token-cache lock-free IO, fork-safe `Expressions`, provider late-notifications/retry contract), and verify CI replays it on every change to the interpreter
 - [ ] 6.3 Write the README (1:1 defaults/events parity, standalone Ruby usage, custom handler/resolver contracts), the guide "Workflows as documents", the coverage page (versions, features, deviations) and the libjq install notes, then verify `make docs/build`
-- [ ] 6.4 Verify YARD `@api`/`@since 0.1.0`, add a document-based workflow to the demo app, add a changelog fragment, update AGENTS.md (ten gems), and verify `make lint/all`, `make test/all`, and `make test/demo`
+- [ ] 6.4 Verify YARD `@api`/`@since 0.1.0`, add a document-based workflow to the demo app, add a changelog fragment, update AGENTS.md (ten gems), and verify `make lint/all`, `make test/hardening`, `make test/all`, and `make test/demo`
 
 ## Workflow follow-up
 

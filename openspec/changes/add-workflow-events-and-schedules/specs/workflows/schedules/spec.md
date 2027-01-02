@@ -9,29 +9,32 @@ delays after completion, and events, with overlap policies, pause and resume.
 
 ### Requirement: Declared schedules
 Schedules SHALL be declared in the provider's `schedules` setting, each with a name (slice-qualified
-for slice providers, e.g. `"billing:nightly-report"`), a registered `workflow` type, input and one
-trigger: `cron`, `every`, `after` or `on`. A `cron` or `every` schedule MAY set `overlap` to
-`:skip` (the default) or `:allow`. At boot (`ProviderSource#start`), the provider SHALL validate
-every schedule in pure Ruby (with zero DB queries)—rejecting invalid cron syntax, non-positive
-`every:`/`after:`, unknown `overlap`, unknown `workflow` type, conflicting triggers, or invalid
-input schemas with `Mankai::Workflows::ConfigurationError`. Each schedule SHALL get a lowercase
-ULID prefixed `sch`.
+for slice providers, e.g. `"billing:nightly-report"`), a registered `workflow` type, input, and one
+trigger (`cron`, `every`, `after`, or `on`). `cron`/`every` schedules MAY set `overlap` to `:skip`
+(default) or `:allow`. Each schedule SHALL get a lowercase ULID prefixed `sch`.
 
 #### Scenario: A nightly report
 - **WHEN** the provider declares `"nightly-report" => {workflow: "reports.nightly", cron: "0 2 * *
   *"}`
 - **THEN** a `reports.nightly` run starts at 02:00 every day
 
+### Requirement: Schedule validation at boot
+At `ProviderSource#start`, the provider SHALL validate every schedule in pure Ruby with zero DB
+queries—rejecting invalid cron syntax, non-positive/non-finite `every:`/`after:`, unknown `overlap`,
+unknown `workflow` type, conflicting triggers, invalid-encoding names, or invalid input schemas
+with `Mankai::Workflows::ConfigurationError`.
+
 #### Scenario: An unknown overlap policy or invalid schedule at boot
-- **WHEN** the provider declares a schedule with `overlap: :buffer`, invalid cron, or an
+- **WHEN** the provider declares a schedule with `overlap: :buffer`, invalid cron, `every: Float::INFINITY`, or an
   unregistered workflow type
 - **THEN** boot raises `Mankai::Workflows::ConfigurationError` without querying the database
 
 ### Requirement: Interval schedules
-A `cron` or `every` schedule SHALL start a run at each due time. Its `overlap` setting SHALL decide
-what happens when an earlier run is still open: `:skip` (the default) starts no run and advances
-`next_at`, and `:allow` starts another run. A skipped tick SHALL NOT produce a catch-up run later.
-`overlap` SHALL NOT apply to `after` or `on` schedules.
+A `cron` or `every` schedule SHALL start a run at each due time (computing and storing `next_at` in
+UTC `.getutc`). Its `overlap` setting SHALL decide what happens when an earlier run is still open:
+`:skip` (the default) starts no run and advances `next_at`, and `:allow` starts another run. A
+skipped tick SHALL NOT produce a catch-up run later. `overlap` SHALL NOT apply to `after` or `on`
+schedules.
 
 #### Scenario: Overlapping runs allowed
 - **WHEN** a schedule declares `every: 300, overlap: :allow`, and a run takes 7 minutes
@@ -62,16 +65,20 @@ input.
   emitted
 - **THEN** a run starts with the event in its input
 
-### Requirement: Slice-safe schedule synchronisation (zero DB writes at boot)
-`ProviderSource#start` SHALL perform zero database queries or writes. On the first
+### Requirement: Zero DB writes at boot & worker upsert
+`ProviderSource#start` SHALL perform zero DB queries or writes. On the first
 `mankai.workflows.schedule_tick` per worker process (fork-safe via PID tracking), the worker SHALL
-perform a non-destructive upsert of the loaded slice(s)' declared schedules (preserving `paused`
-and `last_run_id`) without deleting rows belonging to other slices or newer deploys. If a tick sees
-a stored schedule owned by a loaded slice that is no longer in configuration, it SHALL skip firing
-it and log a structured warning advising `hanami workflows schedules sync --prune`.
+non-destructively upsert loaded slice(s)' declared schedules (preserving `paused` and `last_run_id`)
+without deleting rows from other slices or newer deploys, skipping stale rows with a warning.
+
+#### Scenario: Worker boots under partial slice loading
+- **WHEN** a worker boots with `HANAMI_SLICES=billing` and runs its first `schedule_tick`
+- **THEN** only `billing:` schedules are upserted and other slices' schedules remain untouched
+
+### Requirement: Explicit schedule sync and pruning
 `hanami workflows schedules sync [--prune]` and `client.sync_schedules(prune: false)` SHALL
-reconcile stored schedules explicitly (pruning only rows owned by the loaded slice(s) when
-`--prune` / `prune: true` is passed).
+reconcile stored schedules explicitly, pruning only rows owned by the loaded slice(s) when
+`--prune` / `prune: true` is passed.
 
 #### Scenario: Removing a schedule safely under partial slice loading
 - **WHEN** a deploy removes `nightly-report` from the app configuration, or a worker boots with

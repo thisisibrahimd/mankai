@@ -15,18 +15,25 @@ loaded. No directory SHALL be scanned, and no document submitted at runtime SHAL
 - **WHEN** `definitions` maps `order-flow` to `config/workflows/order_flow.yaml`
 - **THEN** `workflows.start("order-flow", input: {...})` runs that document
 
-### Requirement: Validation at boot (zero DB queries)
-Each document SHALL be parsed with `YAML.safe_load` (enforcing file size, depth, and alias limits)
-and validated at boot—with zero database queries—against the packaged JSON Schema of the DSL version
-it declares (with remote `$ref` fetching disabled). Invalid documents, or unsupported DSL versions,
-SHALL raise `Mankai::Workflows::DSL::ConfigurationError` at boot naming the file and the JSON
-Pointer of each problem. Checking whether removed documents still have open runs SHALL be an
-explicit CLI command (`hanami workflows dsl check`), never a boot-time database query.
+### Requirement: YAML & JSON Schema validation at boot
+Each document SHALL be parsed with `YAML.safe_load` (enforcing file size, depth, valid encoding,
+and alias limits) and validated at boot against the packaged JSON Schema for its declared DSL
+version with remote `$ref` disabled. Invalid documents or unsupported versions SHALL raise
+`Mankai::Workflows::DSL::ConfigurationError` naming the file and JSON Pointer.
 
 #### Scenario: An invalid document
 - **WHEN** a document's task has both `call` and `run`
 - **THEN** boot raises `Mankai::Workflows::DSL::ConfigurationError` naming the file and the task's
   JSON Pointer
+
+### Requirement: Zero DB queries at boot & CLI check
+Document loading and validation during `ProviderSource#start` SHALL perform zero database queries.
+Checking whether removed documents still have open runs SHALL be an explicit CLI command
+(`hanami workflows dsl check`).
+
+#### Scenario: Booting with listed documents
+- **WHEN** the DSL provider starts with configured documents
+- **THEN** zero database queries execute during `start`
 
 ### Requirement: One workflow type per document
 Each listed document SHALL be a workflow type of its own (slice-qualified when registered in a

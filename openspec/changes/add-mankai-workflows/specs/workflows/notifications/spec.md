@@ -34,15 +34,22 @@ Replaying history SHALL publish no notifications for events that were already pu
 - **WHEN** the tenth task of a run replays nine earlier activity completions
 - **THEN** no notification is published for those nine activities
 
-### Requirement: Upfront registration, zero-cost null bus, and structured logging
-All `mankai.workflows.*` events SHALL be registered up front in `ProviderSource#prepare` and
-thread-safely in `Instrumenter#register`, and documented 1:1 in `gems/mankai-workflows/README.md`.
-When no `notifications` bus is configured, `Instrumenter::NULL` SHALL skip payload construction.
+### Requirement: Upfront registration & zero-cost null bus
+All `mankai.workflows.*` events SHALL be registered up front in `ProviderSource#prepare` (or `#start`
+when `notifications` is registered later), thread-safely in `Instrumenter#register`, and documented
+1:1 in `gems/mankai-workflows/README.md`. When no `notifications` bus is configured,
+`Instrumenter::NULL` SHALL skip payload construction.
+
+#### Scenario: Subscribing after prepare and before start
+- **WHEN** an app subscribes to `mankai.workflows.workflow.started` after `prepare` and before `start`
+- **THEN** the event is already registered and the subscriber receives notifications once runs start
+
+### Requirement: Structured logging, monotonic durations & redaction
 Payloads and logs SHALL NOT include raw workflow inputs, activity inputs/results, signal data, or
 secrets. Runtime logging SHALL use structured `Hanami::UniversalLogger` keyword fields and
 `logger.tagged("mankai-workflows")` (with stdlib `Logger` fallback and zero bare `Kernel#warn`), and
 elapsed durations SHALL use `Process::CLOCK_MONOTONIC`.
 
-#### Scenario: Subscribing after prepare and before start
-- **WHEN** an app subscribes to `mankai.workflows.workflow.started` after `prepare` and before `start`
-- **THEN** the event is already registered and the subscriber receives notifications once runs start
+#### Scenario: Logging without leaking sensitive payloads
+- **WHEN** a workflow or activity emits a notification or structured log line
+- **THEN** elapsed time uses `CLOCK_MONOTONIC` and raw inputs/results/secrets are omitted

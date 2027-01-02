@@ -15,23 +15,32 @@ shared store examples on each.
 - **WHEN** `make test/matrix` runs against the started databases
 - **THEN** the mankai-workflows-sql suite passes on SQLite, PostgreSQL, MySQL and MariaDB
 
-### Requirement: Installable migration & SQL safety
-`hanami workflows install` SHALL write one editable, idempotent (`create_table?`) migration that
-creates every workflow table, with a configurable table prefix (default `workflow_`), next to the
-jobs migration. `table_prefix` SHALL be validated against `/\A[a-z_][a-z0-9_]*\z/` and
-`migration_dsl` against `%w[ROM::SQL Sequel]` before ERB rendering or store initialization, raising
-`Mankai::Workflows::ConfigurationError` on invalid values. `Migration.apply(db)` SHALL build its
-Sequel migration directly in Ruby without `eval`, and all store queries SHALL use Sequel's DSL with
-zero `Sequel.lit`.
+### Requirement: Installable migration & identifier validation
+`hanami workflows install` SHALL write one editable, idempotent (`create_table?`) migration for
+every workflow table with a configurable `table_prefix` (default `workflow_`). Both `table_prefix`
+(`/\A[a-z_][a-z0-9_]*\z/` in valid UTF-8/ASCII) and `migration_dsl` (`%w[ROM::SQL Sequel]`) SHALL
+be validated before rendering or store construction, raising `Mankai::Workflows::ConfigurationError`.
 
 #### Scenario: Installing with a prefix
 - **WHEN** an operator installs with prefix `wf_`
 - **THEN** the migration creates tables named `wf_runs`, `wf_open_runs`, `wf_events`,
   `wf_activities` and `wf_timers`
 
-#### Scenario: Rejecting an unsafe table prefix
-- **WHEN** a caller configures `table_prefix: "wf_; DROP TABLE users"`
+#### Scenario: Rejecting an unsafe or invalid-encoding table prefix
+- **WHEN** a caller configures `table_prefix: "wf_; DROP TABLE users"` or invalid UTF-8/UTF-16 bytes
 - **THEN** initialization and migration rendering raise `Mankai::Workflows::ConfigurationError`
+
+### Requirement: SQL query safety & UTC timestamps
+`Migration.apply(db)` SHALL build its Sequel migration directly in Ruby without `eval`, and all
+store queries SHALL use Sequel's DSL with zero `Sequel.lit`. All timestamps written or compared in
+SQL (`started_at`, `closed_at`, `updated_at`, `recorded_at`, `fire_at`, `execution_deadline`) SHALL
+be normalized to UTC (`.getutc`) so non-UTC host timezones with `Sequel.database_timezone = nil`
+never drift.
+
+#### Scenario: Non-UTC host timezone with default Sequel timezone
+- **WHEN** the SQL store writes and queries runs or timers with `TZ=America/New_York` and
+  `Sequel.database_timezone = nil`
+- **THEN** stored timestamps and deadline comparisons remain accurate in UTC
 
 ### Requirement: Id columns fit prefixed ULIDs
 Columns holding engine-generated ids SHALL be sized from the id types. Workflow id columns SHALL
