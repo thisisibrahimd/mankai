@@ -1,0 +1,3 @@
+kind: Fixed
+body: Prevent `Cache#fetch` with `race_condition_ttl:` and `skip_nil: true` from resurrecting expired entries when the block returns `nil`, declare explicit keyword options on `fetch` and `fetch_multi`, and preserve colliding keys while deduplicating duplicate keys in `read_multi` and `fetch_multi`.
+time: 2027-01-02T06:20:00.000000000Z

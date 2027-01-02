@@ -112,19 +112,22 @@ module Mankai
     # @api public
     # @since 0.1.0
     def read_multi(*keys, version: nil)
-      names = keys.to_h { |key| [key_for(key), key] }
-      instrument(:read_multi, keys: names.keys) do |payload|
+      unique_keys = keys.uniq
+      key_to_name = unique_keys.to_h { |key| [key, key_for(key)] }
+      store_names = key_to_name.values.uniq
+      instrument(:read_multi, keys: store_names) do |payload|
+        decoded = decode_multi(store_names)
+        current_time = now
         found = {}
         hits = [] if instrumenter.notifications
-        store.read_multi(names.keys).each do |name, data|
-          key = names.fetch(name)
-          entry = coder.load(data)
-          next unless usable?(entry, version_for(key, version))
+        key_to_name.each do |key, name|
+          entry = decoded[name]
+          next unless usable?(entry, version_for(key, version), at: current_time)
 
           found[key] = entry.value
           hits << name if hits
         end
-        payload[:hits] = hits if hits
+        payload[:hits] = hits.uniq if hits
         found
       end
     end
@@ -173,48 +176,62 @@ module Mankai
     # @param race_condition_ttl [Numeric, nil] when the entry has expired, keep serving it to
     #   other callers for this many seconds while this one runs the block, so that a popular
     #   key's value is recomputed once rather than by every caller at the same time
-    # @param write_options see #write
+    # @param expires_in [Numeric, nil] seconds until the entry expires
+    # @param expires_at [Time, Numeric, nil] when the entry expires (instead of expires_in)
+    # @param version [String, nil] see #read
     # @yieldparam key [Object] the key given
     #
     # @api public
     # @since 0.1.0
-    def fetch(key, force: false, skip_nil: false, race_condition_ttl: nil, **write_options)
+    def fetch(
+      key,
+      force: false,
+      skip_nil: false,
+      race_condition_ttl: nil,
+      expires_in: self.expires_in,
+      expires_at: nil,
+      version: nil
+    )
       raise ArgumentError, "fetch needs a block to compute missing values" unless block_given?
 
       race_ttl = validate_numeric!(race_condition_ttl, name: "race_condition_ttl")
       add_duration!(race_ttl, name: "race_condition_ttl") unless race_ttl.nil?
-      validate_write_expiry_options!(write_options)
+      expiry(expires_in, expires_at)
       name = key_for(key)
-      version = version_for(key, write_options[:version])
+      resolved_version = version_for(key, version)
       instrument(:fetch, key: name) do |payload|
         entry = force ? nil : read_entry(name)
-        payload[:hit] = usable?(entry, version)
+        payload[:hit] = usable?(entry, resolved_version)
         if payload[:hit]
           entry.value
         else
-          extend_stale(name, entry, version, race_ttl)
-          value = yield(key)
-          write(key, value, **write_options) unless skip_nil && value.nil?
-          value
+          fetch_miss(key, name, entry, resolved_version, race_ttl, skip_nil: skip_nil,
+            expires_in: expires_in, expires_at: expires_at, version: version) { yield(key) }
         end
       end
     end
 
     # Like #fetch, for several keys: the block runs once for each missing key.
     #
+    # @param skip_nil [Boolean] do not store nil results
+    # @param expires_in [Numeric, nil] seconds until the entries expire
+    # @param expires_at [Time, Numeric, nil] when the entries expire (instead of expires_in)
+    # @param version [String, nil] see #read
     # @return [Hash{Object => Object}] values by key, in the order given
     #
     # @api public
     # @since 0.1.0
-    def fetch_multi(*keys, skip_nil: false, **write_options)
+    def fetch_multi(*keys, skip_nil: false, expires_in: self.expires_in, expires_at: nil, version: nil)
       raise ArgumentError, "fetch_multi needs a block to compute missing values" unless block_given?
 
-      validate_write_expiry_options!(write_options)
-      found = read_multi(*keys, version: write_options[:version])
-      computed = (keys - found.keys).to_h { |key| [key, yield(key)] }
+      expiry(expires_in, expires_at)
+      unique_keys = keys.uniq
+      found = read_multi(*unique_keys, version: version)
+      computed = {}
+      unique_keys.each { |key| computed[key] = yield(key) unless found.key?(key) }
       to_write = skip_nil ? computed.compact : computed
-      write_multi(to_write, **write_options) if to_write.any?
-      keys.to_h { |key| [key, found.fetch(key) { computed[key] }] }
+      write_multi(to_write, expires_in: expires_in, expires_at: expires_at, version: version) if to_write.any?
+      unique_keys.to_h { |key| [key, found.fetch(key) { computed[key] }] }
     end
 
     # @api public
@@ -325,6 +342,27 @@ module Mankai
       data && coder.load(data)
     end
 
+    # @api private
+    # @since 0.2.0
+    def fetch_miss(key, name, entry, resolved_version, race_ttl, skip_nil:, expires_in:, expires_at:, version:)
+      extended = extend_stale(name, entry, resolved_version, race_ttl)
+      value = yield
+      if skip_nil && value.nil?
+        store.delete(name) if extended
+      else
+        write(key, value, expires_in: expires_in, expires_at: expires_at, version: version)
+      end
+      value
+    end
+
+    # @api private
+    # @since 0.2.0
+    def decode_multi(names)
+      return {} if names.empty?
+
+      store.read_multi(names).transform_values { |data| coder.load(data) }
+    end
+
     # The version as stored: a String, or nil for none. Versions are compared as Strings, so 3
     # and "3" are the same version.
     #
@@ -337,21 +375,24 @@ module Mankai
 
     # @api private
     # @since 0.1.0
-    def usable?(entry, version)
-      !entry.nil? && !entry.expired?(now) && entry.version == version
+    def usable?(entry, version, at: now)
+      !entry.nil? && !entry.expired?(at) && entry.version == version
     end
 
     # Writes an expired entry back for a little longer, so other callers keep using it while
     # this one computes the new value.
     #
+    # @return [Boolean] whether the stale entry was extended
+    #
     # @api private
     # @since 0.1.0
     def extend_stale(name, entry, version, race_condition_ttl)
-      return unless race_condition_ttl && entry&.expired?(now) && entry.version == version
+      return false unless race_condition_ttl && entry&.expired?(now) && entry.version == version
 
       expires_at = add_duration!(race_condition_ttl, name: "race_condition_ttl")
       stale = entry.with(expires_at: expires_at)
       store.write(name, coder.dump(stale), expires_at: stale.expires_at)
+      true
     end
 
     # @return [Float, nil] seconds since the epoch
@@ -415,12 +456,6 @@ module Mankai
       return false unless value.respond_to?(:to_f)
 
       (allow_time && value.is_a?(Time)) || (value.is_a?(Numeric) && value.real?)
-    end
-
-    # @api private
-    # @since 0.2.0
-    def validate_write_expiry_options!(options)
-      expiry(options.fetch(:expires_in, expires_in), options[:expires_at])
     end
 
     # @api private
