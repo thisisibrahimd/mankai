@@ -37,8 +37,8 @@ module Mankai
       # @api public
       # @since 0.1.0
       def initialize(prefix:, delimiter: "_")
-        @prefix = ID.validate_prefix!(prefix).dup.freeze
-        @delimiter = ID.validate_delimiter!(delimiter).dup.freeze
+        @prefix = ID.utf8_copy(ID.validate_prefix!(prefix))
+        @delimiter = ID.utf8_copy(ID.validate_delimiter!(delimiter))
         freeze
       end
 
@@ -51,7 +51,7 @@ module Mankai
       # @api public
       # @since 0.1.0
       def generate(time: nil, random: nil)
-        "#{prefix}#{delimiter}#{ULID.generate(time: time, random: random)}"
+        "#{prefix}#{delimiter}#{ULID.generate(time: time, random: random)}".freeze
       end
 
       # Parses an id of this type. The last 26 characters are the ULID; the rest must be exactly
@@ -65,6 +65,7 @@ module Mankai
       # @since 0.1.0
       def parse(str)
         return Failure(:invalid_type) unless str.is_a?(String)
+        return Failure(:invalid_character) unless ID.utf8_compatible?(str)
         return Failure(:invalid_length) if str.length < ULID::LENGTH
 
         ulid = str[-ULID::LENGTH..]

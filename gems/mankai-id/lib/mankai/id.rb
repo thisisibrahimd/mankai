@@ -84,16 +84,38 @@ module Mankai
     def self.parse(str, delimiter: "_")
       validate_delimiter!(delimiter)
       return Failure(:invalid_type) unless str.is_a?(String)
+      return Failure(:invalid_character) unless utf8_compatible?(str)
       return Failure(:invalid_length) if str.length <= ULID::LENGTH
 
-      ulid = str[-ULID::LENGTH..]
-      head = str[0, str.length - ULID::LENGTH]
-      prefix = delimiter.empty? ? head : head.delete_suffix(delimiter)
-      return Failure(:wrong_delimiter) if !delimiter.empty? && prefix == head
-      return Failure(:missing_prefix) if prefix.empty?
-      return Failure(:invalid_prefix) unless prefix.match?(PREFIX_FORMAT)
+      parse_prefix(str[0, str.length - ULID::LENGTH], delimiter).bind do |prefix|
+        ULID.parse(str[-ULID::LENGTH..]).fmap do |value|
+          Id.new(prefix: utf8_copy(prefix), delimiter: utf8_copy(delimiter), ulid: value)
+        end
+      end
+    end
 
-      ULID.parse(ulid).fmap { |value| Id.new(prefix: prefix, delimiter: delimiter, ulid: value) }
+    # Checks that a string has an ASCII-compatible, valid encoding that is either UTF-8 or
+    # ASCII-only.
+    #
+    # @param str [String]
+    # @return [Boolean]
+    #
+    # @api private
+    # @since 0.1.0
+    def self.utf8_compatible?(str)
+      str.encoding.ascii_compatible? && str.valid_encoding? &&
+        (str.encoding == Encoding::UTF_8 || str.ascii_only?)
+    end
+
+    # Returns a frozen UTF-8 copy of a UTF-8-compatible string without mutating the input.
+    #
+    # @param str [String]
+    # @return [String]
+    #
+    # @api private
+    # @since 0.1.0
+    def self.utf8_copy(str)
+      String.new(str, encoding: Encoding::UTF_8).freeze
     end
 
     # Checks a prefix against {PREFIX_FORMAT}.
@@ -108,6 +130,11 @@ module Mankai
       unless prefix.is_a?(String)
         raise ConfigurationError,
           "prefix must be a String of 1 to 63 lowercase ASCII letters (a-z), got #{prefix.inspect}"
+      end
+      unless utf8_compatible?(prefix)
+        raise ConfigurationError,
+          "prefix must be a valid UTF-8 or ASCII String, " \
+          "got #{prefix.encoding.name} encoding: #{prefix.inspect}"
       end
       if prefix.empty? || prefix.length > 63
         raise ConfigurationError,
@@ -134,6 +161,11 @@ module Mankai
       unless delimiter.is_a?(String)
         raise ConfigurationError, "delimiter must be a String, got #{delimiter.inspect}"
       end
+      unless utf8_compatible?(delimiter)
+        raise ConfigurationError,
+          "delimiter must be a valid UTF-8 or ASCII String, " \
+          "got #{delimiter.encoding.name} encoding: #{delimiter.inspect}"
+      end
       if delimiter.length > MAX_DELIMITER_LENGTH
         raise ConfigurationError,
           "delimiter must be at most #{MAX_DELIMITER_LENGTH} characters, " \
@@ -146,5 +178,23 @@ module Mankai
 
       delimiter
     end
+
+    # Extracts and validates the prefix from the portion of an id before the ULID.
+    #
+    # @param head [String]
+    # @param delimiter [String]
+    # @return [Dry::Monads::Result]
+    #
+    # @api private
+    # @since 0.1.0
+    def self.parse_prefix(head, delimiter)
+      prefix = delimiter.empty? ? head : head.delete_suffix(delimiter)
+      return Failure(:wrong_delimiter) if !delimiter.empty? && prefix == head
+      return Failure(:missing_prefix) if prefix.empty?
+      return Failure(:invalid_prefix) unless prefix.match?(PREFIX_FORMAT)
+
+      Success(prefix)
+    end
+    private_class_method :parse_prefix
   end
 end
