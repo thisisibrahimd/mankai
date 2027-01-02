@@ -105,6 +105,22 @@ RSpec.describe Mankai::ID do
       end
     end
 
+    it "returns frozen copies isolated from caller mutations to input and delimiter" do
+      mutable_input = +"evt-#{valid}"
+      mutable_delimiter = +"-"
+      id = described_class.parse(mutable_input, delimiter: mutable_delimiter).value!
+
+      mutable_input.replace("zzz-000")
+      mutable_delimiter.replace("?")
+
+      expect(id.prefix).to eq("evt")
+      expect(id.delimiter).to eq("-")
+      expect(id.ulid).to eq(valid)
+      expect(id.prefix).to be_frozen
+      expect(id.delimiter).to be_frozen
+      expect(id.ulid).to be_frozen
+    end
+
     it "returns Failure for oversized input" do
       expect(described_class.parse("evt_#{"0" * 100_000}")).to be_failure
     end
