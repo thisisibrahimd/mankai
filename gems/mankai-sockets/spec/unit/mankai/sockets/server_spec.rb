@@ -15,22 +15,25 @@ RSpec.describe Mankai::Sockets::Server do
 
   let(:backend) do
     Class.new do
-      attr_reader :published, :starts, :stops
+      attr_reader :published, :starts, :stops, :subscriptions
 
       def initialize
         @published = []
         @starts = 0
         @stops = 0
+        @subscriptions = []
       end
 
       def publish(stream, payload)
         @published << [stream, payload]
       end
 
-      def subscribe(_stream, _listener)
+      def subscribe(stream, listener)
+        @subscriptions << [stream, listener]
       end
 
-      def unsubscribe(_stream, _listener)
+      def unsubscribe(stream, listener)
+        @subscriptions.delete([stream, listener])
       end
 
       def start
@@ -146,7 +149,7 @@ RSpec.describe Mankai::Sockets::Server do
     expect(server.running?).to be(false)
   end
 
-  it "cleans up executor and backend when reactor startup fails and remains retry-safe" do
+  it "cleans up executor and backend without leaking CONTROL_STREAM when reactor startup fails and remains retry-safe" do
     fake_executor = instance_double(Mankai::Sockets::Executor, shutdown: nil)
     allow(Mankai::Sockets::Executor).to receive(:new).and_return(fake_executor)
     allow(Mankai::Sockets::Transport::Reactor).to receive(:new).and_raise(RuntimeError, "reactor boom")
@@ -154,10 +157,41 @@ RSpec.describe Mankai::Sockets::Server do
     expect { server.adopt(Object.new, {}) }.to raise_error(RuntimeError, "reactor boom")
     expect(fake_executor).to have_received(:shutdown).once
     expect(backend.stops).to eq(1)
+    expect(backend.subscriptions).to be_empty
     expect(server.running?).to be(false)
 
     allow(Mankai::Sockets::Transport::Reactor).to receive(:new).and_return(double(stop: nil))
     expect { server.adopt(Object.new, {}) }.not_to raise_error
     expect(server.running?).to be(true)
+    expect(backend.subscriptions.count { |name, _| name == Mankai::Sockets::Hub::CONTROL_STREAM }).to eq(1)
+  end
+
+  it "does not hold @mutex during backend startup or rollback and ignores post-commit logger errors" do
+    running_during_start = nil
+    running_during_stop = nil
+    allow(backend).to receive(:start) { running_during_start = server.running? }
+    allow(backend).to receive(:stop) { running_during_stop = server.running? }
+    allow(Mankai::Sockets::Transport::Reactor).to receive(:new).and_raise(RuntimeError, "reactor boom")
+
+    expect { server.adopt(Object.new, {}) }.to raise_error(RuntimeError, "reactor boom")
+    expect(running_during_start).to be(false)
+    expect(running_during_stop).to be(false)
+
+    failing_logger = Object.new
+    failing_logger.define_singleton_method(:info) { |*_args, **_kwargs| raise IOError, "log broken" }
+    logged_server = described_class.new(
+      backend: backend,
+      session_dependencies: Mankai::Sockets::SessionDependencies.new(authentication: nil, channels: nil),
+      limits: limits,
+      executor_threads: 1,
+      logger: failing_logger,
+      instrumenter: instrumenter,
+      clock: clock
+    )
+    allow(Mankai::Sockets::Transport::Reactor).to receive(:new).and_return(double(stop: nil))
+
+    expect { logged_server.adopt(Object.new, {}) }.not_to raise_error
+    expect(logged_server.running?).to be(true)
+    logged_server.stop
   end
 end

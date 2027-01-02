@@ -46,8 +46,16 @@ module Mankai
       def adopt_io(io, env)
         @server.adopt(io, env)
       rescue StandardError
-        io.close if io.respond_to?(:close) && !(io.respond_to?(:closed?) && io.closed?)
+        close_io(io)
         raise
+      end
+
+      # @api private
+      # @since 0.1.1
+      def close_io(io)
+        io.close if io.respond_to?(:close) && !(io.respond_to?(:closed?) && io.closed?)
+      rescue IOError, SystemCallError
+        nil
       end
 
       # @api private

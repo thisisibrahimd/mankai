@@ -22,7 +22,12 @@ module Mankai
         @logger = logger
         @instrumenter = instrumenter
         @streams = {}
+        @subscribed = Set.new
+        @in_flight = Set.new
+        @control_subscribed = false
         @mutex = Mutex.new
+        @cv = ConditionVariable.new
+        @cv_pid = Process.pid
         @listener = ->(broadcast) { receive(broadcast) }
       end
 
@@ -30,8 +35,8 @@ module Mankai
       # @since 0.1.0
       def add(session, streams)
         names = streams.map(&:name).uniq
-        to_subscribe = register_streams(session, names)
-        subscribe_backend(session, names, to_subscribe)
+        added = register_streams(session, names)
+        sync_added_streams(session, names, added)
       end
 
       # Stops delivering the named streams to the session, or every stream when names is nil.
@@ -39,17 +44,34 @@ module Mankai
       # @api private
       # @since 0.1.0
       def remove(session, names = nil)
-        to_unsubscribe = unregister_streams(session, names)
-        to_unsubscribe.each do |name|
-          @backend.unsubscribe(name, @listener)
-          resubscribe_if_active(name)
+        emptied = unregister_streams(session, names)
+        first_error = nil
+        emptied.each do |name|
+          sync_stream(name, only: :unsubscribe)
+        rescue StandardError => exception
+          first_error ||= exception
         end
+        raise first_error if first_error
       end
 
       # @api private
       # @since 0.1.0
       def start
+        return if @mutex.synchronize { @control_subscribed }
+
         @backend.subscribe(CONTROL_STREAM, @listener)
+        @mutex.synchronize { @control_subscribed = true }
+      end
+
+      # @api private
+      # @since 0.1.1
+      def stop
+        subscribed = @mutex.synchronize do
+          was = @control_subscribed
+          @control_subscribed = false
+          was
+        end
+        @backend.unsubscribe(CONTROL_STREAM, @listener) if subscribed
       end
 
       private
@@ -57,48 +79,30 @@ module Mankai
       # @api private
       # @since 0.1.1
       def register_streams(session, names)
-        to_subscribe = []
+        added = []
         @mutex.synchronize do
           names.each do |name|
-            first = !@streams.key?(name)
-            (@streams[name] ||= Set.new) << session
-            to_subscribe << name if first
+            added << name if (@streams[name] ||= Set.new).add?(session)
           end
         end
-        to_subscribe
+        added
       end
 
       # @api private
       # @since 0.1.1
-      def subscribe_backend(session, names, to_subscribe)
-        subscribed = []
-        to_subscribe.each do |name|
-          @backend.subscribe(name, @listener)
-          subscribed << name
-        end
+      def sync_added_streams(session, names, added)
+        names.each { |name| sync_stream(name) }
       rescue StandardError
-        rollback_add(session, names, subscribed)
+        rollback_add(session, added)
         raise
       end
 
       # @api private
       # @since 0.1.1
-      def rollback_add(session, names, subscribed)
-        to_unsubscribe = []
-        @mutex.synchronize do
-          names.each do |name|
-            sessions = @streams[name]
-            next unless sessions
-
-            sessions.delete(session)
-            next unless sessions.empty?
-
-            @streams.delete(name)
-            to_unsubscribe << name if subscribed.include?(name)
-          end
-        end
-        to_unsubscribe.each do |name|
-          @backend.unsubscribe(name, @listener)
+      def rollback_add(session, added)
+        emptied = unregister_streams(session, added)
+        emptied.each do |name|
+          sync_stream(name, only: :unsubscribe)
         rescue StandardError
           nil
         end
@@ -107,24 +111,94 @@ module Mankai
       # @api private
       # @since 0.1.1
       def unregister_streams(session, names)
-        to_unsubscribe = []
+        emptied = []
         @mutex.synchronize do
           @streams.slice(*(names || @streams.keys)).each do |name, sessions|
             sessions.delete(session)
             next unless sessions.empty?
 
             @streams.delete(name)
-            to_unsubscribe << name
+            emptied << name
           end
         end
-        to_unsubscribe
+        emptied
       end
 
       # @api private
       # @since 0.1.1
-      def resubscribe_if_active(name)
-        active = @mutex.synchronize { @streams.key?(name) }
-        @backend.subscribe(name, @listener) if active
+      def sync_stream(name, only: nil)
+        loop do
+          action = acquire_stream_action(name, only: only)
+          return unless action
+
+          perform_stream_action(name, action)
+        end
+      end
+
+      # @api private
+      # @since 0.1.1
+      def acquire_stream_action(name, only: nil)
+        @mutex.synchronize do
+          reset_cv_if_forked
+          @cv.wait(@mutex) while @in_flight.include?(name)
+
+          wanted = @streams.key?(name)
+          subscribed = @subscribed.include?(name)
+          return nil if wanted == subscribed
+
+          action = wanted ? :subscribe : :unsubscribe
+          return nil if only && action != only
+
+          @in_flight << name
+          action
+        end
+      end
+
+      # @api private
+      # @since 0.1.1
+      def perform_stream_action(name, action)
+        if action == :subscribe
+          @backend.subscribe(name, @listener)
+        else
+          @backend.unsubscribe(name, @listener)
+        end
+        complete_stream_action(name, action)
+      rescue StandardError
+        release_stream_in_flight(name)
+        raise
+      end
+
+      # @api private
+      # @since 0.1.1
+      def complete_stream_action(name, action)
+        @mutex.synchronize do
+          if action == :subscribe
+            @subscribed << name
+          else
+            @subscribed.delete(name)
+          end
+          @in_flight.delete(name)
+          @cv.broadcast
+        end
+      end
+
+      # @api private
+      # @since 0.1.1
+      def release_stream_in_flight(name)
+        @mutex.synchronize do
+          @in_flight.delete(name)
+          @cv.broadcast
+        end
+      end
+
+      # @api private
+      # @since 0.1.1
+      def reset_cv_if_forked
+        return if @cv_pid == Process.pid
+
+        @cv = ConditionVariable.new
+        @cv_pid = Process.pid
+        @in_flight.clear
       end
 
       # @api private
@@ -133,9 +207,23 @@ module Mankai
         return control(broadcast) if broadcast.stream == CONTROL_STREAM
 
         listeners = @mutex.synchronize { Array(@streams[broadcast.stream]&.dup) }
-        listeners.each { |session| session.broadcast_received(broadcast) }
+        listeners.each { |session| deliver_to(session, broadcast) }
       rescue StandardError => exception
-        Logging.warn(@logger, "failed to deliver broadcast", stream: broadcast.stream, error: exception.message)
+        report_delivery_error(broadcast.stream, exception)
+      end
+
+      # @api private
+      # @since 0.1.1
+      def deliver_to(session, broadcast)
+        session.broadcast_received(broadcast)
+      rescue StandardError => exception
+        report_delivery_error(broadcast.stream, exception)
+      end
+
+      # @api private
+      # @since 0.1.1
+      def report_delivery_error(stream, exception)
+        Logging.warn(@logger, "failed to deliver broadcast", stream: stream, error: exception.message)
         @instrumenter.instrument(:error, exception: exception)
       end
 
@@ -144,19 +232,25 @@ module Mankai
       def control(broadcast)
         data = JSON.parse(broadcast.payload)
         unless data.is_a?(Hash)
-          Logging.warn(@logger, "ignored a non-object control message", payload: broadcast.payload.inspect)
+          Logging.warn(@logger, "ignored a non-object control message", type: data.class.name)
           return
         end
 
         key = data["disconnect"]
         return unless key.is_a?(String)
 
-        @sessions.for_identity(key).each do |session|
-          session.close_requested(CloseCode::UNAUTHORIZED)
-        end
+        @sessions.for_identity(key).each { |session| close_session(session) }
       rescue JSON::ParserError => exception
         Logging.warn(@logger, "ignored an invalid control message", error: exception.message)
         @instrumenter.instrument(:error, exception: exception)
+      end
+
+      # @api private
+      # @since 0.1.1
+      def close_session(session)
+        session.close_requested(CloseCode::UNAUTHORIZED)
+      rescue StandardError => exception
+        report_delivery_error(CONTROL_STREAM, exception)
       end
     end
   end
